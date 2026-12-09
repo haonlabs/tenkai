@@ -37,6 +37,17 @@ pub const PROTOCOL: u32 = 2;
 const FRAME: usize = 9;
 /// A stalled peer must never keep this machine's input hostage.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+/// The driven app sends a frame on every 1 s tick; the driver gives its cursor back after this much silence.
+/// QUIC keep-alives are answered by the network task, not by the app, so this is the only sign the app itself
+/// is alive. Both computers need this build: an older driven app sends no heartbeat and looks silent.
+pub const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// `true` when the last frame from the peer is old enough to release capture. Pure, so the timeout can be
+/// unit-tested without a socket; `now_ms`/`last_ms` are both milliseconds since the same local instant.
+fn peer_silent(now_ms: u64, last_ms: u64) -> bool {
+    now_ms.saturating_sub(last_ms) >= HEARTBEAT_TIMEOUT.as_millis() as u64
+}
+
 /// Where the cursor lands when control comes back, so it does not immediately re-enter.
 const RETURN_INSET: f64 = 12.0;
 /// Where the cursor appears on the receiver: far enough inside that hand jitter right after
@@ -819,6 +830,11 @@ pub async fn send_session(
     // before Enter: when capture fails (a Mac without Accessibility), the peer's cursor must not jump to its edge
     engine.start_capture((m.x + m.w / 2.0, m.y + m.h / 2.0), tx).map_err(io::Error::other)?;
     let mut alive = tokio::time::interval(Duration::from_millis(500));
+    // The driven app answers with a frame on every 1 s tick. Anything else it sends counts too; the reader
+    // records when the last one arrived so a hung app (while QUIC keep-alives still work) is noticed.
+    let started = Instant::now();
+    let heard = Arc::new(AtomicU64::new(0));
+    let heard_read = heard.clone();
     // whole wheel notches waiting to go out as smooth steps
     let mut smooth = Smooth::new();
 
@@ -830,18 +846,23 @@ pub async fn send_session(
         let mut drag = None;
         loop {
             match read_msg(&mut rd).await {
-                Ok(Msg::Return { y }) => return Ok((y, drag)),
-                Ok(Msg::Drag { batch }) => drag = Some(batch),
-                Ok(Msg::Refuse(r)) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, r)),
-                Ok(Msg::Clipboard { len }) => match read_clipboard(&mut rd, len).await {
-                    Ok(Some(text)) => {
-                        set_clipboard_text(&text);
-                        *LAST_SHARED.lock().unwrap() = Some(text);
+                Ok(m) => {
+                    heard_read.store(started.elapsed().as_millis() as u64, Ordering::SeqCst);
+                    match m {
+                        Msg::Return { y } => return Ok((y, drag)),
+                        Msg::Drag { batch } => drag = Some(batch),
+                        Msg::Refuse(r) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, r)),
+                        Msg::Clipboard { len } => match read_clipboard(&mut rd, len).await {
+                            Ok(Some(text)) => {
+                                set_clipboard_text(&text);
+                                *LAST_SHARED.lock().unwrap() = Some(text);
+                            }
+                            Ok(None) => {}
+                            Err(e) => return Err(closed(e)),
+                        },
+                        _ => {}
                     }
-                    Ok(None) => {}
-                    Err(e) => return Err(closed(e)),
-                },
-                Ok(_) => {}
+                }
                 Err(e) => return Err(closed(e)),
             }
         }
@@ -861,6 +882,9 @@ pub async fn send_session(
         if fresh.is_some() {
             *LAST_SHARED.lock().unwrap() = fresh;
         }
+        // the peer only starts its loop after Enter: its heartbeat clock starts here, not at connect, so a slow
+        // capture/clipboard setup on this side can never be mistaken for a silent peer
+        heard.fetch_max(started.elapsed().as_millis() as u64, Ordering::SeqCst);
         // an event read past a run of moves, handled next turn
         let mut held: Option<Captured> = None;
         loop {
@@ -875,6 +899,12 @@ pub async fn send_session(
                     _ = &mut ended => Some(Captured::Escape),
                     _ = alive.tick() => {
                         crate::platform::feed();
+                        if peer_silent(started.elapsed().as_millis() as u64, heard.load(Ordering::SeqCst)) {
+                            // the peer app stopped ticking: give this computer's cursor and input back now, even
+                            // though QUIC keep-alives still answer (it is the app that hung, not the network)
+                            let _ = timeout(WRITE_TIMEOUT, send(&mut wr, Msg::Leave)).await;
+                            return Err(io::Error::new(io::ErrorKind::TimedOut, "the other computer's app stopped answering"));
+                        }
                         continue;
                     }
                     _ = tokio::time::sleep_until(smooth.due().unwrap_or_else(|| Instant::now() + Duration::from_secs(60)).into()), if smooth.active() => {
@@ -982,6 +1012,29 @@ static END: Notify = Notify::const_new();
 
 pub fn end_sessions() {
     END.notify_waiters();
+}
+
+/// A driven session is running right now. A Windows virtual drag started during one cancels once this goes
+/// false, so a stuck OLE loop cannot outlive the session.
+static DRIVEN: AtomicBool = AtomicBool::new(false);
+/// Bumped at both ends of every driven session; a drag records it so even a quick takeover by another driver
+/// counts as "the session this drag belonged to is gone".
+static SESSION_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// `true` while another device is driving this one (the app-level session loop is running).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn driven() -> bool {
+    DRIVEN.load(Ordering::SeqCst)
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn session_epoch() -> u64 {
+    SESSION_EPOCH.load(Ordering::SeqCst)
+}
+
+fn session_edges(in_session: bool) {
+    DRIVEN.store(in_session, Ordering::SeqCst);
+    SESSION_EPOCH.fetch_add(1, Ordering::SeqCst);
 }
 
 /// When the driven session's loop last ran, in ms since `EPOCH`; it ticks every second, so a much older
@@ -1263,6 +1316,7 @@ async fn session(
         Beat,
     }
     beat();
+    session_edges(true);
     let mut ticks = tokio::time::interval(Duration::from_secs(1));
     let (mut rcv, first) = Receiver::enter(sink.screens(), edge, y);
     rcv.dwell = Duration::from_millis(dwell.into());
@@ -1300,8 +1354,15 @@ async fn session(
             Ev::End => break hand_back(&mut s, sink, &seen, None, rcv.along()).await.map(|()| None),
             Ev::Beat => {
                 beat();
+                // screens may have changed during a long session (P2 hot-plug)
                 rcv.resize(sink.screens());
-                continue;
+                // App-level heartbeat: the driver releases its cursor after 3 s without one, even when QUIC
+                // keep-alives still answer. Reusing Lock{off} keeps the wire format: drivers ignore it.
+                match timeout(WRITE_TIMEOUT, send(&mut s, Msg::Lock { on: false })).await {
+                    Ok(Ok(())) => continue,
+                    Ok(Err(e)) => break Err(e),
+                    Err(_) => break Err(io::Error::new(io::ErrorKind::TimedOut, "the driver stopped reading the session")),
+                }
             }
             Ev::Back(Back::Clipboard(text)) => {
                 sink.set_clipboard(text);
@@ -1418,6 +1479,7 @@ async fn session(
     for i in rcv.release_all() {
         sink.inject(i);
     }
+    session_edges(false);
     result
 }
 
@@ -1461,6 +1523,47 @@ mod tests {
         assert_eq!(Msg::decode(&[0; FRAME]), None);
         assert_eq!(Msg::decode(&Msg::Clipboard { len: MAX_CLIPBOARD + 1 }.encode()), None);
         assert_eq!(Msg::decode(&Msg::Text { len: MAX_TEXT + 1 }.encode()), None);
+    }
+
+    #[test]
+    fn a_peer_that_says_nothing_is_released_after_three_seconds() {
+        // a heartbeat arrives: keep capture
+        assert!(!peer_silent(1_000, 0));
+        assert!(!peer_silent(2_999, 0));
+        // nothing for 3 s: the driver gives the cursor back (the select branch does the release)
+        assert!(peer_silent(3_000, 0));
+        assert!(peer_silent(3_500, 0));
+        // a fresh heartbeat resets the clock
+        assert!(!peer_silent(6_499, 3_500));
+        assert!(peer_silent(6_500, 3_500));
+        // a clock that goes backwards (saturating) is not silence
+        assert!(!peer_silent(0, 10_000));
+    }
+
+    /// A peer accepts the session and then its app says nothing at all (no 1 s heartbeat): the driver must
+    /// give the cursor and input back on its own, even though the QUIC link is still fine.
+    #[tokio::test]
+    async fn a_peer_that_accepts_then_stays_silent_releases_capture_within_three_seconds() {
+        let (them, me) = devices();
+        let them_fp = them.me.clone();
+        let port = 53400; // not used by any other test (53376-53399 are)
+        let mut listener = them.listen(port).unwrap();
+        tokio::spawn(async move {
+            if let Ok((mut s, _, _)) = listener.accept().await {
+                let _ = read_msg(&mut s).await; // Enter; then the app is "hung": no heartbeat, no Return
+                tokio::time::sleep(Duration::from_secs(10)).await;
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let engine = Arc::new(Captor::default());
+        let portal = Portal { edge: Edge::Right, monitor: AREA, start: 0.0, end: 1.0, reach: 100.0 };
+        let started = Instant::now();
+        let e = send_session(&me, engine.clone(), ([127, 0, 0, 1], port).into(), &them_fp, portal, 0.5, Tune::new(1.0, 1.0, false), None).await.unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::TimedOut, "the app, not the network, stopped answering: {e}");
+        let took = started.elapsed();
+        assert!(took >= HEARTBEAT_TIMEOUT, "gave up too early: {took:?}");
+        assert!(took < HEARTBEAT_TIMEOUT + Duration::from_secs(2), "took too long: {took:?}");
+        assert!(engine.warped.lock().unwrap().is_some(), "local input was given back");
     }
 
     #[tokio::test]
@@ -1901,6 +2004,7 @@ mod tests {
             match read_msg(&mut s).await.unwrap() {
                 Msg::Clipboard { len } => back = read_clipboard(&mut s, len).await.unwrap(),
                 Msg::Return { .. } => return back,
+                Msg::Lock { .. } => {} // the app heartbeat (drivers ignore it)
                 m => panic!("unexpected {m:?}"),
             }
         }
@@ -2064,7 +2168,17 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(100)).await;
         let mut two = dial(&second, port).await;
         send(&mut two, Msg::Enter { edge: Edge::Bottom, y: 0.25, dwell: 0 }).await.unwrap();
-        let back = timeout(Duration::from_secs(2), read_msg(&mut one)).await.unwrap().unwrap();
+        let back = timeout(Duration::from_secs(2), async {
+            loop {
+                match read_msg(&mut one).await.unwrap() {
+                    Msg::Return { y } => return Msg::Return { y },
+                    Msg::Lock { .. } => {} // the app heartbeat (drivers ignore it)
+                    m => panic!("unexpected {m:?}"),
+                }
+            }
+        })
+        .await
+        .unwrap();
         assert_eq!(back, Msg::Return { y: 0.5 });
         tokio::time::sleep(Duration::from_millis(100)).await;
         let got = rec.lock().unwrap().clone();

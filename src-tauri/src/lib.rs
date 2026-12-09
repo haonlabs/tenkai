@@ -92,6 +92,9 @@ type AppState = Arc<Mutex<Shared>>;
 /// This computer's mouse & keyboard are on another device right now.
 static DRIVING: AtomicBool = AtomicBool::new(false);
 
+/// The event loop is running its exit pass: the Windows hang watchdog must not mistake shutdown for a hang.
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
 /// A stream to paired device `fingerprint`'s `service` (it must share it). Err = user-readable message.
 pub(crate) async fn open_service(app: &AppHandle, fingerprint: &str, service: kvm::Service) -> Result<secure::Stream, String> {
     let to = app.state::<AppState>().lock().unwrap().addr(fingerprint, |i| i.kvm_port).ok_or("that device isn't paired or isn't on the network")?;
@@ -173,6 +176,19 @@ fn report(app: &AppHandle) -> String {
     let me = app.state::<watch::Sender<DeviceInfo>>().borrow().clone();
     let screens = screens(app);
     let state = app.state::<AppState>();
+    // Window geometry is answered by the main thread. Read it before taking the state lock, so a slow or
+    // hung main thread can never deadlock against a holder of that lock (the 2026-12-09 hang candidate).
+    let geometry: HashMap<String, String> = {
+        let fps: Vec<String> = state.lock().unwrap().settings.portals.keys().cloned().collect();
+        fps.into_iter()
+            .filter_map(|fp| {
+                let w = app.get_webview_window(&portal_label(&fp))?;
+                let at = w.outer_position().ok()?;
+                let size = w.outer_size().ok()?;
+                Some((fp, format!("{},{} {}×{}", at.x, at.y, size.width, size.height)))
+            })
+            .collect()
+    };
     let s = state.lock().unwrap();
     let yes = |b: bool| if b { "yes" } else { "no" };
     let rect = |r: &Rect| format!("{},{} {}×{}", r.x, r.y, r.w, r.h);
@@ -192,8 +208,7 @@ fn report(app: &AppHandle) -> String {
     let _ = writeln!(r, "Screens: {}", screens.iter().map(rect).collect::<Vec<_>>().join(" | "));
     let _ = writeln!(r, "Layout:");
     for (fp, p) in &s.settings.portals {
-        let window = app.get_webview_window(&portal_label(fp)).and_then(|w| Some((w.outer_position().ok()?, w.outer_size().ok()?)));
-        let window = window.map_or("none".into(), |(at, size)| format!("{},{} {}×{}", at.x, at.y, size.width, size.height));
+        let window = geometry.get(fp).map_or_else(|| "none".into(), String::clone);
         let _ = writeln!(r, "  {}: {:?} edge of {}, {:.2}–{:.2}, overlay window {window}", s.who(fp).0, p.edge, rect(&p.monitor), p.start, p.end);
     }
     let driven = s.session.as_ref().map_or("no".into(), |(fp, _)| format!("by {} (session loop ran {} ms ago)", s.who(fp).0, kvm::beat_age().as_millis()));
@@ -1003,10 +1018,19 @@ fn place_overlay(app: &AppHandle, label: &str, portal: &Portal) -> tauri::Result
     }
     w.show()?;
     // show() rewrites window styles on Windows; restore the overlay ones
-    match app.try_state::<Arc<dyn SpatialPlatformEngine>>() {
-        Some(e) => e.set_click_through(&w, true),
-        None => Ok(()),
-    }
+    set_click_through(app, label, true);
+    Ok(())
+}
+
+/// Toggle `window`'s click-through without waiting on the main thread. The tracker, session teardown and
+/// drag setup run on tokio; a blocked main thread must not stall them.
+fn set_click_through(app: &AppHandle, label: &str, ignore: bool) {
+    let Some(w) = app.get_webview_window(label) else { return };
+    let Some(engine) = app.try_state::<Arc<dyn SpatialPlatformEngine>>() else { return };
+    let engine = engine.inner().clone();
+    let _ = app.run_on_main_thread(move || {
+        let _ = engine.set_click_through(&w, ignore);
+    });
 }
 
 #[tauri::command]
@@ -1037,6 +1061,15 @@ struct EngineSink {
 impl Drop for EngineSink {
     fn drop(&mut self) {
         self.engine.show_cursor(false);
+        // A carried OLE drag runs on its own thread now. End it with the session (a short grace lets a drop
+        // already in flight finish) and prove the cursor is drawn again; otherwise an old drag can keep both
+        // machines' cursors hidden after the session is over.
+        #[cfg(target_os = "windows")]
+        crate::platform::end_session_drag_cleanup();
+        #[cfg(target_os = "macos")]
+        if !crate::platform::cursor_visible() {
+            journal!("session over: cursor still hidden, re-showing it: {}", crate::platform::ensure_cursor_visible());
+        }
         let to = {
             let state = self.app.state::<AppState>();
             let mut s = state.lock().unwrap();
@@ -1053,9 +1086,13 @@ impl Drop for EngineSink {
         }
         #[cfg(mobile)]
         let _ = to;
-        if let Some(w) = self.app.get_webview_window(BAND) {
-            let _ = w.hide();
-        }
+        // hiding a window is answered by the main thread: post it rather than block a session teardown
+        let app = self.app.clone();
+        let _ = app.clone().run_on_main_thread(move || {
+            if let Some(w) = app.get_webview_window(BAND) {
+                let _ = w.hide();
+            }
+        });
     }
 }
 
@@ -1348,6 +1385,8 @@ pub fn run() {
                 setup_overlays(app, state.clone(), tls)?;
                 setup_tray(app)?;
                 clip::watch(handle.clone());
+                #[cfg(target_os = "windows")]
+                spawn_hang_watchdog(handle.clone());
             }
             // drives a computer from the touchpad; is driven through the injector once Wireless debugging is set up
             #[cfg(mobile)]
@@ -1382,6 +1421,7 @@ pub fn run() {
             receive_outbox(app, urls.iter().filter_map(|u| u.to_file_path().ok()).collect());
         }
         if let tauri::RunEvent::Exit = e {
+            QUITTING.store(true, Ordering::SeqCst);
             journal!("Tenkai exiting");
         }
         let _ = (app, e);
@@ -1569,17 +1609,21 @@ fn hand_off_drag(app: &AppHandle, engine: &Arc<dyn SpatialPlatformEngine>, state
 /// overlay `window`, which sits under the cursor at the edge) until the drag can start.
 fn hold_drag(app: &AppHandle, window: &str, batch: u64) {
     let engine = app.state::<Arc<dyn SpatialPlatformEngine>>().inner().clone();
-    if let Some(w) = app.get_webview_window(window) {
-        let _ = engine.set_click_through(&w, false);
-    }
-    engine.inject(Injected::Button { button: 1, down: true });
     let step = {
         let state = app.state::<AppState>();
         let mut s = state.lock().unwrap();
         s.carry_window = window.into();
         s.carry.held(batch)
     };
-    carry_out(app, step);
+    let Some(w) = app.get_webview_window(window) else { return };
+    // One main-thread closure keeps the order: overlay catches input, the synthetic button goes down, then
+    // the drag starts. Posting it keeps the receiving session loop (tokio) free of main-thread waits.
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        let _ = engine.set_click_through(&w, false);
+        engine.inject(Injected::Button { button: 1, down: true });
+        carry_out(&app, step);
+    });
 }
 
 fn carry_out(app: &AppHandle, step: carry::Step) {
@@ -1590,24 +1634,43 @@ fn carry_out(app: &AppHandle, step: carry::Step) {
         carry::Step::Start(files) => {
             let label = app.state::<AppState>().lock().unwrap().carry_window.clone();
             let Some(w) = app.get_webview_window(&label) else { return };
-            // AppKit/OLE drag sessions belong on the main thread
-            let _ = app.run_on_main_thread(move || {
-                let icon = drag::Image::Raw(include_bytes!("../icons/64x64.png").to_vec());
-                #[cfg(target_os = "linux")]
-                let Ok(w) = w.gtk_window() else { return };
-                if let Err(e) = drag::start_drag(&w, drag::DragItem::Files(files), icon, |_, _| {}, Default::default()) {
+            #[cfg(target_os = "windows")]
+            {
+                // OLE runs on its own STA thread: the tao main thread stays free for the tray and teardown
+                if let Err(e) = carry::start_files(&w, files) {
                     journal!("drag: {e}");
                 }
-            });
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                // AppKit/OLE drag sessions belong on the main thread
+                let _ = app.run_on_main_thread(move || {
+                    let icon = drag::Image::Raw(include_bytes!("../icons/64x64.png").to_vec());
+                    #[cfg(target_os = "linux")]
+                    let Ok(w) = w.gtk_window() else { return };
+                    if let Err(e) = drag::start_drag(&w, drag::DragItem::Files(files), icon, |_, _| {}, Default::default()) {
+                        journal!("drag: {e}");
+                    }
+                });
+            }
         }
         carry::Step::Stream(batch, files) => {
             let label = app.state::<AppState>().lock().unwrap().carry_window.clone();
             let Some(w) = app.get_webview_window(&label) else { return };
-            let _ = app.run_on_main_thread(move || {
+            #[cfg(target_os = "windows")]
+            {
                 if let Err(e) = carry::stream_drag(&w, batch, files) {
                     journal!("drag: {e}");
                 }
-            });
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let _ = app.run_on_main_thread(move || {
+                    if let Err(e) = carry::stream_drag(&w, batch, files) {
+                        journal!("drag: {e}");
+                    }
+                });
+            }
         }
         carry::Step::Save(files) => {
             let dir = received_dir(app);
@@ -1679,11 +1742,55 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 show_main(tray.app_handle());
             }
         });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
+    if let Some(icon) = tray_image(false) {
+        tray = tray.icon(icon);
+        // macOS: a black-on-transparent template image, tinted by the menu bar (dark or light)
+        #[cfg(target_os = "macos")]
+        {
+            tray = tray.icon_as_template(true);
+        }
     }
     tray.build(app)?;
     Ok(())
+}
+
+/// The Tenkai tray glyph: `active` (a closed ring) while this computer drives another one.
+/// macOS gets the black template PNG (18 pt, @2x here); elsewhere the Windows `.ico` badge.
+#[cfg(desktop)]
+fn tray_image(active: bool) -> Option<tauri::image::Image<'static>> {
+    #[cfg(target_os = "macos")]
+    let bytes: &'static [u8] = if active {
+        include_bytes!("../icons/tray-active@2x.png")
+    } else {
+        include_bytes!("../icons/tray@2x.png")
+    };
+    #[cfg(not(target_os = "macos"))]
+    let bytes: &'static [u8] = if active {
+        include_bytes!("../icons/tray-active.ico")
+    } else {
+        include_bytes!("../icons/tray.ico")
+    };
+    tauri::image::Image::from_bytes(bytes).ok()
+}
+
+#[cfg(all(test, desktop))]
+mod tray_icons {
+    /// The tray files are embedded and decodable: an `.ico` needs tauri's `image-ico` feature.
+    #[test]
+    fn both_variants_decode() {
+        let idle = super::tray_image(false).expect("idle tray icon decodes");
+        let active = super::tray_image(true).expect("active tray icon decodes");
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!((idle.width(), idle.height()), (36, 36));
+            assert_eq!((active.width(), active.height()), (36, 36));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert!(idle.width() >= 16 && idle.height() >= 16);
+            assert!(active.width() >= 16 && active.height() >= 16);
+        }
+    }
 }
 
 /// Open, "Control <device>" for every placed paired device (switch to it without the edge), Disconnect,
@@ -1738,9 +1845,24 @@ fn set_autostart(app: &AppHandle, on: bool) {
 /// Pairings or portals changed: the tray's device list follows.
 fn refresh_tray(app: &AppHandle) {
     #[cfg(desktop)]
-    if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY), tray_menu(app)) {
-        let _ = tray.set_menu(Some(menu));
+    {
+        // Building and setting the tray menu is answered by the main thread. Post it instead of waiting:
+        // session teardown and the tracker must not stall behind a busy main thread.
+        let app = app.clone();
+        let _ = app.clone().run_on_main_thread(move || {
+            if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY), tray_menu(&app)) {
+                let _ = tray.set_menu(Some(menu));
+                if let Some(icon) = tray_image(DRIVING.load(Ordering::SeqCst)) {
+                    // macOS: set both together so the template flag survives and the icon doesn't flicker
+                    #[cfg(target_os = "macos")]
+                    let _ = tray.set_icon_with_as_template(Some(icon), true);
+                    #[cfg(not(target_os = "macos"))]
+                    let _ = tray.set_icon(Some(icon));
+                }
+            }
+        });
     }
+    #[cfg(not(desktop))]
     let _ = app;
 }
 
@@ -2058,12 +2180,74 @@ static LAST_CROSSING: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(N
 #[cfg(desktop)]
 static PROBE: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 
+/// Windows: a plain thread (not tokio) that proves the main thread and the tokio runtime still answer. If the
+/// app wedges again like on 2026-12-09, write `hang.log` (independently of the normal logger, whose mutex may
+/// be the stuck thing), restore cursors and lift held buttons, start a fresh copy of Tenkai and exit. F4
+/// (the drag on its own thread) is what keeps a normal long drag from looking like a hang.
+#[cfg(target_os = "windows")]
+fn spawn_hang_watchdog(app: AppHandle) {
+    let spawned = std::thread::Builder::new().name("tenkai-hang".into()).spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(2));
+        if QUITTING.load(Ordering::SeqCst) {
+            return; // normal shutdown, not a hang
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let posted = app.run_on_main_thread(move || {
+            let _ = tx.send(());
+        }).is_ok();
+        if !posted || rx.recv_timeout(Duration::from_secs(10)).is_err() {
+            hang_and_restart(&app, "main");
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        tauri::async_runtime::spawn(async move {
+            let _ = tx.send(());
+        });
+        if rx.recv_timeout(Duration::from_secs(10)).is_err() {
+            hang_and_restart(&app, "runtime");
+        }
+    });
+    if let Err(e) = spawned {
+        journal!("hang watchdog: {e}");
+    }
+}
+
+/// Log where the app stopped, put the machine back in a usable state, start a fresh copy and leave this process.
+#[cfg(target_os = "windows")]
+fn hang_and_restart(app: &AppHandle, what: &str) {
+    use std::io::Write;
+    if QUITTING.load(Ordering::SeqCst) {
+        return; // the event loop is already leaving: a shutdown is not a hang
+    }
+    if let Ok(dir) = app.path().app_data_dir().map(|d| d.join("logs")) {
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("hang.log")) {
+            let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+            let _ = writeln!(f, "{secs} HANG: {what} did not answer for 10 s");
+        }
+    }
+    crate::platform::emergency_restore();
+    // Do not race the single-instance guard: start a detached shell that waits ~2 s (after this process has
+    // exited) and then launches Tenkai again.
+    if let Ok(exe) = std::env::current_exe() {
+        use std::os::windows::process::CommandExt;
+        let cmd = format!("ping -n 3 127.0.0.1 >nul & start \"\" \"{}\"", exe.display());
+        let _ = std::process::Command::new("cmd").args(["/C", cmd.as_str()]).creation_flags(0x0800_0000).spawn();
+    }
+    std::process::exit(1);
+}
+
 /// Every 2 s: logs what changed (devices heard, screens, cursor lock), follows screen changes with the
 /// portals, and clears a driven session whose loop stopped running, so a stuck one can't hold the cursor.
 fn spawn_watchdog(app: AppHandle, state: AppState) {
     tauri::async_runtime::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(2));
         let (mut heard, mut shown, mut lock) = (HashMap::<String, (String, IpAddr)>::new(), Vec::<Rect>::new(), false);
+        // `screens()` waits on the main thread; keep at most one such query in flight (see the desktop block).
+        #[cfg(desktop)]
+        let mut pending_screens = {
+            let app = app.clone();
+            Some(tokio::task::spawn_blocking(move || screens(&app)))
+        };
         loop {
             tick.tick().await;
             if kvm::beat_age() > Duration::from_secs(10) && state.lock().unwrap().session.is_some() {
@@ -2088,9 +2272,31 @@ fn spawn_watchdog(app: AppHandle, state: AppState) {
                 lock = !lock;
                 journal!("cursor lock {}", if lock { "on" } else { "off" });
             }
+            // At home and still hidden: CGDisplayShowCursor's count can be off, so verify and re-show.
+            #[cfg(target_os = "macos")]
+            {
+                let at_home = !DRIVING.load(Ordering::SeqCst) && state.lock().unwrap().session.is_none();
+                if at_home && !crate::platform::cursor_visible() {
+                    journal!("watchdog: cursor hidden while at home, re-showing it: {}", crate::platform::ensure_cursor_visible());
+                }
+            }
             #[cfg(desktop)]
             {
-                let screens = screens(&app);
+                // Query monitors on a blocking thread, one at a time: the answer comes from the main thread, and
+                // this loop must not stall (or pile up blocked workers) while that thread is busy or hung.
+                let ready = pending_screens.as_ref().is_some_and(|h| h.is_finished());
+                let screens = if pending_screens.is_none() || ready {
+                    let result = match pending_screens.take() {
+                        Some(h) => h.await.unwrap_or_default(),
+                        None => Vec::new(),
+                    };
+                    let for_screens = app.clone();
+                    pending_screens = Some(tokio::task::spawn_blocking(move || screens(&for_screens)));
+                    Some(result)
+                } else {
+                    None
+                };
+                let Some(screens) = screens else { continue; };
                 if screens.is_empty() || screens == shown {
                     continue;
                 }
@@ -2230,6 +2436,8 @@ async fn track(app: AppHandle, engine: Arc<dyn SpatialPlatformEngine>, state: Ap
         if busy != was_busy {
             was_busy = busy;
             changed = std::time::Instant::now();
+            // the tray glyph turns solid while the cursor is on another computer
+            refresh_tray(&app);
         }
         ticks = ticks.wrapping_add(1);
         if busy && ticks % 6 == 0 {
@@ -2363,8 +2571,8 @@ async fn track(app: AppHandle, engine: Arc<dyn SpatialPlatformEngine>, state: Ap
         let want = catching.map(|(d, _, _)| d.label.clone());
         if want != interactive {
             for (label, ignore) in [(interactive.as_ref(), true), (want.as_ref(), false)] {
-                if let Some(w) = label.and_then(|l| app.get_webview_window(l)) {
-                    let _ = engine.set_click_through(&w, ignore);
+                if let Some(label) = label {
+                    set_click_through(&app, label, ignore);
                 }
             }
             interactive = want;

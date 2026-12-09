@@ -8,6 +8,7 @@ use std::{
         atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
         Mutex,
     },
+    time::{Duration, Instant},
 };
 use tauri::WebviewWindow;
 use tokio::sync::mpsc::UnboundedSender;
@@ -124,6 +125,7 @@ extern "C" {
     fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
     fn CGDisplayHideCursor(display: u32) -> i32;
     fn CGDisplayShowCursor(display: u32) -> i32;
+    fn CGCursorIsVisible() -> bool;
     // private, as Synergy/Barrier use them: hiding the cursor otherwise needs Tenkai to be the active app
     fn _CGSDefaultConnection() -> i32;
     fn CGSSetConnectionProperty(cid: i32, target: i32, key: *const c_void, value: *const c_void) -> i32;
@@ -246,6 +248,28 @@ fn set_cursor_hidden(hide: bool) {
     }
 }
 
+/// Is CoreGraphics drawing the cursor right now?
+pub(crate) fn cursor_visible() -> bool {
+    unsafe { CGCursorIsVisible() }
+}
+
+/// Show the cursor until CoreGraphics agrees (capped). `CGDisplayShowCursor` only decrements a count and can
+/// return while the cursor is still invisible, so after a session ends we verify and retry instead of assuming.
+pub(crate) fn ensure_cursor_visible() -> bool {
+    HIDDEN.store(false, Ordering::SeqCst);
+    let until = Instant::now() + Duration::from_millis(500);
+    loop {
+        if cursor_visible() {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        unsafe { CGDisplayShowCursor(CGMainDisplayID()) };
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Everything `stop_capture` undoes except the warp; idempotent, any thread.
 fn release() {
     *CAPTURE.lock().unwrap() = None;
@@ -260,6 +284,8 @@ fn release() {
         CGAssociateMouseAndMouseCursorPosition(1);
     }
     set_cursor_hidden(false);
+    // the user must get the cursor back even if CGDisplayShowCursor's count was off
+    journal!("capture stopped, cursor visible: {}", ensure_cursor_visible());
 }
 
 /// Holds off App Nap for Tenkai's lifetime: with every window hidden or minimized macOS would otherwise defer its

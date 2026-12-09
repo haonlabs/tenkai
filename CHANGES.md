@@ -30,6 +30,33 @@ comments) and generated lock files.
 - Not touched in this piece: network protocol logic, `platform/windows.rs` logic (except comments),
   `kvm.rs` scroll code, and `platform/macos.rs` logic (string edits only).
 
+## P5 — Windows drag hang and hidden cursors
+
+- App-level heartbeat (wire-compatible, no new frame tag): the driven app sends `Lock { on: false }` on its
+  1 s tick and the driver gives its cursor and input back after 3 s without any frame, even when QUIC
+  keep-alives still answer. Both computers need this build (an older driven app sends no heartbeat):
+  `kvm.rs` (`peer_silent`, `HEARTBEAT_TIMEOUT`, `send_session`, `session`, tests).
+- Mac cursor restore: after a driving session, `release()` shows the cursor until `CGCursorIsVisible()`
+  agrees (capped) and logs `capture stopped, cursor visible: …`; the 2 s watchdog re-shows a hidden cursor
+  while at home: `platform/macos.rs`, `lib.rs`.
+- No tokio task waits on the main thread any more: tray refresh, click-through changes and overlay hiding are
+  posted with `run_on_main_thread`; the watchdog queries monitors on a bounded `spawn_blocking` (one in
+  flight) instead of stalling its loop; `report()` reads window geometry before taking the app state lock:
+  `lib.rs`.
+- Windows virtual drag moved off the tao main thread: both the streamed and complete-file drags run on their
+  own STA thread with a tiny hidden owner window, a custom `IDropSource` that cancels when the driven session
+  is gone (after a short grace) and a 60 s ceiling, and an up-to-30 s pump for Explorer's async copy. Session
+  end lifts any injected button, restores the cursor scheme and wakes a still-running OLE loop:
+  `platform/vdrag_windows.rs`, `carry.rs`, `lib.rs`, `platform/windows.rs`; `Cargo.toml` gains
+  `Win32_System_SystemServices`.
+- Windows hang watchdog: a plain `std::thread` pings the main thread and the tokio runtime (10 s limit each).
+  On failure it appends `HANG: main` / `HANG: runtime` to `logs/hang.log` (independent of the normal logger),
+  restores cursors and lifts buttons, launches a fresh Tenkai after this process exits, and exits: `lib.rs`,
+  `platform/windows.rs`.
+- Verified on the Mac with `cargo test --lib` (57 passed); `cargo check --target x86_64-pc-windows-msvc`
+  type-checks the Windows code too, with the native C/resource steps stubbed because this Mac has no Windows
+  SDK. Runtime behaviour of the Windows drag and watchdog is unverified here.
+
 ## P1 — Mac Retina edge and slow trackpad (upstream PRs #3 and #4, by albarmuzaqi)
 
 Cherry-picked from LOKA pull request heads (authorship kept, original commits `4d5ad76` and `baf6b7f`):
@@ -102,6 +129,57 @@ Cherry-picked from LOKA pull request heads (authorship kept, original commits `4
   (`ready`, `waiting`, `paired`, `offline`, `searching`).
 - `src/look.ts`: the default glow colour is Amber and the runtime accent now feeds `--tk-accent`, from which
   the readable text amber is derived for both appearances.
+## P2 — Tenkai identity: app icon and tray icon (direction A "Lingkar")
+
+The chosen visual direction is C "Cakrawala"; its logo was swapped for A's expanding rings, drawn in C's
+night-and-amber palette (original artwork, no LOKA or anime assets).
+
+- New `src-tauri/icons/source.svg`; `npx tauri icon` regenerated `32x32`, `64x64`, `128x128`,
+  `128x128@2x`, `icon.png`, `icon.icns`, `icon.ico`, the Windows `Square*Logo`/`StoreLogo` images and the
+  Android mipmaps in `icons/android`, copied into `gen/android`'s `res/mipmap-*` too.
+- Android adaptive icon background is `#070A12` (night); `ic_launcher_round.xml` now matches `ic_launcher.xml`
+  and the old `@color/ic_launcher_bg` (`#0B0D16`) is gone.
+- New tray sources and files: `tray.svg` → `tray.png` (18 px) / `tray@2x.png` (36 px) and
+  `tray-active.svg` → the same pair, black + alpha for macOS templates; `tray-win.svg` /
+  `tray-win-active.svg` → `tray.ico` / `tray-active.ico` (16–256 px) for Windows.
+- `setup_tray` now loads those instead of `default_window_icon`, with `icon_as_template(true)` on macOS;
+  `refresh_tray` swaps to the active glyph while this computer drives another one (the tracker calls it when
+  a crossing starts or ends). `Cargo.toml`: enabled tauri's `image-ico` feature to decode the `.ico` at runtime.
+- **In-app device mark** (`src/Face.tsx`): the screen-with-a-glowing-edge is replaced by the same Lingkar rings
+  (centre dot, solid ring, broken ring, cursor dot) in the `--tk-accent` tokens. Props are unchanged, and the
+  mood still rides a status dot plus the one-word title: `happy` closes the boundary like the tray's active
+  glyph, `waiting` pulses the cursor dot, `sad` fades to `--tk-faint`, `searching` spreads rings from the centre.
+
+
+## S1 — Home: three areas, a visible device panel, one connection check
+
+- Split `src/Home.tsx` into three labelled areas: **Devices** (device list, action panel, screen layout),
+  **Feel** (pointer preferences and the selected device's remote toggles) and **Sharing** (shared services,
+  clipboard history, transfers).
+- Every device tile now shows a one-word status (Paired, Waiting, Needs setup, Offline, Declined, …) with a
+  colour dot, so the state no longer depends on the mascot's expression.
+- Selecting a device opens a visible panel with **Control**, **Send files…**, **Take off screens**, **Wake up**
+  and **Unpair**; the same actions still work in the right-click menu.
+- The two diagnostic buttons became one **Check connection** that runs both the QUIC probes and the portal
+  walk, and lists only the checks that failed.
+- Add-by-IP is behind a "Not showing up?" disclosure under the device list.
+- The phone simulator link renders only in dev builds (`import.meta.env.DEV`).
+- Hard-coded `bg-white/…`, arbitrary radii and the old spring/scale motion in this file now use the Cakrawala
+  tokens and calm easing; wording drops LOKA phrasing ("glowing edge", "Looking around…").
+## Pairing, placement and the edge overlay — Cakrawala pass (S2)
+
+- `src/Pairing.tsx`: the pairing sheet, status note, badge and the two shared buttons move onto the palette
+  tokens (`rounded-card`, `shadow-pop`, `bg-fg/*` instead of white overlays); the pairing code takes the amber
+  accent and the press-bounce is gone. `primaryButton`/`quietButton` keep their exports, so every screen that
+  reuses them gets the calm pill too. `CursorPrefs` and the invoke()/event contract are untouched.
+- `src/Calibrate.tsx`: after pairing, the map now opens an explicit guided step — "Paired · place it — where
+  does <device> sit?" with one button per side (disabled when that edge is full) that places the device and
+  syncs the other one; it disappears once the device has a side. The tray says "Needs a side" for paired
+  devices, and the rounded tiles/radii follow `rounded-card`/`rounded-node`. Settings rows drop the LOKA
+  wording and bounce ("Edge light", "Visible", "Motion"); the selected edge light uses the user's glow colour.
+- `src/BezelPortal.tsx`: the blocked-reason pill on the edge now reads `--tk-ink`/`--tk-fg` at draw time
+  (refreshed on an appearance change) with a hairline, so it stays legible over a light window instead of
+  being a fixed dark pill.
 
 ## S3 — Pointer, Control, About and the title bar
 

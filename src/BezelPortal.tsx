@@ -1,3 +1,4 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 import { useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -12,6 +13,24 @@ const core = (hex: string) => {
   const mix = (c: number) => Math.round(c + (255 - c) * 0.8);
   return `rgb(${mix(n >> 16)} ${mix((n >> 8) & 255)} ${mix(n & 255)})`;
 };
+
+/** The label's pill and text use the same tokens as the rest of the UI, so the dark and light appearances
+ *  agree (a canvas can't use classes). Read on first draw, then again if the system appearance flips. */
+type Palette = { pill: string; text: string; edge: string };
+const readPalette = (): Palette => {
+  const css = getComputedStyle(document.documentElement);
+  const hex = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+  const rgba = (color: string, alpha: number) => {
+    const v = color.replace("#", "");
+    const n = parseInt(v.length === 3 ? v.replace(/./g, (c) => c + c) : v, 16);
+    return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+  };
+  const fg = hex("--tk-fg", "#e8edf7");
+  return { pill: rgba(hex("--tk-ink", "#070a12"), 0.9), text: fg, edge: rgba(fg, 0.16) };
+};
+let palette: Palette | null = null;
+const colors = () => (palette ??= readPalette());
+matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => (palette = readPalette()));
 
 /** The blocked reason on a dark pill just inside the edge, along it (turned for side edges, since the window is only `reach`
  *  deep), word-wrapped to the lines that fit and centred near the cursor `y` (0..1). */
@@ -38,16 +57,20 @@ function drawLabel(ctx: CanvasRenderingContext2D, text: string, alpha: number, s
   const bh = lines.length * lh + 2 * pad;
   const along = Math.min(Math.max(y * L, bw / 2 + 4), L - bw / 2 - 4);
   const depth = gap + bh / 2;
+  const c = colors();
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.translate(side === "left" ? depth : side === "right" ? w - depth : along, side === "top" ? depth : side === "bottom" ? h - depth : along);
   if (vertical) ctx.rotate(side === "left" ? -Math.PI / 2 : Math.PI / 2);
-  ctx.fillStyle = "rgba(5, 6, 12, 0.88)"; // ink
+  ctx.fillStyle = c.pill;
   ctx.beginPath();
   if (ctx.roundRect) ctx.roundRect(-bw / 2, -bh / 2, bw, bh, 9);
   else ctx.rect(-bw / 2, -bh / 2, bw, bh); // WebKit before Safari 16
   ctx.fill();
-  ctx.fillStyle = "#eceff7"; // fg
+  ctx.strokeStyle = c.edge; // a hairline keeps the pill readable over a light window
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = c.text;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   lines.forEach((l, i) => ctx.fillText(l, 0, -bh / 2 + pad + lh * (i + 0.5), max));
