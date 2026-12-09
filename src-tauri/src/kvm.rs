@@ -441,6 +441,18 @@ impl Receiver {
         (me, Injected::MoveTo { x, y })
     }
 
+    /// The screens changed while this session runs (a monitor was plugged in): follow them live, so the
+    /// cursor can move onto the new one and the way back is the new bounding box's entry edge.
+    pub fn resize(&mut self, screens: Vec<Rect>) {
+        if screens.is_empty() || screens == self.screens {
+            return;
+        }
+        self.screens = screens;
+        self.area = bounds(&self.screens);
+        let (x, y) = nearest(&self.screens, self.x, self.y);
+        (self.x, self.y) = (x, y);
+    }
+
     /// `now`: the event's time (cooldown and dwell).
     pub fn apply(&mut self, e: InputEvent, now: Instant) -> Applied {
         match e {
@@ -1203,6 +1215,7 @@ async fn session(
             Ev::End => break hand_back(&mut s, sink, &seen, None, rcv.along()).await.map(|()| None),
             Ev::Beat => {
                 beat();
+                rcv.resize(sink.screens());
                 continue;
             }
             Ev::Back(Back::Clipboard(text)) => {
