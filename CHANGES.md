@@ -41,3 +41,18 @@ Cherry-picked from LOKA pull request heads (authorship kept, original commits `4
 - **Slow trackpad strokes don't move the other cursor** (PR #4): `tap_callback` reads the double motion
   deltas and carries the sub-point remainder in `MOTION`, which `release()` resets. File: `platform/macos.rs`.
 - No protocol change.
+
+## P3 — Adjustable scroll speed and fine-grained Mac scroll capture
+
+- **Scroll speed** (both directions, set on the driving computer): new `scroll_speed` preference
+  (default 1.0, clamped 0.25–4), applied by `Tune::shape` to `Wheel` deltas with a carried
+  sub-notch remainder so slow/small steps are never dropped. Slider in "How it feels over there",
+  type in `src/Pairing.tsx`. Files: `settings.rs`, `kvm.rs` (plus test), `lib.rs`, `src/Pairing.tsx`,
+  `src/Pointer.tsx`.
+- **Mac scroll capture**: `platform/macos.rs` `tap_callback` now reads the fixed-point scroll deltas
+  (fields 93/94) with a carried remainder, so a slow two-finger trackpad scroll is no longer read as 0
+  and dropped. Falls back to the integer fields for a wheel that only fills those; `release()` resets
+  the remainder. File: `platform/macos.rs`.
+- Old settings JSON without `scrollSpeed` still loads (default 1.0); test
+  `cursor_prefs_without_scroll_speed_still_load`.
+- No protocol change. Smooth scrolling is a separate piece (P4).

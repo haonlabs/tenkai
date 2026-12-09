@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA, plus the Retina right-edge and slow-trackpad fixes from LOKA PRs #3 and #4 by albarmuzaqi. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026): rebrand from LOKA, plus the Retina right-edge and slow-trackpad fixes from LOKA PRs #3 and #4 by albarmuzaqi, and fine-grained trackpad scroll capture. Original: LOKA by Aufa Nirsad.
 use super::{Captured, CursorSample, Gesture, Injected, InputEvent, SpatialPlatformEngine, Typed};
 use objc2_app_kit::{NSMainMenuWindowLevel, NSWindow, NSWindowCollectionBehavior};
 use std::{
@@ -65,6 +65,8 @@ const DELTA_Y: u32 = 5;
 const KEYCODE: u32 = 9;
 const SCROLL_AXIS1: u32 = 11;
 const SCROLL_AXIS2: u32 = 12;
+const FIXED_SCROLL_AXIS1: u32 = 93;
+const FIXED_SCROLL_AXIS2: u32 = 94;
 // undocumented gesture fields (as used by open-source gesture tools)
 const GESTURE_HID_TYPE: u32 = 110;
 const GESTURE_ZOOM: u32 = 113;
@@ -243,6 +245,7 @@ fn set_cursor_hidden(hide: bool) {
 fn release() {
     *CAPTURE.lock().unwrap() = None;
     *MOTION.lock().unwrap() = (0.0, 0.0);
+    *SCROLL_REST.lock().unwrap() = (0.0, 0.0);
     TAP.store(null_mut(), Ordering::SeqCst);
     let rl = RUN_LOOP.swap(null_mut(), Ordering::SeqCst);
     unsafe {
@@ -529,7 +532,19 @@ unsafe extern "C" fn tap_callback(_proxy: Ref, ty: u32, event: Ref, _info: Ref) 
         RIGHT_UP => Some(InputEvent::Button { button: 2, down: false }),
         OTHER_DOWN => Some(InputEvent::Button { button: field(BUTTON_NUMBER) as u8 + 1, down: true }),
         OTHER_UP => Some(InputEvent::Button { button: field(BUTTON_NUMBER) as u8 + 1, down: false }),
-        SCROLL => Some(InputEvent::Wheel { dx: field(SCROLL_AXIS2) as i32 * 120, dy: field(SCROLL_AXIS1) as i32 * 120 }),
+        SCROLL => {
+            // a trackpad scrolls in fractions of a line: the integer field reads 0 for slow strokes and drops them.
+            // Fixed-point deltas carry the fraction; an old-style wheel that only fills the integer field falls back.
+            let (mut fx, mut fy) = (CGEventGetDoubleValueField(event, FIXED_SCROLL_AXIS2) * 120.0, CGEventGetDoubleValueField(event, FIXED_SCROLL_AXIS1) * 120.0);
+            if fx == 0.0 && fy == 0.0 {
+                (fx, fy) = (field(SCROLL_AXIS2) as f64 * 120.0, field(SCROLL_AXIS1) as f64 * 120.0);
+            }
+            let mut rest = SCROLL_REST.lock().unwrap();
+            let (fx, fy) = (rest.0 + fx, rest.1 + fy);
+            let (dx, dy) = (fx.trunc(), fy.trunc());
+            *rest = (fx - dx, fy - dy);
+            (dx != 0.0 || dy != 0.0).then_some(InputEvent::Wheel { dx: dx as i32, dy: dy as i32 })
+        }
         KEY_DOWN | KEY_UP => {
             let code = field(KEYCODE) as u16;
             if ty == KEY_DOWN && code == 0x35 && flags & FLAG_CONTROL != 0 && flags & FLAG_ALT != 0 {
@@ -559,6 +574,9 @@ static SWIPE: Mutex<(f64, i64, f64)> = Mutex::new((0.0, 0, 0.0));
 
 /// Sub-point motion (x, y) not sent yet.
 static MOTION: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
+
+/// Sub-unit scroll (x, y) not sent yet; the fixed-point field is fractional lines.
+static SCROLL_REST: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
 
 /// A Spaces/Mission Control swipe (when it ends) or a pinch (every step) as a portable gesture.
 unsafe fn gesture(event: Ref, field: impl Fn(u32) -> i64) -> Option<InputEvent> {

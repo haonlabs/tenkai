@@ -3,6 +3,10 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { CursorPrefs } from "./Pairing";
 
+/** Scroll speed 0.25–4 on a log-ish slider: 1× sits in the middle. */
+const scrollStep = (v: number) => Math.round((Math.log(v / 0.25) / Math.log(16)) * 100);
+const scrollAt = (step: number) => +(0.25 * 16 ** (step / 100)).toFixed(2);
+
 /** How this computer's mouse and keyboard behave on the device they drive. Saved in the Rust settings. */
 export function Pointer({ initial, mac }: { initial: CursorPrefs; mac: boolean }) {
   const [p, setP] = useState(initial);
@@ -35,6 +39,23 @@ export function Pointer({ initial, mac }: { initial: CursorPrefs; mac: boolean }
             style={{ "--fill": `${((p.speed - 0.5) / 1.5) * 100}%` } as React.CSSProperties}
           />
           <span className="w-12 text-right tabular-nums text-muted">{p.speed.toFixed(2)}×</span>
+        </div>
+
+        <label htmlFor="scroll" className="text-muted">Scroll speed</label>
+        <div className="flex items-center gap-3">
+          <input
+            id="scroll"
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={scrollStep(p.scrollSpeed)}
+            onChange={(e) => change({ scrollSpeed: scrollAt(+e.target.value) })}
+            aria-valuetext={`${p.scrollSpeed.toFixed(2)} times`}
+            className="tenkai-range flex-1"
+            style={{ "--fill": `${scrollStep(p.scrollSpeed)}%` } as React.CSSProperties}
+          />
+          <span className="w-12 text-right tabular-nums text-muted">{p.scrollSpeed.toFixed(2)}×</span>
         </div>
 
         <label htmlFor="delay" className="text-muted">Edge delay</label>

@@ -1996,7 +1996,7 @@ fn start_session(app: &AppHandle, label: String, fp: String, portal: Portal, y: 
     let (os, text) = peer.unwrap_or_default();
     // an Android keymap is US only: characters go as text in this keyboard's layout; computers map keys themselves
     let layout = platform::key_text().filter(|_| os == "android");
-    let mut tune = kvm::Tune::new(prefs.speed, prefs.swap_ctrl_cmd && (os == "macos") != cfg!(target_os = "macos")).text(text, layout);
+    let mut tune = kvm::Tune::new(prefs.speed, prefs.scroll_speed, prefs.swap_ctrl_cmd && (os == "macos") != cfg!(target_os = "macos")).text(text, layout);
     tune.dwell = prefs.edge_delay_ms.min(u16::MAX.into()) as u16;
     let (app, engine) = (app.clone(), app.state::<Arc<dyn SpatialPlatformEngine>>().inner().clone());
     tauri::async_runtime::spawn(async move {
