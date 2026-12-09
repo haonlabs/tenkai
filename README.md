@@ -65,7 +65,9 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ## Updates
 
-In-app auto-update is **disabled** in Tenkai: LOKA's updater endpoint and signing key would install LOKA over the fork. Install new Tenkai builds from the [Releases page](https://github.com/haonlabs/tenkai/releases/latest).
+From 0.9.10 on, Tenkai updates itself: **About → Check again** (or the prompt on launch) downloads the signed
+update from the [latest Tenkai release](https://github.com/haonlabs/tenkai/releases/latest), verifies it, installs
+and relaunches. On macOS, allow Accessibility again after each update (Tenkai → About → Allow Accessibility).
 
 ## Credits
 

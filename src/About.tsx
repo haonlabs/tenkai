@@ -5,8 +5,12 @@ import { getVersion } from "@tauri-apps/api/app";
 import { Face } from "./Face";
 import { primaryButton, quietButton } from "./Pairing";
 
-// Tenkai has no public releases yet; link to the project it is based on, never to upstream's releases.
-const LINKS = [["Based on LOKA", "https://github.com/fanrsd/LOKA"]] as const;
+// Tenkai releases only: the app never offers upstream LOKA's releases.
+const RELEASES = "https://github.com/haonlabs/tenkai/releases";
+const LINKS = [
+  ["GitHub", "https://github.com/haonlabs/tenkai"],
+  ["Based on LOKA", "https://github.com/fanrsd/LOKA"],
+] as const;
 
 type Release = { tag: string; name: string; url: string; date: string; notes: string };
 
@@ -18,9 +22,16 @@ export function isNewer(tag: string, current: string) {
   return false;
 }
 
-/** Updates are off: upstream releases must never be offered to a Tenkai install. */
+/** Tenkai's own GitHub releases, newest first. Never upstream LOKA's. */
 async function fetchReleases(): Promise<Release[]> {
-  return [];
+  const r = await fetch("https://api.github.com/repos/haonlabs/tenkai/releases?per_page=10", { headers: { Accept: "application/vnd.github+json" } });
+  // unauthenticated API: 60 requests/hour per IP, shared behind VPNs like Cloudflare WARP or office NAT
+  if (r.status === 403 || r.status === 429) throw new Error("GitHub is limiting checks from this network right now. Try again later.");
+  if (!r.ok) throw new Error(`GitHub answered ${r.status}.`);
+  const list: { tag_name: string; name: string | null; html_url: string; published_at: string; body: string | null; draft: boolean; prerelease: boolean }[] = await r.json();
+  return list
+    .filter((x) => !x.draft && !x.prerelease)
+    .map((x) => ({ tag: x.tag_name, name: x.name || x.tag_name, url: x.html_url, date: x.published_at, notes: x.body ?? "" }));
 }
 
 /** `installable`: what the in-app updater can install here (signed `latest.json` entry for this platform + bundle). */
@@ -181,9 +192,20 @@ export function About({ update, seed, os, onClose, onUpdate, downloadUrl, extra 
                 )}
               </div>
             ) : (
-              <p className={`text-sm ${update.error ? "text-danger" : "text-muted"}`}>
-                {update.error ? `Couldn't check for updates. ${update.error}` : "Updates are turned off in Tenkai."}
-              </p>
+              <div className="flex items-center gap-3">
+                <p className={`flex-1 text-sm ${update.error ? "text-danger" : "text-muted"}`}>
+                  {update.error ? `Couldn't check for updates. ${update.error}` : "You have the latest version."}
+                </p>
+                {update.error ? (
+                  <button onClick={() => invoke("open_url", { url: RELEASES })} className={quietButton}>
+                    Open releases
+                  </button>
+                ) : (
+                  <button onClick={update.check} className={quietButton}>
+                    Check again
+                  </button>
+                )}
+              </div>
             )}
           </section>
 

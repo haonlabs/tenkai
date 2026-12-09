@@ -33,7 +33,7 @@ export function UpdatePrompt({ update, seed, downloadUrl, onClose }: { update: U
     // resolves only on failure: success restarts Tenkai (Windows: its installer closes and reopens it)
     invoke("install_update").catch((e) => setPhase({ at: "failed", error: String(e) }));
   };
-  const download = () => invoke("open_url", { url: downloadUrl ?? update.available?.url ?? "" });
+  const download = () => invoke("open_url", { url: downloadUrl ?? update.available?.url ?? "https://github.com/haonlabs/tenkai/releases/latest" });
   const pct = phase.at === "downloading" && phase.total ? Math.round((phase.done / phase.total) * 100) : null;
 
   return (

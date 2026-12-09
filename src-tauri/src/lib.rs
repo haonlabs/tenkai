@@ -1243,7 +1243,8 @@ pub fn run() {
                     })
                     .build(),
             )
-            // auto-update is off: the upstream endpoint and key would update this fork back to the original app
+            // signed in-app updates from Tenkai's own GitHub releases (never upstream LOKA's feed)
+            .plugin(tauri_plugin_updater::Builder::new().build())
             // started with the computer: straight to the tray (`--autostart`)
             .plugin(tauri_plugin_autostart::Builder::new().arg("--autostart").build());
     }

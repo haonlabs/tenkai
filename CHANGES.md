@@ -6,14 +6,26 @@ Tenkai is a modified version of [LOKA](https://github.com/fanrsd/LOKA) 0.9.9 by 
 Files changed by Tenkai carry a "Modified for Tenkai (2026)" header, except JSON files (which cannot hold
 comments) and generated lock files.
 
-## 0.9.10 — macOS menu-bar icon
+## 0.9.10 — In-app updates
 
-- The macOS menu-bar (tray) icon showed as a plain white square: `tray.png`, `tray@2x.png`,
+- **In-app updates**: Tenkai now updates itself, from this version on. It checks the signed `latest.json` on
+  the latest [Tenkai release](https://github.com/haonlabs/tenkai/releases/latest), verifies the signature
+  against the public key in `tauri.conf.json`, installs in place and relaunches (Windows: passive installer).
+  The updater endpoint is Tenkai's own; LOKA's feed and key are gone, so it can never install LOKA over Tenkai.
+- **Fix**: the macOS menu-bar (tray) icon showed as a plain white square: `tray.png`, `tray@2x.png`,
   `tray-active.png` and `tray-active@2x.png` were fully opaque, and a macOS template image uses alpha only.
   They are re-rendered from `tray.svg`/`tray-active.svg` as a black glyph on a transparent background.
 - The Windows tray `tray.ico`/`tray-active.ico` are re-rendered from `tray-win.svg`/`tray-win-active.svg`
   (the active variant was stale), keeping transparency around the badge at every size.
 - `tray_icons::both_variants_decode` now fails if either tray image has no transparent or no opaque pixels.
+
+**Windows:** uninstall LOKA first, then run `Tenkai_0.9.10_x64-setup.exe` (or the `.msi`). SmartScreen:
+choose **More info → Run anyway**. After this version, use **Update now** in About.
+**macOS:** uninstall LOKA first, open `Tenkai_0.9.10_aarch64.dmg` and drag Tenkai to Applications. The app is
+unsigned: first launch, click **Done**, then System Settings → Privacy & Security → **Open Anyway** (macOS 14
+and older: right-click → **Open**). If it says "damaged", run `xattr -dr com.apple.quarantine /Applications/Tenkai.app`.
+Allow Accessibility and Local Network. **After every update, macOS asks for Accessibility again:** Tenkai →
+About → Allow Accessibility (remove Tenkai from the list with − and turn it on again).
 
 ## P0 — Rebrand and setup
 
@@ -27,9 +39,9 @@ comments) and generated lock files.
   `gen/android`, `src/Control.tsx`).
 - Runtime file names and local keys renamed: journal `tenkai.log`, temp prefixes, localStorage keys,
   Linux udev file names, CSS `tenkai-range` class.
-- **Auto-update disabled**: removed the updater endpoint and signing key from `tauri.conf.json`, removed
-  `tauri-plugin-updater` from `Cargo.toml`/`Cargo.lock`, stubbed `update.rs`, and removed the GitHub releases
-  feed from `src/About.tsx`.
+- **Auto-update disabled, then restored for Tenkai in 0.9.10**: P0 removed the LOKA updater endpoint and
+  signing key, `tauri-plugin-updater` and the releases feed; 0.9.10 adds them back pointed only at
+  `haonlabs/tenkai` and its own signing key (see the 0.9.10 section above).
 - Kept LOKA network protocol identifiers unchanged for interoperability: ALPN `loka/2`, certificate name
   `loka`, UDP 53318, and the wire format (`network/secure.rs` documents why).
 - Notices and docs: appended a Tenkai section to `NOTICE`; rewrote `README.md` and `README.id.md` with credit;

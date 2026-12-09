@@ -1,0 +1,139 @@
+name: Release
+
+# Builds the signed updater artifacts and publishes a GitHub release + latest.json.
+# Push a v* tag (or run this workflow on that tag) to release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  macos:
+    name: macOS arm64
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run tauri build -- --target aarch64-apple-darwin --bundles app,dmg
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          if-no-files-found: error
+          path: |
+            src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+            src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz
+            src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
+
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis,msi
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          if-no-files-found: error
+          path: |
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe.sig
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
+
+  release:
+    name: Publish release
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Create latest.json and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" == v* ]] || { echo "Run this workflow on a v* tag, not $TAG"; exit 1; }
+          VERSION="${TAG#v}"
+
+          APP=$(find artifacts -name '*.app.tar.gz' | head -1)
+          APP_SIG=$(find artifacts -name '*.app.tar.gz.sig' | head -1)
+          EXE=$(find artifacts -name '*setup.exe' | head -1)
+          EXE_SIG=$(find artifacts -name '*setup.exe.sig' | head -1)
+          for f in "$APP" "$APP_SIG" "$EXE" "$EXE_SIG"; do
+            [[ -s "$f" ]] || { echo "Missing updater artifact (app=$APP sig=$APP_SIG exe=$EXE exesig=$EXE_SIG)"; exit 1; }
+          done
+
+          # Release notes: the version's section in CHANGES.md, heading removed.
+          awk -v ver="$VERSION" 'index($0, "## " ver " ") == 1 { f=1; next } f && /^## / { exit } f' CHANGES.md > notes.md
+          [[ -s notes.md ]] || { echo "No 0.9.x section in CHANGES.md for $VERSION"; exit 1; }
+
+          URL="https://github.com/haonlabs/tenkai/releases/download/$TAG"
+          jq -n \
+            --arg version "$VERSION" \
+            --arg notes "$(cat notes.md)" \
+            --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg app_sig "$(cat "$APP_SIG")" \
+            --arg app_url "$URL/$(basename "$APP")" \
+            --arg exe_sig "$(cat "$EXE_SIG")" \
+            --arg exe_url "$URL/$(basename "$EXE")" \
+            '{version: $version, notes: $notes, pub_date: $pub_date,
+              platforms: {
+                "darwin-aarch64": {signature: $app_sig, url: $app_url},
+                "windows-x86_64": {signature: $exe_sig, url: $exe_url}
+              }}' > latest.json
+
+          gh release create "$TAG" \
+            --repo haonlabs/tenkai \
+            --title "Tenkai $VERSION" \
+            --notes-file notes.md \
+            "$APP" "$APP_SIG" \
+            "$EXE" "$EXE_SIG" \
+            $(find artifacts -name '*.msi') \
+            $(find artifacts -name '*.dmg') \
+            latest.json
+
+          # Checksums of everything just published (the dmg, the signed updater files and latest.json).
+          sha256sum "$APP" "$APP_SIG" "$EXE" "$EXE_SIG" \
+            $(find artifacts -name '*.msi') $(find artifacts -name '*.dmg') latest.json \
+            | sed 's#  .*/#  #' > SHA256SUMS.txt
+          gh release upload "$TAG" --repo haonlabs/tenkai SHA256SUMS.txt
+
+      - name: Summary
+        run: |
+          echo "Release: https://github.com/haonlabs/tenkai/releases/tag/${{ github.ref_name }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "latest.json: https://github.com/haonlabs/tenkai/releases/latest/download/latest.json" >> "$GITHUB_STEP_SUMMARY"
