@@ -433,6 +433,60 @@ fn show_cursors() {
     }
 }
 
+/// Lifts the mouse buttons a broken session may have left down here.
+fn release_buttons() {
+    unsafe {
+        for flags in [MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_MIDDLEUP] {
+            let mut input: INPUT = zeroed();
+            input.r#type = INPUT_MOUSE;
+            input.Anonymous.mi.dwFlags = flags;
+            input.Anonymous.mi.dwExtraInfo = TAG;
+            SendInput(1, &input, size_of::<INPUT>() as i32);
+        }
+    }
+}
+
+/// Thread running a Windows virtual drag right now (`0`: none). A stuck OLE drag lives on its own thread;
+/// on session end it is posted WM_QUIT so it cannot keep input or the cursor after the session is gone.
+static DRAG_THREAD: AtomicU32 = AtomicU32::new(0);
+
+/// The drag thread registers itself.
+pub(crate) fn drag_started() {
+    DRAG_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
+}
+
+/// The drag thread is done; a later session end must not post to a recycled thread id.
+pub(crate) fn drag_finished() {
+    DRAG_THREAD.store(0, Ordering::SeqCst);
+}
+
+/// Session over: lift any button a carried drag left down, give the cursor back and, after a short grace so a
+/// pending drop can finish, wake a still running OLE drag out of its modal loop (it cancels itself through its
+/// IDropSource).
+pub(crate) fn end_session_drag_cleanup() {
+    release_buttons();
+    show_cursors();
+    let tid = DRAG_THREAD.load(Ordering::SeqCst);
+    if tid == 0 {
+        return;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if DRAG_THREAD.load(Ordering::SeqCst) == tid {
+            unsafe {
+                PostThreadMessageW(tid, WM_QUIT, 0, 0);
+            }
+        }
+    });
+}
+
+/// Last resort (hang watchdog): restore the cursor scheme and lift every mouse button a hung session may
+/// have left down, whether or not a drag is still registered.
+pub(crate) fn emergency_restore() {
+    release_buttons();
+    show_cursors();
+}
+
 /// Opts out of Windows 11's automatic throttling of minimized/hidden apps (low QoS, timer resolution ignored).
 pub fn keep_running() {
     use windows_sys::Win32::System::Threading::*;

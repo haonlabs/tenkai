@@ -4,32 +4,182 @@
 //! async-capable, so Explorer copies on its own thread after the drop instead of inside `DoDragDrop`.
 
 use super::Growing;
-use crate::network::transfer::Promised;
+use crate::{
+    kvm,
+    network::transfer::Promised,
+    platform::{drag_finished, drag_started, emergency_restore},
+};
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
     ffi::c_void,
     mem::ManuallyDrop,
+    path::PathBuf,
+    time::{Duration, Instant},
 };
 use windows::{
-    core::{implement, Ref, BOOL, HRESULT},
+    core::{implement, Interface, Ref, BOOL, HRESULT},
     Win32::{
         Foundation::*,
         Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL},
-        System::{Com::*, Memory::*, Ole::*},
+        System::{Com::*, Memory::*, Ole::*, SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS}},
         UI::Shell::*,
     },
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, GetCursorPos, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 type WinResult<T> = windows::core::Result<T>;
 
-pub fn start(window: &tauri::WebviewWindow, batch: u64, files: Vec<Promised>) -> Result<(), String> {
-    let hwnd = HWND(window.hwnd().map_err(|e| e.to_string())?.0 as _);
-    unsafe {
-        let _ = OleInitialize(None);
-        let data: IDataObject = Files::new(batch, files).map_err(|e| e.message())?.into();
-        // the shell's own drop source (button up drops, Esc cancels) and generic drag image
-        SHDoDragDrop(Some(hwnd), &data, None::<&IDropSource>, DROPEFFECT_COPY).map(|_| ()).map_err(|e| e.message())
+/// Start a streamed drag of `files` on a thread of its own. OLE's modal drag loop must never run inside the
+/// tao main-thread handler: on 2026-12-09 it stayed there after the session ended, hiding both cursors and
+/// leaving the tray (Quit included) dead until End Task.
+pub fn start(_window: &tauri::WebviewWindow, batch: u64, files: Vec<Promised>) -> Result<(), String> {
+    spawn_drag(batch, files, "streamed drag")
+}
+
+/// Start a drag of complete files (the button is already held) the same way.
+pub fn start_files(_window: &tauri::WebviewWindow, files: Vec<PathBuf>) -> Result<(), String> {
+    let batch = uuid::Uuid::new_v4().as_u128() as u64;
+    let files = files
+        .into_iter()
+        .filter_map(|path| {
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            Some(Promised { name, path, size })
+        })
+        .collect();
+    spawn_drag(batch, files, "drag")
+}
+
+fn spawn_drag(batch: u64, files: Vec<Promised>, what: &'static str) -> Result<(), String> {
+    // A drag either belongs to the driven session that is running now, or it is a drag coming back with the
+    // cursor after a driving session ended (there is no session then). Both go on their own thread; only the
+    // first must be cancelled when that session ends.
+    let epoch = kvm::session_epoch();
+    let belongs = kvm::driven();
+    std::thread::Builder::new()
+        .name("tenkai-drag".into())
+        .spawn(move || unsafe { drag_on_thread(batch, files, what, epoch, belongs) })
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// The drag thread: its own STA, its own tiny window under the cursor, and a drop source that cancels once
+/// the session that started it is gone.
+unsafe fn drag_on_thread(batch: u64, files: Vec<Promised>, what: &str, epoch: u64, belongs: bool) {
+    let ole = OleInitialize(None).is_ok();
+    let hwnd = if ole { make_window() } else { std::ptr::null_mut() };
+    if !ole || hwnd.is_null() {
+        journal!("{what}: OLE/window setup failed");
+        emergency_restore();
+        return;
+    }
+    drag_started();
+    journal!("{what}: started on its own thread");
+    let data: IDataObject = match Files::new(batch, files) {
+        Ok(f) => f.into(),
+        Err(e) => {
+            journal!("{what}: {}", e.message());
+            drag_finished();
+            emergency_restore();
+            DestroyWindow(hwnd);
+            OleUninitialize();
+            return;
+        }
+    };
+    let source: IDropSource = DropSource { epoch, belongs, gone_since: Cell::new(None), started: Instant::now() }.into();
+    match SHDoDragDrop(Some(HWND(hwnd)), &data, &source, DROPEFFECT_COPY) {
+        Ok(effect) => journal!("{what}: ended ({})", effect.0),
+        Err(e) => journal!("{what}: {}", e.message()),
+    }
+    drag_finished();
+    // With IDataObjectAsyncCapability Explorer copies on its own thread after the drop; keep this apartment
+    // pumping until those reads are done (bounded, so a lost waiter cannot keep the thread forever).
+    if let Ok(cap) = data.cast::<IDataObjectAsyncCapability>() {
+        let until = Instant::now() + Duration::from_secs(30);
+        while cap.InOperation().map(|b| b.as_bool()).unwrap_or(false) && Instant::now() < until {
+            pump();
+        }
+    }
+    emergency_restore();
+    DestroyWindow(hwnd);
+    OleUninitialize();
+}
+
+/// A tiny, non-activating window at the cursor for OLE to own the drag; destroyed when the drag ends.
+unsafe fn make_window() -> windows_sys::Win32::Foundation::HWND {
+    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    let mut at = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+    GetCursorPos(&mut at);
+    let hwnd = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+        class.as_ptr(),
+        std::ptr::null(),
+        WS_POPUP,
+        at.x,
+        at.y,
+        1,
+        1,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+        std::ptr::null(),
+    );
+    hwnd
+}
+
+/// Cancels the drag once the session that started it is over (the button state alone may never reach a stuck
+/// OLE loop). A short grace lets a drop that is already in flight through.
+#[implement(IDropSource)]
+struct DropSource {
+    epoch: u64,
+    /// started while this computer was being driven: cancel as soon as that session is over
+    belongs: bool,
+    gone_since: Cell<Option<Instant>>,
+    started: Instant,
+}
+
+#[allow(non_snake_case)]
+impl IDropSource_Impl for DropSource_Impl {
+    fn QueryContinueDrag(&self, escape: BOOL, keys: MODIFIERKEYS_FLAGS) -> HRESULT {
+        if escape.as_bool() {
+            return DRAGDROP_S_CANCEL;
+        }
+        let up = keys.0 & MK_LBUTTON.0 == 0;
+        if self.belongs && kvm::session_epoch() != self.epoch {
+            let since = match self.gone_since.get() {
+                Some(at) => at,
+                None => {
+                    let at = Instant::now();
+                    self.gone_since.set(Some(at));
+                    at
+                }
+            };
+            // the session that started this drag is over: let a drop already in flight finish, but never
+            // outlive it by more than 2 s even if the button state never reaches OLE
+            if (up && since.elapsed() >= Duration::from_millis(150)) || since.elapsed() >= Duration::from_secs(2) {
+                return DRAGDROP_S_CANCEL;
+            }
+        }
+        // A drag coming back with the cursor has no session of its own; a new session is a good time to stop it.
+        if !self.belongs && kvm::session_epoch() != self.epoch {
+            return DRAGDROP_S_CANCEL;
+        }
+        // no drag may stay modal forever, even if every button-state message is lost
+        if self.started.elapsed() >= Duration::from_secs(60) {
+            return DRAGDROP_S_CANCEL;
+        }
+        if up {
+            DRAGDROP_S_DROP
+        } else {
+            S_OK
+        }
+    }
+
+    fn GiveFeedback(&self, _: DROPEFFECT) -> HRESULT {
+        DRAGDROP_S_USEDEFAULTCURSORS
     }
 }
 

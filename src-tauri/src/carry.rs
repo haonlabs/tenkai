@@ -115,7 +115,7 @@ impl Carry {
     }
 }
 
-/// Start a native drag of `files` (drag `batch`, still arriving) under the cursor. Main thread only.
+/// Start a native drag of `files` (drag `batch`, still arriving) under the cursor.
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 pub fn stream_drag(window: &tauri::WebviewWindow, batch: u64, files: Vec<Promised>) -> Result<(), String> {
     vdrag::start(window, batch, files)
@@ -124,6 +124,12 @@ pub fn stream_drag(window: &tauri::WebviewWindow, batch: u64, files: Vec<Promise
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn stream_drag(_: &tauri::WebviewWindow, _: u64, _: Vec<Promised>) -> Result<(), String> {
     Err("streamed drags need Windows or macOS".into())
+}
+
+/// Start a native drag of complete files in `files`.
+#[cfg(target_os = "windows")]
+pub fn start_files(window: &tauri::WebviewWindow, files: Vec<PathBuf>) -> Result<(), String> {
+    vdrag::start_files(window, files)
 }
 
 /// No byte of a streamed batch for this long: its sender is gone.
