@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Modified for Tenkai (2026): original Tenkai tray glyph (active), macOS template: black + alpha. -->
+<!-- Direction A "Lingkar": a closed ring + solid centre means the cursor is on another computer. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18">
+  <g fill="none" stroke="#000" stroke-linecap="round">
+    <circle cx="8" cy="10" r="4.4" stroke-width="1.7"/>
+    <circle cx="8" cy="10" r="6.6" stroke-width="1.1" stroke-opacity="0.55"/>
+  </g>
+  <circle cx="8" cy="10" r="2.2" fill="#000"/>
+  <circle cx="14" cy="4" r="1.8" fill="#000"/>
+</svg>

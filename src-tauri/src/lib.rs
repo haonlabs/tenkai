@@ -1679,11 +1679,55 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 show_main(tray.app_handle());
             }
         });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
+    if let Some(icon) = tray_image(false) {
+        tray = tray.icon(icon);
+        // macOS: a black-on-transparent template image, tinted by the menu bar (dark or light)
+        #[cfg(target_os = "macos")]
+        {
+            tray = tray.icon_as_template(true);
+        }
     }
     tray.build(app)?;
     Ok(())
+}
+
+/// The Tenkai tray glyph: `active` (a closed ring) while this computer drives another one.
+/// macOS gets the black template PNG (18 pt, @2x here); elsewhere the Windows `.ico` badge.
+#[cfg(desktop)]
+fn tray_image(active: bool) -> Option<tauri::image::Image<'static>> {
+    #[cfg(target_os = "macos")]
+    let bytes: &'static [u8] = if active {
+        include_bytes!("../icons/tray-active@2x.png")
+    } else {
+        include_bytes!("../icons/tray@2x.png")
+    };
+    #[cfg(not(target_os = "macos"))]
+    let bytes: &'static [u8] = if active {
+        include_bytes!("../icons/tray-active.ico")
+    } else {
+        include_bytes!("../icons/tray.ico")
+    };
+    tauri::image::Image::from_bytes(bytes).ok()
+}
+
+#[cfg(all(test, desktop))]
+mod tray_icons {
+    /// The tray files are embedded and decodable: an `.ico` needs tauri's `image-ico` feature.
+    #[test]
+    fn both_variants_decode() {
+        let idle = super::tray_image(false).expect("idle tray icon decodes");
+        let active = super::tray_image(true).expect("active tray icon decodes");
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!((idle.width(), idle.height()), (36, 36));
+            assert_eq!((active.width(), active.height()), (36, 36));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert!(idle.width() >= 16 && idle.height() >= 16);
+            assert!(active.width() >= 16 && active.height() >= 16);
+        }
+    }
 }
 
 /// Open, "Control <device>" for every placed paired device (switch to it without the edge), Disconnect,
@@ -1740,6 +1784,13 @@ fn refresh_tray(app: &AppHandle) {
     #[cfg(desktop)]
     if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY), tray_menu(app)) {
         let _ = tray.set_menu(Some(menu));
+        if let Some(icon) = tray_image(DRIVING.load(Ordering::SeqCst)) {
+            // macOS: set both together so the template flag survives and the icon doesn't flicker
+            #[cfg(target_os = "macos")]
+            let _ = tray.set_icon_with_as_template(Some(icon), true);
+            #[cfg(not(target_os = "macos"))]
+            let _ = tray.set_icon(Some(icon));
+        }
     }
     let _ = app;
 }
@@ -2230,6 +2281,8 @@ async fn track(app: AppHandle, engine: Arc<dyn SpatialPlatformEngine>, state: Ap
         if busy != was_busy {
             was_busy = busy;
             changed = std::time::Instant::now();
+            // the tray glyph turns solid while the cursor is on another computer
+            refresh_tray(&app);
         }
         ticks = ticks.wrapping_add(1);
         if busy && ticks % 6 == 0 {

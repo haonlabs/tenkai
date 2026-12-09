@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Modified for Tenkai (2026): original Tenkai Windows tray icon (idle). -->
+<!-- Direction A "Lingkar" on the direction C "Cakrawala" night tile, simplified to read at 16 px. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="n" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0d1526"/>
+      <stop offset="1" stop-color="#05070d"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#n)"/>
+  <circle cx="102.5" cy="153.75" r="43.75" fill="none" stroke="#ffb23e" stroke-width="17"/>
+  <circle cx="102.5" cy="153.75" r="80" fill="none" stroke="#ffb23e" stroke-width="12.5"
+          stroke-opacity="0.55" stroke-dasharray="375 100" transform="rotate(13 102.5 153.75)"/>
+  <circle cx="102.5" cy="153.75" r="18.75" fill="#ffb23e"/>
+  <circle cx="180" cy="80" r="14.5" fill="#ffb23e"/>
+</svg>
