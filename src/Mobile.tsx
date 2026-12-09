@@ -140,7 +140,7 @@ export function Mobile() {
   return (
     <main className="min-h-full px-5 pb-10 pt-14">
       <header className="flex items-center gap-3">
-        <Face seed={device.info.fingerprint} size={40} />
+        <Face seed={device.info.fingerprint} size={40} self />
         <div className="min-w-0 flex-1">
           <p className="truncate font-semibold">{device.info.alias}</p>
           <p className="text-xs text-muted">Visible on this Wi-Fi</p>
@@ -159,7 +159,7 @@ export function Mobile() {
 
       {device.paired.length === 0 && nearby.length === 0 && (
         <div className="mt-10 flex flex-col items-center text-center">
-          <Face seed={device.info.fingerprint} size={72} mood="searching" />
+          <Face seed={device.info.fingerprint} size={72} mood="searching" self />
           <p className="mt-6 font-semibold">Looking for computers</p>
           <p className="mt-1 max-w-[30ch] text-sm leading-relaxed text-muted">Open Tenkai on your computer, on the same Wi-Fi as this phone.</p>
         </div>

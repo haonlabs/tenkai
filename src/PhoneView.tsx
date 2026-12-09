@@ -66,7 +66,7 @@ export function PhoneView() {
         <BezelPortal side={side} event="spatial-remote" />
       </div>
       <section className="relative flex h-full flex-col px-7 pt-10">
-        <Face seed="sim-mobile" size={56} mood={progress ? "waiting" : "idle"} />
+        <Face seed="sim-mobile" size={56} mood={progress ? "waiting" : "idle"} self />
         <h1 className="mt-5 font-display text-[28px] font-extrabold leading-none tracking-[-0.035em]">Simulated phone</h1>
         <p className="mt-2 text-sm leading-relaxed text-muted">
           {items.length === 0 && !progress ? "Push the cursor or drop a file past the edge." : "Received"}

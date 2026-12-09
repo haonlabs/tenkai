@@ -51,7 +51,7 @@ export function UpdatePrompt({ update, seed, downloadUrl, onClose }: { update: U
           {[0, 0.8].map((d) => (
             <span key={d} aria-hidden className="absolute inset-3 rounded-full border-2 border-accent/60" style={{ animation: `ripple 1.6s ease-out ${d}s infinite` }} />
           ))}
-          <Face seed={seed} size={84} mood={phase.at === "failed" ? "sad" : busy ? "waiting" : "happy"} />
+          <Face seed={seed} size={84} mood={phase.at === "failed" ? "sad" : busy ? "waiting" : "happy"} self />
         </div>
 
         <p className="mt-3 rounded-full bg-accent/15 px-2.5 py-0.5 text-xs font-semibold text-accent">New version</p>
