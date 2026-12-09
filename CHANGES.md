@@ -41,3 +41,21 @@ Cherry-picked from LOKA pull request heads (authorship kept, original commits `4
 - **Slow trackpad strokes don't move the other cursor** (PR #4): `tap_callback` reads the double motion
   deltas and carries the sub-point remainder in `MOTION`, which `release()` resets. File: `platform/macos.rs`.
 - No protocol change.
+
+## P2 — Tenkai identity: app icon and tray icon (direction A "Lingkar")
+
+The chosen visual direction is C "Cakrawala"; its logo was swapped for A's expanding rings, drawn in C's
+night-and-amber palette (original artwork, no LOKA or anime assets).
+
+- New `src-tauri/icons/source.svg`; `npx tauri icon` regenerated `32x32`, `64x64`, `128x128`,
+  `128x128@2x`, `icon.png`, `icon.icns`, `icon.ico`, the Windows `Square*Logo`/`StoreLogo` images and the
+  Android mipmaps in `icons/android`, copied into `gen/android`'s `res/mipmap-*` too.
+- Android adaptive icon background is `#070A12` (night); `ic_launcher_round.xml` now matches `ic_launcher.xml`
+  and the old `@color/ic_launcher_bg` (`#0B0D16`) is gone.
+- New tray sources and files: `tray.svg` → `tray.png` (18 px) / `tray@2x.png` (36 px) and
+  `tray-active.svg` → the same pair, black + alpha for macOS templates; `tray-win.svg` /
+  `tray-win-active.svg` → `tray.ico` / `tray-active.ico` (16–256 px) for Windows.
+- `setup_tray` now loads those instead of `default_window_icon`, with `icon_as_template(true)` on macOS;
+  `refresh_tray` swaps to the active glyph while this computer drives another one (the tracker calls it when
+  a crossing starts or ends). `Cargo.toml`: enabled tauri's `image-ico` feature to decode the `.ico` at runtime.
+
