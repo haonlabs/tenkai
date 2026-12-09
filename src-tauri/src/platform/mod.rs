@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026): rebrand from LOKA, plus the Retina right-edge fix from LOKA PR #3 by albarmuzaqi. Original: LOKA by Aufa Nirsad.
 //! OS abstraction for the Bezel Portal. All coordinates are global physical pixels,
 //! top-left origin of the primary display (same space as `tauri::Monitor`).
 

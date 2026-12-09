@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026): rebrand from LOKA, plus the Retina right-edge and slow-trackpad fixes from LOKA PRs #3 and #4 by albarmuzaqi. Original: LOKA by Aufa Nirsad.
 use super::{Captured, CursorSample, Gesture, Injected, InputEvent, SpatialPlatformEngine, Typed};
 use objc2_app_kit::{NSMainMenuWindowLevel, NSWindow, NSWindowCollectionBehavior};
 use std::{

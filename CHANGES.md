@@ -29,3 +29,15 @@ comments) and generated lock files.
   `scripts/release.mjs`, and retargeted `codemagic.yaml` to build an unsigned universal `.app`/`.dmg` only.
 - Not touched in this piece: network protocol logic, `platform/windows.rs` logic (except comments),
   `kvm.rs` scroll code, and `platform/macos.rs` logic (string edits only).
+
+## P1 — Mac Retina edge and slow trackpad (upstream PRs #3 and #4, by albarmuzaqi)
+
+Cherry-picked from LOKA pull request heads (authorship kept, original commits `4d5ad76` and `baf6b7f`):
+
+- **Retina right edge never crosses** (PR #3): `Portal::sample` now treats up to 1 px past the last pixel as
+  the edge, and macOS `scale_at` looks a point inward when the cursor sits exactly on a display's right/bottom
+  bound. New test `retina_cursor_a_fraction_past_the_last_pixel_is_on_the_edge`.
+  Files: `platform/mod.rs`, `platform/macos.rs`.
+- **Slow trackpad strokes don't move the other cursor** (PR #4): `tap_callback` reads the double motion
+  deltas and carries the sub-point remainder in `MOTION`, which `release()` resets. File: `platform/macos.rs`.
+- No protocol change.
