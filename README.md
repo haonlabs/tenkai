@@ -2,7 +2,7 @@
 
 <div align="center">
 
-<img src="docs/icon.png" width="96" alt="Tenkai icon: a cursor with a face next to a glowing edge">
+<img src="docs/icon.png" width="96" alt="Tenkai icon: concentric Lingkar rings in amber on a night sky">
 
 # Tenkai
 

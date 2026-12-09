@@ -1,3 +1,4 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 import { useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Terminal as XTerm } from "@xterm/xterm";
@@ -18,11 +19,12 @@ export function Terminal({ fingerprint, alias, onClose }: { fingerprint: string;
       fontSize: 13,
       cursorBlink: true,
       theme: {
-        background: token("--color-raised"),
-        foreground: token("--color-fg"),
-        cursor: token("--color-accent"),
-        cursorAccent: token("--color-raised"),
-        selectionBackground: "#eceff733",
+        background: token("--tk-raised"),
+        foreground: token("--tk-fg"),
+        cursor: token("--tk-accent"),
+        cursorAccent: token("--tk-raised"),
+        // xterm parses #rrggbbaa; --tk-accent is always a 6-digit hex token
+        selectionBackground: token("--tk-accent") + "33",
       },
     });
     const fit = new FitAddon();
@@ -87,7 +89,7 @@ export function Terminal({ fingerprint, alias, onClose }: { fingerprint: string;
           Close
         </button>
       </header>
-      <div className="mx-4 mb-4 min-h-0 flex-1 overflow-hidden rounded-[24px] bg-raised p-3 ring-1 ring-line">
+      <div className="mx-4 mb-4 min-h-0 flex-1 overflow-hidden rounded-card bg-raised p-3 ring-1 ring-line">
         <div ref={host} className="h-full w-full" />
       </div>
     </div>
