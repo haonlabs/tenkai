@@ -204,7 +204,7 @@ export function PairPrompt({ selfSeed }: { selfSeed: string }) {
               <span key={i} className="h-1 w-1 rounded-full bg-accent" style={{ opacity: 0.35 + i * 0.25 }} />
             ))}
           </span>
-          <Face seed={selfSeed} size={64} look="left" />
+          <Face seed={selfSeed} size={64} look="left" self />
         </div>
         <h2 id="pair-title" className="mt-6 font-display text-[26px] font-bold leading-tight tracking-[-0.025em]">
           Pair with {alias}?
