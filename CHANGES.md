@@ -149,6 +149,7 @@ night-and-amber palette (original artwork, no LOKA or anime assets).
   (centre dot, solid ring, broken ring, cursor dot) in the `--tk-accent` tokens. Props are unchanged, and the
   mood still rides a status dot plus the one-word title: `happy` closes the boundary like the tray's active
   glyph, `waiting` pulses the cursor dot, `sad` fades to `--tk-faint`, `searching` spreads rings from the centre.
+- The Lingkar rings now mark only this computer: `src/Face.tsx` gains an optional `self` prop (default off) that keeps the screen-with-a-glowing-edge device mark for every other device, and `src/Home.tsx` / `src/Pairing.tsx` pass it where they show this computer.
 
 
 ## S1 — Home: three areas, a visible device panel, one connection check
