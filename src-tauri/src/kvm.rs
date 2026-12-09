@@ -580,6 +580,8 @@ pub struct Tune {
     rest: (f32, f32),
     /// sub-notch scroll left over after scaling, so slow speeds still scroll
     wheel_rest: (f32, f32),
+    /// smooth scroll: `send_session` splits whole wheel notches into steps (set by its caller)
+    pub smooth: bool,
     locked: bool,
     /// double-tap Ctrl: when the Ctrl now held went down (and nothing else since), when the last clean tap ended
     ctrl_down: Option<(Instant, bool)>,
@@ -611,6 +613,7 @@ impl Tune {
             swap_ctrl_cmd,
             rest: (0.0, 0.0),
             wheel_rest: (0.0, 0.0),
+            smooth: false,
             locked: false,
             ctrl_down: None,
             tapped: None,
@@ -731,6 +734,70 @@ impl Tune {
     }
 }
 
+/// Smooth scrolling: a whole wheel notch from a real wheel goes out as small steps over ~90 ms, so the
+/// other side scrolls in pixels instead of jumping a line. New notches join what is pending, so a fast
+/// spin never queues up lag. Trackpad deltas are already fine and pass through unchanged.
+/// `ponytail:` fixed 6 steps / 90 ms; tune on real hardware if it feels stepped.
+struct Smooth {
+    /// what is still to send, in 1/120-notch units
+    pending: (i32, i32),
+    /// when the burst started, while one is running
+    at: Option<Instant>,
+    /// steps sent in this burst
+    sent: u32,
+}
+
+const SMOOTH_STEPS: u32 = 6;
+const SMOOTH_MS: u64 = 90;
+const SMOOTH_STEP: Duration = Duration::from_millis(SMOOTH_MS / SMOOTH_STEPS as u64);
+
+impl Smooth {
+    fn new() -> Self {
+        Self { pending: (0, 0), at: None, sent: 0 }
+    }
+
+    /// The notch in `(dx, dy)`, if it is one: a real wheel steps by whole 120s on one axis.
+    fn notch(dx: i32, dy: i32) -> Option<(i32, i32)> {
+        let whole = |d: i32| d != 0 && d % 120 == 0;
+        match (dx, dy) {
+            (0, dy) if whole(dy) => Some((0, dy)),
+            (dx, 0) if whole(dx) => Some((dx, 0)),
+            _ => None,
+        }
+    }
+
+    /// Adds a notch, starting a burst if none is running.
+    fn push(&mut self, (dx, dy): (i32, i32), now: Instant) {
+        self.pending = (self.pending.0 + dx, self.pending.1 + dy);
+        if self.at.is_none() {
+            self.at = Some(now);
+            self.sent = 0;
+        }
+    }
+
+    fn active(&self) -> bool {
+        self.at.is_some()
+    }
+
+    /// When the next step is due.
+    fn due(&self) -> Option<Instant> {
+        self.at.map(|t| t + SMOOTH_STEP * (self.sent + 1))
+    }
+
+    /// The next frame: an even share of what is pending, the rest on the last step, so the sum is exact.
+    fn step(&mut self) -> Option<(i32, i32)> {
+        let (px, py) = self.pending;
+        let left = SMOOTH_STEPS - self.sent;
+        let (dx, dy) = if left <= 1 { (px, py) } else { (px / left as i32, py / left as i32) };
+        self.pending = (px - dx, py - dy);
+        self.sent += 1;
+        if self.sent >= SMOOTH_STEPS || self.pending == (0, 0) {
+            self.at = None;
+        }
+        (dx != 0 || dy != 0).then_some((dx, dy))
+    }
+}
+
 /// Sender side: capture local input and stream it until the peer returns control, Ctrl+Alt+Esc, or an error.
 /// Local input is always restored before returning. `drag`: a file drag crossing along (its transfer batch).
 /// Returns the batch of a file drag the peer sent back with the cursor, if any.
@@ -752,6 +819,8 @@ pub async fn send_session(
     // before Enter: when capture fails (a Mac without Accessibility), the peer's cursor must not jump to its edge
     engine.start_capture((m.x + m.w / 2.0, m.y + m.h / 2.0), tx).map_err(io::Error::other)?;
     let mut alive = tokio::time::interval(Duration::from_millis(500));
+    // whole wheel notches waiting to go out as smooth steps
+    let mut smooth = Smooth::new();
 
     // reading in its own task keeps frames intact when the select below picks the other branch
     // shortcut: the Client's clipboard only comes back on an edge return, not on Ctrl+Alt+Esc; add a Leave ack if needed.
@@ -808,6 +877,14 @@ pub async fn send_session(
                         crate::platform::feed();
                         continue;
                     }
+                    _ = tokio::time::sleep_until(smooth.due().unwrap_or_else(|| Instant::now() + Duration::from_secs(60)).into()), if smooth.active() => {
+                        if let Some((dx, dy)) = smooth.step() {
+                            if let Some(msg) = tune.shape(InputEvent::Wheel { dx, dy }) {
+                                timeout(WRITE_TIMEOUT, send(&mut wr, msg)).await??;
+                            }
+                        }
+                        continue;
+                    }
                 },
             };
             let e = match c {
@@ -846,6 +923,14 @@ pub async fn send_session(
                 Typed::Text(text) => {
                     timeout(WRITE_TIMEOUT, write_text(&mut wr, &text)).await??;
                     continue;
+                }
+            }
+            if tune.smooth {
+                if let InputEvent::Wheel { dx, dy } = e {
+                    if let Some(d) = Smooth::notch(dx, dy) {
+                        smooth.push(d, Instant::now());
+                        continue;
+                    }
                 }
             }
             if let Some(msg) = tune.shape(e) {
@@ -1513,6 +1598,43 @@ mod tests {
             })
             .collect();
         assert_eq!(got, vec![2, 2, 2, 3], "fractions are kept, never dropped");
+    }
+
+    #[test]
+    fn smooth_splitter_sums_to_the_notch_and_finishes_within_the_burst() {
+        // a whole notch goes out as bounded steps that add up exactly, over at most one burst (~90 ms)
+        let t0 = Instant::now();
+        let mut s = Smooth::new();
+        s.push(Smooth::notch(0, -240).unwrap(), t0);
+        let (mut frames, mut at) = (Vec::new(), t0);
+        while s.active() {
+            at = s.due().unwrap();
+            if let Some(d) = s.step() {
+                frames.push(d);
+            }
+        }
+        assert_eq!(frames.iter().map(|d| d.1).sum::<i32>(), -240, "the steps add up to the notch");
+        assert!(frames.len() <= SMOOTH_STEPS as usize, "{} frames", frames.len());
+        assert!(at - t0 <= Duration::from_millis(SMOOTH_MS), "{:?}", at - t0);
+
+        // a notch arriving mid-burst joins it instead of starting a second one
+        let mut s = Smooth::new();
+        s.push(Smooth::notch(0, 120).unwrap(), t0);
+        let mut sum = s.step().unwrap().1 + s.step().unwrap().1;
+        let mut n = 2;
+        s.push(Smooth::notch(0, 120).unwrap(), t0 + SMOOTH_STEP * 2);
+        while s.active() {
+            sum += s.step().unwrap().1;
+            n += 1;
+        }
+        assert_eq!(sum, 240, "both notches still add up");
+        assert!(n <= SMOOTH_STEPS as usize, "{n} frames");
+
+        // a trackpad's fine deltas are not notches: they pass through unsplit
+        assert_eq!(Smooth::notch(0, 60), None);
+        assert_eq!(Smooth::notch(0, 3), None);
+        assert_eq!(Smooth::notch(120, 120), None, "one axis at a time");
+        assert_eq!(Smooth::notch(0, 120), Some((0, 120)));
     }
 
     #[test]

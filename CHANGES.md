@@ -71,3 +71,20 @@ Cherry-picked from LOKA pull request heads (authorship kept, original commits `4
   the new bounding box (`kvm.rs` `Receiver::resize`), and the "way back" band follows the live screens too
   (`lib.rs`), so a session that started before monitor 2 was plugged in can enter it and return.
 - **Needs real hardware:** a Mac and a two-monitor Windows PC (ideally mixed scaling) to confirm the fix.
+
+## P4 — Smooth scrolling (both directions)
+
+- **Setting**: new `smooth_scroll` preference (default **on**); old settings JSON without it still loads
+  and keeps smooth scrolling on. Switch next to the scroll speed slider in "How it feels over there",
+  type in `src/Pairing.tsx`. Files: `settings.rs` (plus test), `lib.rs`, `src/Pairing.tsx`, `src/Pointer.tsx`.
+- **Sender side** (`kvm.rs` `send_session`): when smooth is on, a whole wheel notch (|d| ≥ 120 and a
+  multiple of 120 on one axis, i.e. a real wheel) is split into 6 steps over ~90 ms, paced by the existing
+  `select!` loop; new notches join what is pending so a fast spin never queues up lag. Trackpad deltas
+  (already fine) pass through unchanged, and the wire format is untouched. New unit test
+  `smooth_splitter_sums_to_the_notch_and_finishes_within_the_burst` checks that the steps add up exactly
+  and that the frame count and burst time stay bounded.
+- **Mac receiver** (`platform/macos.rs` `Injected::Wheel`): injects in pixel units with
+  `kCGScrollWheelEventIsContinuous`, carrying the sub-pixel remainder, so apps scroll as finely as they are
+  driven instead of rounding every partial tick up to a whole line. `PX_PER_NOTCH` (40 px) is a calibration
+  constant to tune on a real Mac. Windows and Linux receivers already accept partial/hi-res wheel input.
+- No protocol change.
