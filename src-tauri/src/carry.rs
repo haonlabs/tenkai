@@ -1,3 +1,4 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 //! A file drag carried across the edge with the cursor. The files travel as a transfer batch while the
 //! button stays held, announced first by a manifest (names + sizes). On this side a native drag starts under
 //! the cursor once the held button (Drag frame / return) and the manifest are both here, in either order:
@@ -229,7 +230,7 @@ mod tests {
 
     #[test]
     fn growing_file_reads_as_it_arrives_and_ends_at_its_size() {
-        let path = std::env::temp_dir().join(format!("loka-growing-{}", uuid::Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!("tenkai-growing-{}", uuid::Uuid::new_v4()));
         let batch = uuid::Uuid::new_v4().as_u128() as u64;
         transfer::announce(batch);
         let mut g = Growing::new(batch, &Promised { name: "g".into(), path: path.clone(), size: 4 });

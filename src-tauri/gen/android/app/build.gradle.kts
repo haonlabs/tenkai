@@ -1,3 +1,4 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -16,10 +17,10 @@ val tauriProperties = Properties().apply {
 
 android {
     compileSdk = 37
-    namespace = "dev.loka.app"
+    namespace = "dev.tenkai.app"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "dev.loka.app"
+        applicationId = "dev.tenkai.app"
         minSdk = 24
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()

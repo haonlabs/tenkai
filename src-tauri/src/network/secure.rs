@@ -1,3 +1,4 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 //! Every link (input sessions, pairing, files, services) is a stream of a QUIC connection (TLS 1.3, ALPN
 //! `loka/2`) with a self-signed certificate per device. A device *is* its certificate: the fingerprint
 //! (SHA-256 of the certificate) is what discovery announces, what pairing stores, and what each side
@@ -35,6 +36,8 @@ use tokio::{
     sync::mpsc,
 };
 
+// Kept as "loka", like the certificate SAN and discovery port 53318 below: these are wire protocol
+// identifiers shared with upstream LOKA peers, not branding. Changing them would break interop.
 const ALPN: &[u8] = b"loka/2";
 /// A peer that sent nothing (not even a keep-alive) for this long is gone.
 const IDLE: Duration = Duration::from_secs(3);
@@ -405,7 +408,7 @@ mod tests {
 
     #[test]
     fn identity_survives_restart() {
-        let dir = std::env::temp_dir().join(format!("loka-id-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("tenkai-id-{}", uuid::Uuid::new_v4()));
         let first = Identity::load_or_create(&dir).fingerprint();
         assert_eq!(Identity::load_or_create(&dir).fingerprint(), first);
         assert_eq!(first.len(), 64);

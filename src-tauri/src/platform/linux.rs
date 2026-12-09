@@ -1,3 +1,4 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 //! Linux: input is read and written below the display server, so X11, Wayland and a text console behave
 //! the same. Mice, keyboards and touchpads come from /dev/input (grabbed with EVIOCGRAB while driving
 //! another device); input goes in through two uinput devices. Both need `allow_input` once.
@@ -27,7 +28,7 @@ use x11rb::{
 
 /// No display server (a server's text console): input goes to one screen of this size.
 pub const HEADLESS: Rect = Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0 };
-const ACCESS: &str = "LOKA can't use this computer's mouse and keyboard yet: open About → Allow input access (or run `sudo loka --allow-input`)";
+const ACCESS: &str = "Tenkai can't use this computer's mouse and keyboard yet: open About → Allow input access (or run `sudo tenkai --allow-input`)";
 const ABS_MAX: i32 = 65535;
 /// Touchpad while driving: pointer px per mm of finger travel, wheel units (120 = a notch) per mm of two-finger travel.
 const PAD_PX: f64 = 12.0;
@@ -74,7 +75,7 @@ impl LinuxEngine {
         });
         let state = Arc::new(Mutex::new(State { pos: (HEADLESS.w / 2.0, HEADLESS.h / 2.0), screens: vec![HEADLESS], ..Default::default() }));
         let (s, xc) = (state.clone(), x.clone());
-        let _ = std::thread::Builder::new().name("loka-input".into()).spawn(move || read(s, xc));
+        let _ = std::thread::Builder::new().name("tenkai-input".into()).spawn(move || read(s, xc));
         Self { state, x, wayland: std::env::var_os("WAYLAND_DISPLAY").is_some(), virt: Mutex::new(None) }
     }
 
@@ -215,7 +216,7 @@ impl Virtual {
         let buttons = || (0x110..=0x114).map(KeyCode::new);
         let abs = |c| UinputAbsSetup::new(c, AbsInfo::new(0, 0, ABS_MAX, 0, 0, 0));
         let pointer = VirtualDevice::builder()?
-            .name("LOKA pointer")
+            .name("Tenkai pointer")
             .input_id(id())
             .with_keys(&buttons().collect::<AttributeSet<_>>())?
             .with_absolute_axis(&abs(AbsoluteAxisCode::ABS_X))?
@@ -232,7 +233,7 @@ impl Virtual {
         .into_iter()
         .collect();
         let keys = VirtualDevice::builder()?
-            .name("LOKA keyboard")
+            .name("Tenkai keyboard")
             .input_id(id())
             .with_keys(&(1..=248).map(KeyCode::new).chain(buttons()).collect::<AttributeSet<_>>())?
             .with_relative_axes(&rel)?
@@ -279,7 +280,7 @@ struct Input {
 
 impl Input {
     fn new(dev: Device, path: PathBuf) -> Option<Self> {
-        if dev.name().is_some_and(|n| n.starts_with("LOKA ")) || dev.properties().contains(PropType::DIRECT) {
+        if dev.name().is_some_and(|n| n.starts_with("Tenkai ")) || dev.properties().contains(PropType::DIRECT) {
             return None; // our own devices; touchscreens and tablets
         }
         let has = |k: KeyCode| dev.supported_keys().is_some_and(|s| s.contains(k));
@@ -587,8 +588,8 @@ pub fn allow_input() -> Result<(), String> {
     const SCRIPT: &str = r#"set -e
 u="$1"
 modprobe uinput 2>/dev/null || true
-echo uinput > /etc/modules-load.d/loka.conf
-echo 'KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' > /etc/udev/rules.d/60-loka.rules
+echo uinput > /etc/modules-load.d/tenkai.conf
+echo 'KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' > /etc/udev/rules.d/60-tenkai.rules
 getent group input >/dev/null || groupadd -r input
 usermod -aG input "$u"
 udevadm control --reload-rules 2>/dev/null || true

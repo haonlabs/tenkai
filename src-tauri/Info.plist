@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad. -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>LOKA finds your other computers on this network and shares the mouse, keyboard and files with them.</string>
+  <string>Tenkai finds your other computers on this network and shares the mouse, keyboard and files with them.</string>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>
@@ -21,8 +22,8 @@
     </dict>
   </array>
   <key>NSAudioCaptureUsageDescription</key>
-  <string>LOKA plays this Mac's sound on your other computer when you turn on sharing its sound.</string>
+  <string>Tenkai plays this Mac's sound on your other computer when you turn on sharing its sound.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>LOKA lets your other computer use this Mac's microphone when you turn on sharing its microphone.</string>
+  <string>Tenkai lets your other computer use this Mac's microphone when you turn on sharing its microphone.</string>
 </dict>
 </plist>

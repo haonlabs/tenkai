@@ -1,4 +1,5 @@
-const KEY = "loka.sound";
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+const KEY = "tenkai.sound";
 let audio: AudioContext | undefined;
 
 export const soundOn = () => localStorage.getItem(KEY) !== "off";

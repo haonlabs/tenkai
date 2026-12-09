@@ -1,3 +1,4 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 //! Windows streamed drag: an OLE data object of virtual files (`CFSTR_FILEDESCRIPTORW`, folders first, plus
 //! one `CFSTR_FILECONTENTS` IStream per file) whose reads wait for bytes still being received. It is
 //! async-capable, so Explorer copies on its own thread after the drop instead of inside `DoDragDrop`.
@@ -304,7 +305,7 @@ mod tests {
 
     #[test]
     fn stream_read_waits_for_arriving_bytes_and_ends_at_the_size() {
-        let path = std::env::temp_dir().join(format!("loka-vdrag-{}", uuid::Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!("tenkai-vdrag-{}", uuid::Uuid::new_v4()));
         let batch = uuid::Uuid::new_v4().as_u128() as u64;
         transfer::announce(batch);
         let file = Promised { name: "a.bin".into(), path: path.clone(), size: 6 };

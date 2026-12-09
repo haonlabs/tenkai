@@ -1,3 +1,4 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 //! Remote terminal: the paired device's default shell (in its home directory) in a PTY, over the pinned
 //! TLS link. Pairing plus the owner's opt-in is the auth; there are no passwords.
 //!
@@ -205,9 +206,9 @@ mod tests {
         s.write_all(&size_bytes(100, 30)).await.unwrap();
         // the PTY echoes what was typed, so the marker must only appear once the shell has expanded it
         #[cfg(windows)]
-        let (cmd, marker) = ("echo LOKA_%OS%\r", "LOKA_Windows_NT");
+        let (cmd, marker) = ("echo Tenkai_%OS%\r", "Tenkai_Windows_NT");
         #[cfg(not(windows))]
-        let (cmd, marker) = ("echo LOKA_$((6*7))\r", "LOKA_42");
+        let (cmd, marker) = ("echo Tenkai_$((6*7))\r", "Tenkai_42");
         let mut seen = Vec::new();
         // ConPTY asks for the cursor position first and waits; xterm.js answers that by itself
         #[cfg(windows)]

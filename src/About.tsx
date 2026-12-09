@@ -1,16 +1,12 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { Face } from "./Face";
 import { primaryButton, quietButton } from "./Pairing";
 
-const REPO = "fanrsd/LOKA";
-const LINKS = [
-  ["Website", "https://loka.margingroup.id"],
-  ["GitHub", `https://github.com/${REPO}`],
-  ["Report a problem", `https://github.com/${REPO}/issues`],
-  ["License", `https://github.com/${REPO}/blob/main/LICENSE`],
-] as const;
+// Tenkai has no public releases yet; link to the project it is based on, never to upstream's releases.
+const LINKS = [["Based on LOKA", "https://github.com/fanrsd/LOKA"]] as const;
 
 type Release = { tag: string; name: string; url: string; date: string; notes: string };
 
@@ -22,15 +18,9 @@ export function isNewer(tag: string, current: string) {
   return false;
 }
 
+/** Updates are off: upstream releases must never be offered to a Tenkai install. */
 async function fetchReleases(): Promise<Release[]> {
-  const r = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=10`, { headers: { Accept: "application/vnd.github+json" } });
-  // unauthenticated API: 60 requests/hour per IP, shared behind VPNs like Cloudflare WARP or office NAT
-  if (r.status === 403 || r.status === 429) throw new Error("GitHub is limiting checks from this network right now. Try again later.");
-  if (!r.ok) throw new Error(`GitHub answered ${r.status}.`);
-  const list: { tag_name: string; name: string | null; html_url: string; published_at: string; body: string | null; draft: boolean; prerelease: boolean }[] = await r.json();
-  return list
-    .filter((x) => !x.draft && !x.prerelease)
-    .map((x) => ({ tag: x.tag_name, name: x.name || x.tag_name, url: x.html_url, date: x.published_at, notes: x.body ?? "" }));
+  return [];
 }
 
 /** `installable`: what the in-app updater can install here (signed `latest.json` entry for this platform + bundle). */
@@ -66,21 +56,21 @@ export function useUpdate(): Update {
 const FIX: Record<string, { title: string; text: string; button: string; command: string; failed: string }> = {
   windows: {
     title: "Network",
-    text: "Other computers can't find this one, or can't move over? Windows Firewall may be blocking LOKA on this network.",
+    text: "Other computers can't find this one, or can't move over? Windows Firewall may be blocking Tenkai on this network.",
     button: "Allow through Windows Firewall",
     command: "allow_firewall",
     failed: "Windows Firewall was not changed",
   },
   linux: {
     title: "Mouse and keyboard",
-    text: "LOKA reads the mouse and keyboard and types for other devices below the desktop, so it works on X11, Wayland and the console. That needs your permission once.",
+    text: "Tenkai reads the mouse and keyboard and types for other devices below the desktop, so it works on X11, Wayland and the console. That needs your permission once.",
     button: "Allow input access",
     command: "allow_input",
     failed: "Input access was not allowed",
   },
   macos: {
     title: "Mouse and keyboard",
-    text: "Other devices can only move the cursor and type here when LOKA is allowed under Accessibility. macOS forgets that after every LOKA update, so allow it again then.",
+    text: "Other devices can only move the cursor and type here when Tenkai is allowed under Accessibility. macOS forgets that after every Tenkai update, so allow it again then.",
     button: "Allow Accessibility",
     command: "allow_input",
     failed: "System Settings didn't open",
@@ -117,7 +107,7 @@ export function About({ update, seed, os, onClose, onUpdate, downloadUrl, extra 
     if (os !== "windows") return;
     invoke<string>("firewall_status").then((s) => {
       if (s === "allowed") setFixed("done");
-      if (s === "blocked") setFixed("A Windows Firewall rule blocks LOKA: allowing replaces it");
+      if (s === "blocked") setFixed("A Windows Firewall rule blocks Tenkai: allowing replaces it");
     }, () => {});
   }, [os]);
 
@@ -143,7 +133,7 @@ export function About({ update, seed, os, onClose, onUpdate, downloadUrl, extra 
   const allow = () => {
     setFixed("busy");
     invoke(fix.command).then(
-      () => setFixed(os === "macos" ? "Turn LOKA on in the list, then come back here" : "done"),
+      () => setFixed(os === "macos" ? "Turn Tenkai on in the list, then come back here" : "done"),
       (e) => setFixed(String(e) || fix.failed),
     );
   };
@@ -162,7 +152,7 @@ export function About({ update, seed, os, onClose, onUpdate, downloadUrl, extra 
           <Face seed={seed} size={52} mood={update.available ? "waiting" : "happy"} />
           <div className="min-w-0 flex-1">
             <h2 id="about-title" className="font-display text-[26px] font-bold leading-tight tracking-[-0.025em]">
-              LOKA
+              Tenkai
             </h2>
             <p className="text-sm text-muted">Version {update.current ?? "…"}</p>
           </div>
@@ -178,7 +168,7 @@ export function About({ update, seed, os, onClose, onUpdate, downloadUrl, extra 
             ) : update.available || update.installable ? (
               <div className="flex items-center gap-3">
                 <p className="flex-1 text-sm">
-                  <span className="font-semibold text-accent">{update.available?.name ?? `LOKA ${update.installable!.version}`}</span> is available.
+                  <span className="font-semibold text-accent">{update.available?.name ?? `Tenkai ${update.installable!.version}`}</span> is available.
                 </p>
                 {update.installable ? (
                   <button onClick={onUpdate} className={primaryButton}>
@@ -191,20 +181,9 @@ export function About({ update, seed, os, onClose, onUpdate, downloadUrl, extra 
                 )}
               </div>
             ) : (
-              <div className="flex items-center gap-3">
-                <p className={`flex-1 text-sm ${update.error ? "text-danger" : "text-muted"}`}>
-                  {update.error ? `Couldn't check for updates. ${update.error}` : "You have the latest version."}
-                </p>
-                {update.error ? (
-                  <button onClick={() => invoke("open_url", { url: `https://github.com/${REPO}/releases` })} className={quietButton}>
-                    Open releases
-                  </button>
-                ) : (
-                  <button onClick={update.check} className={quietButton}>
-                    Check again
-                  </button>
-                )}
-              </div>
+              <p className={`text-sm ${update.error ? "text-danger" : "text-muted"}`}>
+                {update.error ? `Couldn't check for updates. ${update.error}` : "Updates are turned off in Tenkai."}
+              </p>
             )}
           </section>
 
@@ -274,7 +253,7 @@ export function About({ update, seed, os, onClose, onUpdate, downloadUrl, extra 
             </section>
           )}
 
-          <nav aria-label="LOKA links" className="mt-7 flex flex-wrap gap-x-4 gap-y-2 text-xs">
+          <nav aria-label="Tenkai links" className="mt-7 flex flex-wrap gap-x-4 gap-y-2 text-xs">
             {LINKS.map(([label, url]) => (
               <button key={url} onClick={() => invoke("open_url", { url })} className="text-faint underline-offset-2 hover:text-fg hover:underline focus-visible:outline-2 focus-visible:outline-accent">
                 {label}

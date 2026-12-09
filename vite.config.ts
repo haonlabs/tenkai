@@ -1,3 +1,4 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -21,7 +22,7 @@ function flattenLayers(css: string): string {
 }
 
 const oldWebKit: Plugin = {
-  name: "loka-old-webkit",
+  name: "tenkai-old-webkit",
   apply: "build",
   generateBundle(_, bundle) {
     for (const a of Object.values(bundle)) if (a.type === "asset" && a.fileName.endsWith(".css")) a.source = flattenLayers(String(a.source));

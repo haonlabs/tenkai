@@ -1,3 +1,4 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 //! Per-install state that must survive restarts: paired devices, their portals, preferences.
 //! The device's identity is its TLS certificate (`network::secure::Identity`), stored next to this file.
 
@@ -47,7 +48,7 @@ pub struct Settings {
     pub cursor: CursorPrefs,
     /// What paired devices may open on this one (all off until the user turns them on).
     pub sharing: Sharing,
-    /// Where received files go; `None` = Downloads/LOKA.
+    /// Where received files go; `None` = Downloads/Tenkai.
     pub received: Option<PathBuf>,
     /// Paired devices' hardware addresses as they announced them, to wake them up (Wake-on-LAN).
     pub macs: HashMap<String, String>,
@@ -113,7 +114,7 @@ mod tests {
 
     #[test]
     fn pairings_and_portals_survive_reload_and_go_together() {
-        let dir = std::env::temp_dir().join(format!("loka-settings-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("tenkai-settings-{}", uuid::Uuid::new_v4()));
         let mut s = Settings::load(&dir);
         s.pair(PairedDevice { fingerprint: "a".into(), alias: "Laptop".into() });
         s.pair(PairedDevice { fingerprint: "a".into(), alias: "Laptop renamed".into() });

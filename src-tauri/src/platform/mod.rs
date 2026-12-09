@@ -1,3 +1,4 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 //! OS abstraction for the Bezel Portal. All coordinates are global physical pixels,
 //! top-left origin of the primary display (same space as `tauri::Monitor`).
 
@@ -136,7 +137,7 @@ pub fn secure_desktop() -> bool {
     false
 }
 
-/// The lock screen is up and LOKA can type on it anyway (Windows, `lockscreen` service installed from About).
+/// The lock screen is up and Tenkai can type on it anyway (Windows, `lockscreen` service installed from About).
 pub fn secure_input() -> bool {
     #[cfg(target_os = "windows")]
     return lockscreen::available();
@@ -202,7 +203,7 @@ pub fn engine() -> Box<dyn SpatialPlatformEngine> {
     Box::new(TouchEngine)
 }
 
-/// LOKA works with its window minimized or in the tray: no App Nap (macOS) and no automatic power throttling
+/// Tenkai works with its window minimized or in the tray: no App Nap (macOS) and no automatic power throttling
 /// (Windows 11 lowers minimized/hidden apps to low QoS and coarse timers), which would stall the 60 Hz tracker.
 pub fn keep_running() {
     #[cfg(target_os = "windows")]

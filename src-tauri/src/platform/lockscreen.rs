@@ -1,7 +1,8 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 //! Typing on the Windows lock screen. Its curtain (LockApp) is still on the Default desktop and takes plain
 //! `SendInput`; the password screen behind it is on `winsta0\winlogon`, which only SYSTEM may send input to. So a
-//! LocalSystem service (`loka --secure-service`, installed from About under Program Files: a SYSTEM service must never
-//! run an exe the user can overwrite) starts `loka --secure-helper` as SYSTEM on that desktop in the active console
+//! LocalSystem service (`tenkai --secure-service`, installed from About under Program Files: a SYSTEM service must never
+//! run an exe the user can overwrite) starts `tenkai --secure-helper` as SYSTEM on that desktop in the active console
 //! session. The helper reads `INPUT`s from a named pipe and `SendInput`s them, only while that session is locked (an
 //! unlocked session's UAC prompt stays out of reach, so no user process can approve one through it).
 //! While the winlogon desktop has the input, the app's `SendInput` calls go to the pipe instead (`windows.rs::send`).
@@ -45,7 +46,7 @@ use windows_sys::{
     },
 };
 
-pub const SERVICE: &str = "LokaSecureInput";
+pub const SERVICE: &str = "TenkaiSecureInput";
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
@@ -53,7 +54,7 @@ fn wide(s: &str) -> Vec<u16> {
 
 /// Where About installs the service's exe (writable by administrators only).
 pub fn installed_exe() -> PathBuf {
-    PathBuf::from(std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into())).join("LOKA Secure Input").join("loka.exe")
+    PathBuf::from(std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into())).join("Tenkai Secure Input").join("tenkai.exe")
 }
 
 fn own_session() -> u32 {
@@ -63,7 +64,7 @@ fn own_session() -> u32 {
 }
 
 fn pipe_name(session: u32) -> String {
-    format!(r"\\.\pipe\loka-secure-{session}")
+    format!(r"\\.\pipe\tenkai-secure-{session}")
 }
 
 fn locked(session: u32) -> bool {
@@ -229,7 +230,7 @@ unsafe extern "system" fn service_main(_: u32, _: *mut PWSTR) {
     report(SERVICE_STOPPED);
 }
 
-/// `loka --secure-helper` as SYSTEM (our own token moved to `session`) on that session's winlogon desktop.
+/// `tenkai --secure-helper` as SYSTEM (our own token moved to `session`) on that session's winlogon desktop.
 unsafe fn launch(session: u32) -> Option<HANDLE> {
     let exe = std::env::current_exe().ok()?;
     let (mut token, mut dup) = (null_mut(), null_mut());

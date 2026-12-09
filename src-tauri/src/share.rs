@@ -1,3 +1,4 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 //! Shared folder: the owner serves WebDAV for one folder over a paired `Service::Files` stream; the
 //! viewer exposes it on `127.0.0.1:PORT` (one service stream per local connection) and mounts it as a
 //! network drive. Wire format = plain HTTP/1.1 WebDAV inside the TLS stream.
@@ -123,7 +124,7 @@ mod tests {
 
     #[tokio::test]
     async fn files_round_trip_and_stay_inside_the_shared_folder() {
-        let base = std::env::temp_dir().join(format!("loka-share-{}", uuid::Uuid::new_v4()));
+        let base = std::env::temp_dir().join(format!("tenkai-share-{}", uuid::Uuid::new_v4()));
         let root = base.join("root");
         std::fs::create_dir_all(&root).unwrap();
         let body = b"hello \x00\xff shared folder";

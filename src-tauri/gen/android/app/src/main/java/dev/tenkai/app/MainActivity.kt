@@ -1,4 +1,5 @@
-package dev.loka.app
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+package dev.tenkai.app
 
 import android.graphics.Color
 import android.os.Bundle
@@ -7,7 +8,7 @@ import androidx.activity.enableEdgeToEdge
 
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
-    // LOKA is always dark: light status/navigation bar icons
+    // Tenkai is always dark: light status/navigation bar icons
     enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
     super.onCreate(savedInstanceState)
   }

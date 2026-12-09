@@ -1,3 +1,4 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 //! macOS streamed drag: one `NSFilePromiseProvider` per top-level file or folder of the batch. Once dropped,
 //! its delegate writes the promise on its own operation queue from the bytes as they arrive (`Growing`);
 //! a folder is created and filled file by file. A failed transfer or vanished sender fails the promise.
@@ -42,7 +43,7 @@ impl Promise {
 
 define_class!(
     #[unsafe(super(NSObject))]
-    #[name = "LokaFilePromise"]
+    #[name = "TenkaiFilePromise"]
     #[ivars = Promise]
     struct PromiseDelegate;
 
@@ -61,7 +62,7 @@ define_class!(
                 Ok(()) => done.call((std::ptr::null_mut(),)),
                 Err(e) => {
                     journal!("streamed drag: {e}");
-                    let error = NSError::new(1, &NSString::from_str("LOKA"));
+                    let error = NSError::new(1, &NSString::from_str("Tenkai"));
                     done.call((Retained::as_ptr(&error) as *mut NSError,));
                 }
             }
@@ -84,7 +85,7 @@ impl PromiseDelegate {
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "LokaDragSource"]
+    #[name = "TenkaiDragSource"]
     struct DragSource;
 
     unsafe impl NSObjectProtocol for DragSource {}

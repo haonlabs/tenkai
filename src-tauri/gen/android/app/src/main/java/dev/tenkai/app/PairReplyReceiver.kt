@@ -1,15 +1,16 @@
-package dev.loka.app
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+package dev.tenkai.app
 
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.RemoteInput
 
-/** The pairing code typed into LOKA's notification while Settings shows it. */
+/** The pairing code typed into Tenkai's notification while Settings shows it. */
 class PairReplyReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val code = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY)?.toString() ?: return
-    LokaPlugin.instance?.pair(code)
+    TenkaiPlugin.instance?.pair(code)
   }
 
   companion object {
