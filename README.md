@@ -18,14 +18,14 @@ Source and test builds: **https://github.com/haonlabs/tenkai**
 
 ## Install
 
-Tenkai is not on an app store yet. Download an unsigned test build from GitHub Actions:
+Download the latest unsigned build from the [Releases page](https://github.com/haonlabs/tenkai/releases/latest) — no GitHub account needed:
 
-1. Open [Build installers](https://github.com/haonlabs/tenkai/actions/workflows/ci.yml) and pick the newest green run.
-2. Download the artifact for your computer, expand it, and run the installer inside:
-   - **macOS (Apple Silicon):** `tenkai-macos-arm64` → `Tenkai_0.9.9_aarch64.dmg`
-   - **Windows (x64):** `tenkai-windows-x64` → `Tenkai_0.9.9_x64-setup.exe` (NSIS) or `Tenkai_0.9.9_x64_en-US.msi`
+- **macOS (Apple Silicon):** `Tenkai_<version>_aarch64.dmg`
+- **Windows (x64):** `Tenkai_<version>_x64-setup.exe` (NSIS) or `Tenkai_<version>_x64_en-US.msi`
 
-Because the builds are unsigned, macOS blocks the first launch: right-click the app → **Open**, or allow it under System Settings › Privacy & Security. On Windows, SmartScreen shows **More info → Run anyway**. Signed builds may move to Releases later.
+Each release also ships `SHA256SUMS.txt`.
+
+Because the builds are unsigned, macOS blocks the first launch: right-click the app → **Open**, or allow it under System Settings › Privacy & Security. On Windows, SmartScreen shows **More info → Run anyway**.
 
 **Uninstall LOKA first.** Both apps use UDP 53318 for discovery, so they cannot run side by side on one machine.
 
@@ -65,7 +65,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ## Updates
 
-In-app auto-update is **disabled** in Tenkai: LOKA's updater endpoint and signing key would install LOKA over the fork. Install new Tenkai builds from the [Actions artifacts](https://github.com/haonlabs/tenkai/actions/workflows/ci.yml) for now; Releases may follow.
+In-app auto-update is **disabled** in Tenkai: LOKA's updater endpoint and signing key would install LOKA over the fork. Install new Tenkai builds from the [Releases page](https://github.com/haonlabs/tenkai/releases/latest).
 
 ## Credits
 
