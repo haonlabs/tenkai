@@ -1,19 +1,19 @@
 // Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
-import { useId } from "react";
 
 /**
- * Tenkai's device mark: a quiet screen with a warm light rising over one edge — half inside,
- * half spilling past the bezel. Same idea as the app icon, so a device in a list and the app in
- * the Dock read as the same family. The old mascot's moods become one status dot plus a
- * one-word title, because expression is not a label:
- *   idle      edge light soft, dot dim
- *   waiting   halo pulses on the dot (a pairing request is out)
- *   happy     edge light full, dot solid (paired)
- *   sad       edge light almost out, dot grey (declined / offline)
- *   searching rings radiate from the light (listening on the network)
+ * Tenkai's device mark: the Lingkar rings from the app icon — this computer is the dot at the
+ * centre, the solid ring is its reach, the broken ring is the boundary, and the dot past the
+ * boundary is the cursor that crossed over. Same shapes and amber tokens as the app icon, so a
+ * device in a list and the app in the Dock read as one family. The old mascot's moods become one
+ * status dot plus a one-word title, because expression is not a label:
+ *   idle      boundary open, cursor dot dim
+ *   waiting   the cursor dot pulses (a pairing request is out)
+ *   happy     boundary closes and the cursor dot is solid (paired — the tray's active glyph)
+ *   sad       everything in --tk-faint, faded (declined / offline)
+ *   searching rings spread out from the centre (listening on the network)
  *
  * Kept API: seed, size, mood, look, label — the nine call sites stay untouched.
- * `look` lights the matching screen edge (right by default) so two marks can face each other.
+ * `look` mirrors the mark so two of them can face each other.
  */
 export type Mood = "idle" | "waiting" | "happy" | "sad" | "searching";
 
@@ -26,12 +26,12 @@ const STATUS: Record<Mood, string> = {
   searching: "searching",
 };
 
-/** how strongly the edge light burns in each mood */
-const LIGHT: Record<Mood, number> = {
+/** how strongly the cursor dot burns in each mood */
+const DOT: Record<Mood, number> = {
   idle: 0.55,
-  waiting: 0.6,
+  waiting: 0.8,
   happy: 1,
-  sad: 0.14,
+  sad: 0.5,
   searching: 0.8,
 };
 
@@ -45,19 +45,19 @@ export function Face({
   seed: string;
   size?: number;
   mood?: Mood;
-  /** fixed gaze, overriding the pointer; "right" mirrors Oka so two of them can face each other */
+  /** fixed gaze, overriding the pointer; "right" mirrors the mark so two of them can face each other */
   look?: "left" | "right";
-  /** accessible name; omit when a visible name sits next to the mascot */
+  /** accessible name; omit when a visible name sits next to the mark */
   label?: string;
 }) {
-  const id = useId();
-  // the seed still matters: it gives every device its own breathing phase
+  // the seed still matters: it gives every device its own breathing phase while it searches
   let h = 0;
   for (const c of seed) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  const glowDelay = `-${((h % 4400) / 1000).toFixed(2)}s`;
-  const light = LIGHT[mood];
+  const phase = `-${((h % 4400) / 1000).toFixed(2)}s`;
   const offline = mood === "sad";
   const accent = offline ? "var(--tk-faint)" : "var(--tk-accent)";
+  // paired closes the boundary: the same "complete ring" the tray shows while crossing
+  const closed = mood === "happy";
 
   return (
     <span
@@ -69,63 +69,50 @@ export function Face({
       className="relative inline-block shrink-0"
       style={{ width: size, height: size }}
     >
-      {mood === "searching" &&
-        [0, 1].map((i) => (
-          <span
-            key={i}
-            className="pointer-events-none absolute left-[70%] top-[46%] h-[46%] w-[46%] -translate-x-1/2 -translate-y-1/2 rounded-full"
-            style={{ border: `1.5px solid ${accent}`, animation: `ripple 3.2s ${i * 1.6}s ease-out infinite` }}
-          />
-        ))}
       <svg
         viewBox="0 0 100 100"
         className="relative block h-full w-full"
-        style={{ transform: look === "left" ? "scaleX(-1)" : undefined }}
+        style={{ transform: look === "left" ? "scaleX(-1)" : undefined, opacity: offline ? 0.75 : 1 }}
       >
-        <defs>
-          <radialGradient id={id}>
-            <stop offset="0" stopColor={accent} stopOpacity={0.5} />
-            <stop offset="0.55" stopColor={accent} stopOpacity={0.14} />
-            <stop offset="1" stopColor={accent} stopOpacity="0" />
-          </radialGradient>
-        </defs>
+        {/* searching: rings spread out from this computer, phased per device */}
+        {mood === "searching" &&
+          [0, 1].map((i) => (
+            <circle
+              key={i}
+              cx="40"
+              cy="60"
+              r="29"
+              fill="none"
+              stroke={accent}
+              strokeWidth="1.8"
+              className="mark-pulse"
+              style={{ animationDelay: i === 0 ? phase : `${i * 1.4}s` }}
+            />
+          ))}
 
-        {/* light spilling past the bezel */}
+        {/* this computer */}
+        <circle cx="40" cy="60" r="7.2" fill={accent} />
+        {/* its reach */}
+        <circle cx="40" cy="60" r="17" fill="none" stroke={accent} strokeWidth="6" />
+        {/* the boundary: broken where the cursor leaves, whole once paired */}
         <circle
-          cx="70"
-          cy="46"
-          r="34"
-          fill={`url(#${id})`}
-          className={mood === "searching" ? "mark-breathe" : undefined}
-          style={mood === "searching" ? { animationDelay: glowDelay } : { opacity: 0.35 + light * 0.55 }}
+          cx="40"
+          cy="60"
+          r="31"
+          fill="none"
+          stroke={accent}
+          strokeWidth="4.6"
+          strokeOpacity="0.72"
+          {...(closed ? {} : { strokeDasharray: "156 39", transform: "rotate(-8 40 60)" })}
         />
 
-        {/* the screen itself, and its stand */}
-        <rect
-          x="10"
-          y="26"
-          width="60"
-          height="40"
-          rx="9"
-          fill="currentColor"
-          fillOpacity="0.04"
-          stroke="currentColor"
-          strokeOpacity="0.28"
-          strokeWidth="2.4"
-        />
-        <path d="M31 81h18" stroke="currentColor" strokeOpacity="0.28" strokeWidth="2.4" strokeLinecap="round" />
-
-        {/* the light: half in, half out */}
-        <circle cx="70" cy="46" r="13" fill={accent} fillOpacity={offline ? 0.45 : 0.65 + light * 0.35} />
-        <path d="M70 34.5v23" stroke="#fff8e8" strokeWidth="2.6" strokeLinecap="round" strokeOpacity={offline ? 0.5 : 0.9} />
-
-        {/* the old moods, as a dot: pulsing = waiting, solid = paired, grey = offline */}
-        <circle cx="84" cy="19" r="6" fill={accent} fillOpacity={offline ? 0.65 : mood === "idle" ? 0.5 : 1} />
+        {/* the cursor, out past the boundary — the old moods live in this dot */}
+        <circle cx="70" cy="31" r="5.6" fill={accent} fillOpacity={DOT[mood]} />
         {mood === "waiting" && (
           <circle
-            cx="84"
-            cy="19"
-            r="6"
+            cx="70"
+            cy="31"
+            r="5.6"
             fill="none"
             stroke={accent}
             strokeWidth="2"
