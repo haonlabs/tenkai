@@ -145,8 +145,8 @@ export function About({ update, seed, os, onClose, onUpdate, downloadUrl, extra 
         aria-modal="true"
         aria-labelledby="about-title"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-full w-full max-w-md flex-col rounded-[28px] bg-raised ring-1 ring-line"
-        style={{ animation: "sheet-in 0.45s var(--ease-spring)" }}
+        className="flex max-h-full w-full max-w-md flex-col rounded-card bg-raised shadow-pop ring-1 ring-line"
+        style={{ animation: "sheet-in 0.45s var(--ease-calm)" }}
       >
         <header className="flex items-center gap-4 px-7 pt-7">
           <Face seed={seed} size={52} mood={update.available ? "waiting" : "happy"} />
@@ -162,7 +162,7 @@ export function About({ update, seed, os, onClose, onUpdate, downloadUrl, extra 
         </header>
 
         <div className="mt-5 overflow-y-auto px-7 pb-7">
-          <section aria-live="polite" className="rounded-[20px] bg-white/[0.04] p-4">
+          <section aria-live="polite" className="rounded-card bg-fg/[0.04] p-4 ring-1 ring-line">
             {update.checking ? (
               <p className="text-sm text-muted">Checking for updates…</p>
             ) : update.available || update.installable ? (
@@ -291,6 +291,6 @@ export function Notes({ text }: { text: string }) {
 const inline = (t: string) =>
   t.split(/(\*\*[^*]+\*\*|`[^`]+`)/).map((part, i) =>
     part.startsWith("**") ? <strong key={i} className="font-semibold text-fg">{part.slice(2, -2)}</strong>
-    : part.startsWith("`") ? <code key={i} className="rounded bg-white/10 px-1 text-xs">{part.slice(1, -1)}</code>
+    : part.startsWith("`") ? <code key={i} className="rounded bg-fg/10 px-1 text-xs">{part.slice(1, -1)}</code>
     : part.replace(/\*([^*]+)\*/g, "$1"),
   );

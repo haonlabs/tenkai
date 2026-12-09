@@ -102,3 +102,15 @@ Cherry-picked from LOKA pull request heads (authorship kept, original commits `4
   (`ready`, `waiting`, `paired`, `offline`, `searching`).
 - `src/look.ts`: the default glow colour is Amber and the runtime accent now feeds `--tk-accent`, from which
   the readable text amber is derived for both appearances.
+
+## S3 — Pointer, Control, About and the title bar
+
+- Moved the remaining hard-coded colours in `src/Pointer.tsx`, `src/Control.tsx`, `src/About.tsx` and
+  `src/TitleBar.tsx` onto the Cakrawala tokens (`bg-fg/…` instead of `bg-white/…`, `text-ink` on the red
+  window close hover, `rounded-card` / `rounded-node` instead of arbitrary radii), so dark and light both
+  read correctly. The scroll-speed slider and the smooth-scroll switch keep working unchanged.
+- Dropped the last bouncy motion and LOKA wording: the Pointer heading is now "Pointer and scrolling" and
+  the switches/sheet use `--ease-calm` instead of `--ease-spring`.
+- Native window background is now transparent in `tauri.conf.json` / `tauri.macos.conf.json` (was a
+  hard-coded `#05060c`), so a light window shows no dark fringe; the page paints `--tk-ink` in both
+  appearances.

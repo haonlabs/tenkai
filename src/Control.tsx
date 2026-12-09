@@ -123,7 +123,7 @@ export function Wizard({ computer, onClose }: { computer: string; onClose: () =>
             <p className="text-sm font-semibold">Step {index + 1} of 3</p>
             <div className="ml-auto flex w-28 gap-1" aria-hidden>
               {steps.map((_, i) => (
-                <span key={i} className={"h-1 flex-1 rounded-full " + (i <= index ? "bg-accent" : "bg-white/10")} />
+                <span key={i} className={"h-1 flex-1 rounded-full " + (i <= index ? "bg-accent" : "bg-fg/10")} />
               ))}
             </div>
           </>
@@ -207,7 +207,7 @@ export function Wizard({ computer, onClose }: { computer: string; onClose: () =>
               placeholder="123456"
               aria-invalid={!!codeError}
               aria-describedby={codeError ? "adb-code-error" : undefined}
-              className="mt-2 w-full rounded-2xl bg-raised px-4 py-3 text-center font-mono text-2xl tracking-[0.3em] text-fg ring-1 ring-line placeholder:text-faint focus-visible:outline-2 focus-visible:outline-accent"
+              className="mt-2 w-full rounded-node bg-raised px-4 py-3 text-center font-mono text-2xl tracking-[0.3em] text-fg ring-1 ring-line placeholder:text-faint focus-visible:outline-2 focus-visible:outline-accent"
             />
             {codeError && (
               <p id="adb-code-error" role="alert" className="mt-2 text-sm text-danger">
@@ -285,8 +285,8 @@ function Body({ title, text, face, children }: { title: string; text: string; fa
 
 function Waiting({ children }: { children: React.ReactNode }) {
   return (
-    <p role="status" className="mt-6 flex items-center gap-3 rounded-2xl bg-raised p-4 text-sm text-muted ring-1 ring-line">
-      <span aria-hidden className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-white/20 border-t-accent" />
+    <p role="status" className="mt-6 flex items-center gap-3 rounded-node bg-raised p-4 text-sm text-muted ring-1 ring-line">
+      <span aria-hidden className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-fg/20 border-t-accent" />
       {children}
     </p>
   );

@@ -11,7 +11,7 @@
   },
   "app": {
     "macOSPrivateApi": true,
-    "windows": [{ "label": "main", "title": "Tenkai", "width": 860, "height": 700, "minWidth": 680, "minHeight": 560, "backgroundColor": "#05060c", "decorations": false }],
+    "windows": [{ "label": "main", "title": "Tenkai", "width": 860, "height": 700, "minWidth": 680, "minHeight": 560, "transparent": true, "decorations": false }],
     "security": { "csp": null }
   },
   "bundle": {
