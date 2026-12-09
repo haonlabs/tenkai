@@ -11,7 +11,10 @@ comments) and generated lock files.
 - **In-app updates**: Tenkai now updates itself, from this version on. It checks the signed `latest.json` on
   the latest [Tenkai release](https://github.com/haonlabs/tenkai/releases/latest), verifies the signature
   against the public key in `tauri.conf.json`, installs in place and relaunches (Windows: passive installer).
-  The updater endpoint is Tenkai's own; LOKA's feed and key are gone, so it can never install LOKA over Tenkai.
+  The updater endpoint and signing key are Tenkai's own only.
+- **Bundle id**: now `id.haonlabs.tenkai` (desktop and Android). On the first start after 0.9.9, the old
+  `dev.tenkai.app` data folder is copied once, so pairings, settings and the device identity survive; the old
+  folder is kept. macOS asks for Accessibility again, and Windows treats it as a new app id.
 - **Fix**: the macOS menu-bar (tray) icon showed as a plain white square: `tray.png`, `tray@2x.png`,
   `tray-active.png` and `tray-active@2x.png` were fully opaque, and a macOS template image uses alpha only.
   They are re-rendered from `tray.svg`/`tray-active.svg` as a black glyph on a transparent background.
@@ -19,13 +22,15 @@ comments) and generated lock files.
   (the active variant was stale), keeping transparency around the badge at every size.
 - `tray_icons::both_variants_decode` now fails if either tray image has no transparent or no opaque pixels.
 
-**Windows:** uninstall LOKA first, then run `Tenkai_0.9.10_x64-setup.exe` (or the `.msi`). SmartScreen:
+**Windows:** uninstall the old app first, then run `Tenkai_0.9.10_x64-setup.exe` (or the `.msi`). SmartScreen:
 choose **More info → Run anyway**. After this version, use **Update now** in About.
-**macOS:** uninstall LOKA first, open `Tenkai_0.9.10_aarch64.dmg` and drag Tenkai to Applications. The app is
+**macOS:** open `Tenkai_0.9.10_aarch64.dmg` and drag Tenkai to Applications. The app is
 unsigned: first launch, click **Done**, then System Settings → Privacy & Security → **Open Anyway** (macOS 14
 and older: right-click → **Open**). If it says "damaged", run `xattr -dr com.apple.quarantine /Applications/Tenkai.app`.
 Allow Accessibility and Local Network. **After every update, macOS asks for Accessibility again:** Tenkai →
 About → Allow Accessibility (remove Tenkai from the list with − and turn it on again).
+
+Tenkai is based on [LOKA](https://github.com/fanrsd/LOKA) by Aufa Nirsad (Apache-2.0); uninstall LOKA first, since both use UDP 53318.
 
 ## P0 — Rebrand and setup
 

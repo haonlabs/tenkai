@@ -1,5 +1,5 @@
 // Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
-package dev.tenkai.app
+package id.haonlabs.tenkai
 
 import android.content.Context
 import android.os.Build

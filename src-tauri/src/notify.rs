@@ -117,7 +117,7 @@ fn watch(tx: mpsc::Sender<Note>) -> io::Result<()> {
         let aumid = info.as_ref().and_then(|i| i.AppUserModelId().ok()).map(|s| s.to_string()).unwrap_or_default();
         // our own (and, in dev builds, the PowerShell id tauri-plugin-notification falls back to): mirroring
         // both ways would bounce them forever
-        if aumid.eq_ignore_ascii_case("dev.tenkai.app") || aumid.to_ascii_lowercase().ends_with("\\powershell.exe") {
+        if aumid.eq_ignore_ascii_case("id.haonlabs.tenkai") || aumid.to_ascii_lowercase().ends_with("\\powershell.exe") {
             return None;
         }
         let app = info.and_then(|i| i.DisplayInfo().ok()).and_then(|d| d.DisplayName().ok()).map(|s| s.to_string());

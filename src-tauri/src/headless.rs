@@ -27,7 +27,7 @@ fn data_dir() -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .unwrap_or_else(|| PathBuf::from("."));
-    base.join("dev.tenkai.app")
+    base.join("id.haonlabs.tenkai")
 }
 
 struct Sink {
@@ -63,6 +63,7 @@ pub fn run() {
 
 async fn serve() {
     let data = data_dir();
+    crate::settings::migrate_data_dir(&data);
     let _ = std::fs::create_dir_all(&data);
     crate::journal::init(&data);
     journal!("Tenkai {} starting headless", env!("CARGO_PKG_VERSION"));

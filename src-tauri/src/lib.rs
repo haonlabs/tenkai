@@ -1212,7 +1212,7 @@ pub fn run() {
         tauri::plugin::Builder::<tauri::Wry>::new("tenkai")
             .setup(|app, api| {
                 #[cfg(target_os = "android")]
-                app.manage(api.register_android_plugin("dev.tenkai.app", "TenkaiPlugin")?);
+                app.manage(api.register_android_plugin("id.haonlabs.tenkai", "TenkaiPlugin")?);
                 let _ = (app, api);
                 Ok(())
             })
@@ -1322,6 +1322,8 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             let data = app.path().app_data_dir()?;
+            // 0.9.10 renamed the bundle id: carry settings and the pairing identity over from the old folder once
+            crate::settings::migrate_data_dir(&data);
             journal::init(&data);
             let autostarted = std::env::args().any(|a| a == "--autostart");
             journal!("Tenkai {} starting on {} {}{}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH, if autostarted { ", with the computer" } else { "" });

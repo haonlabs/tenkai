@@ -111,6 +111,40 @@ impl Settings {
     }
 }
 
+/// The app identifier Tenkai used before 0.9.10. Its data folder is copied once into the new id's folder.
+const LEGACY_APP_ID: &str = "dev.tenkai.app";
+
+/// Where the old bundle id kept its data: a sibling of the new `app_data_dir`.
+pub fn legacy_data_dir(new_dir: &Path) -> PathBuf {
+    new_dir.parent().map(|p| p.join(LEGACY_APP_ID)).unwrap_or_else(|| PathBuf::from(LEGACY_APP_ID))
+}
+
+/// One-time copy of the old identifier's data folder when the new one does not exist yet (desktop and
+/// headless). Best effort: a failure only means a fresh setup. The old folder is kept for a rollback.
+pub fn migrate_data_dir(new_dir: &Path) {
+    let old = legacy_data_dir(new_dir);
+    if new_dir.exists() || !old.is_dir() {
+        return;
+    }
+    if let Err(e) = copy_dir(&old, new_dir) {
+        eprintln!("tenkai: could not copy {} to {}: {e}", old.display(), new_dir.display());
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,5 +182,36 @@ mod tests {
         assert!(!prefs.swap_ctrl_cmd);
         let off: CursorPrefs = serde_json::from_str(r#"{"smoothScroll":false}"#).unwrap();
         assert!(!off.smooth_scroll, "turning it off is remembered");
+    }
+
+    #[test]
+    fn the_old_data_folder_is_a_sibling_of_the_new_one() {
+        assert_eq!(legacy_data_dir(Path::new("/home/me/.local/share/id.haonlabs.tenkai")), PathBuf::from("/home/me/.local/share/dev.tenkai.app"));
+        assert_eq!(legacy_data_dir(Path::new("id.haonlabs.tenkai")), PathBuf::from("dev.tenkai.app"));
+    }
+
+    #[test]
+    fn migration_copies_settings_and_identity_once_and_keeps_the_old_folder() {
+        let root = std::env::temp_dir().join(format!("tenkai-migrate-{}", uuid::Uuid::new_v4()));
+        let new = root.join("id.haonlabs.tenkai");
+        let old = root.join("dev.tenkai.app");
+        std::fs::create_dir_all(old.join("logs")).unwrap();
+        std::fs::write(old.join("settings.json"), b"old").unwrap();
+        std::fs::write(old.join("logs/tenkai.log"), b"log").unwrap();
+        std::fs::write(old.join("identity.key"), b"key").unwrap();
+
+        migrate_data_dir(&new);
+        assert_eq!(std::fs::read(new.join("settings.json")).unwrap(), b"old");
+        assert_eq!(std::fs::read(new.join("identity.key")).unwrap(), b"key");
+        assert!(new.join("logs/tenkai.log").exists(), "subfolders come along");
+        assert!(old.join("settings.json").exists(), "the old folder is kept");
+
+        // A second start never overwrites what the new install has written.
+        std::fs::write(new.join("settings.json"), b"new").unwrap();
+        std::fs::write(old.join("settings.json"), b"changed").unwrap();
+        migrate_data_dir(&new);
+        assert_eq!(std::fs::read(new.join("settings.json")).unwrap(), b"new");
+
+        std::fs::remove_dir_all(&root).ok();
     }
 }

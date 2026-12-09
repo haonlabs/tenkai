@@ -1,5 +1,5 @@
 // Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
-package dev.tenkai.app
+package id.haonlabs.tenkai
 
 import android.content.ClipData
 import android.os.IBinder
@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Started by Tenkai over its own ADB connection as the shell user:
- * `CLASSPATH=<apk> app_process / dev.tenkai.app.Injector <port> <token>`.
+ * `CLASSPATH=<apk> app_process / id.haonlabs.tenkai.Injector <port> <token>`.
  * Connects back to the app on 127.0.0.1:<port>, proves itself with <token>, then turns 9-byte frames
  * (tag, i32, i32 little-endian) into input events: 1 move to (x, y), 2 button (b, down), 3 wheel (dx, dy),
  * 4 key (set-1 scancode, down), 5 wake the screen. 6 type text and 7 set the clipboard are followed by `a`
