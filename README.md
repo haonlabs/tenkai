@@ -12,7 +12,22 @@
 
 This fork starts from LOKA 0.9.9 and focuses on multi-monitor Windows support, adjustable and smooth scrolling, and two Mac fixes from LOKA pull requests #3 and #4 (by **albarmuzaqi**). See [CHANGES.md](CHANGES.md) for what has changed so far.
 
+Source and test builds: **https://github.com/haonlabs/tenkai**
+
 </div>
+
+## Install
+
+Tenkai is not on an app store yet. Download an unsigned test build from GitHub Actions:
+
+1. Open [Build installers](https://github.com/haonlabs/tenkai/actions/workflows/ci.yml) and pick the newest green run.
+2. Download the artifact for your computer, expand it, and run the installer inside:
+   - **macOS (Apple Silicon):** `tenkai-macos-arm64` → `Tenkai_0.9.9_aarch64.dmg`
+   - **Windows (x64):** `tenkai-windows-x64` → `Tenkai_0.9.9_x64-setup.exe` (NSIS) or `Tenkai_0.9.9_x64_en-US.msi`
+
+Because the builds are unsigned, macOS blocks the first launch: right-click the app → **Open**, or allow it under System Settings › Privacy & Security. On Windows, SmartScreen shows **More info → Run anyway**. Signed builds may move to Releases later.
+
+**Uninstall LOKA first.** Both apps use UDP 53318 for discovery, so they cannot run side by side on one machine.
 
 ## What it does
 
@@ -50,7 +65,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ## Updates
 
-In-app auto-update is **disabled** in Tenkai: LOKA's updater endpoint and signing key would install LOKA over the fork. Install new Tenkai builds from wherever this fork publishes them.
+In-app auto-update is **disabled** in Tenkai: LOKA's updater endpoint and signing key would install LOKA over the fork. Install new Tenkai builds from the [Actions artifacts](https://github.com/haonlabs/tenkai/actions/workflows/ci.yml) for now; Releases may follow.
 
 ## Credits
 

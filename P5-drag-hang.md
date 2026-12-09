@@ -23,13 +23,13 @@ No code was changed. Line numbers are from the working tree during the rename, s
 | ~02:25:09 | last discovery packet heard | |
 | 02:25:12 | `timed out` | |
 | 02:25:21 to 02:27:17 | retries, all `HostUnreachable` (handshake never completes) | |
-| 02:27:37 | `driven by HAONBOOK` (Windows drives the Mac) | nothing |
+| 02:27:37 | `driven by the Windows PC` (Windows drives the Mac) | nothing |
 
 ## The new Windows log
 
 The log ends at 02:23:31. Two readings:
 
-**A. Windows was already stuck before the drag.** Fits: no line for the 02:23:08 session ending, none for 02:24:26 or 02:24:47. `back from HAONBOOK` at 02:24:40 does not contradict this: the Mac logs `back` for any clean end, including Ctrl+Alt+Esc and double Ctrl, with no answer from Windows (`kvm.rs:710-836`).
+**A. Windows was already stuck before the drag.** Fits: no line for the 02:23:08 session ending, none for 02:24:26 or 02:24:47. `back from the Windows PC` at 02:24:40 does not contradict this: the Mac logs `back` for any clean end, including Ctrl+Alt+Esc and double Ctrl, with no answer from Windows (`kvm.rs:710-836`).
 
 **B. The pasted text is an older snapshot or cut short.** Fits better on two points:
 - At 02:27:37 Windows drove the Mac, so LOKA was running again on Windows. A complete log would show that restart and a `crossing to` line. It shows neither.
