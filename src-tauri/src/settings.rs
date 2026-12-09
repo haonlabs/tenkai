@@ -25,6 +25,8 @@ pub struct CursorPrefs {
     pub speed: f32,
     /// scroll speed on the other device, × this computer's own (clamped 0.25–4 in `Tune`)
     pub scroll_speed: f32,
+    /// send whole wheel notches as small steps, so the other side scrolls smoothly instead of jumping
+    pub smooth_scroll: bool,
     /// how long the cursor must rest against the portal before it crosses (0 = at once)
     pub edge_delay_ms: u32,
     /// Ctrl here acts as ⌘ on a Mac (and ⌘ as Ctrl on a PC), so shortcuts keep working
@@ -34,7 +36,7 @@ pub struct CursorPrefs {
 impl Default for CursorPrefs {
     fn default() -> Self {
         // a short dwell: the end of a flick, or a cursor thrown at an edge to click something, doesn't cross
-        Self { speed: 1.0, scroll_speed: 1.0, edge_delay_ms: 150, swap_ctrl_cmd: true }
+        Self { speed: 1.0, scroll_speed: 1.0, smooth_scroll: true, edge_delay_ms: 150, swap_ctrl_cmd: true }
     }
 }
 
@@ -141,7 +143,10 @@ mod tests {
         let prefs: CursorPrefs = serde_json::from_str(r#"{"speed":2.0,"edgeDelayMs":0,"swapCtrlCmd":false}"#).unwrap();
         assert_eq!(prefs.speed, 2.0);
         assert_eq!(prefs.scroll_speed, 1.0, "old settings get the default scroll speed");
+        assert!(prefs.smooth_scroll, "old settings get smooth scrolling on");
         assert_eq!(prefs.edge_delay_ms, 0);
         assert!(!prefs.swap_ctrl_cmd);
+        let off: CursorPrefs = serde_json::from_str(r#"{"smoothScroll":false}"#).unwrap();
+        assert!(!off.smooth_scroll, "turning it off is remembered");
     }
 }

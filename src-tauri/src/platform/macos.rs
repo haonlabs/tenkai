@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA, plus the Retina right-edge and slow-trackpad fixes from LOKA PRs #3 and #4 by albarmuzaqi, and fine-grained trackpad scroll capture. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026): rebrand from LOKA, plus the Retina right-edge and slow-trackpad fixes from LOKA PRs #3 and #4 by albarmuzaqi, fine-grained trackpad scroll capture, and pixel-unit smooth scroll injection. Original: LOKA by Aufa Nirsad.
 use super::{Captured, CursorSample, Gesture, Injected, InputEvent, SpatialPlatformEngine, Typed};
 use objc2_app_kit::{NSMainMenuWindowLevel, NSWindow, NSWindowCollectionBehavior};
 use std::{
@@ -89,7 +89,11 @@ const SESSION_TAP: u32 = 1; // kCGSessionEventTap
 const HID_TAP: u32 = 0; // kCGHIDEventTap
 const HEAD_INSERT: u32 = 0;
 const TAP_DEFAULT: u32 = 0; // active tap: may swallow events
-const SCROLL_UNIT_LINE: u32 = 1;
+const SCROLL_UNIT_PIXEL: u32 = 0; // kCGScrollEventUnitPixel
+const SCROLL_CONTINUOUS: u32 = 88; // kCGScrollWheelEventIsContinuous
+/// px one wheel notch (120 wire units) scrolls on this side.
+/// `ponytail:` a guess (~2 lines); tune on a real Mac if scrolling feels too slow or fast.
+const PX_PER_NOTCH: f64 = 40.0;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
@@ -115,6 +119,7 @@ extern "C" {
     fn CGEventCreateKeyboardEvent(source: *const c_void, key: u16, down: bool) -> Ref;
     fn CGEventKeyboardSetUnicodeString(event: Ref, len: usize, chars: *const u16);
     fn CGEventCreateScrollWheelEvent(source: *const c_void, units: u32, count: u32, wheel1: i32, ...) -> Ref;
+    fn CGEventSetIntegerValueField(event: Ref, field: u32, value: i64);
     fn CGEventPost(tap: u32, event: Ref);
     fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
     fn CGDisplayHideCursor(display: u32) -> i32;
@@ -411,9 +416,17 @@ impl SpatialPlatformEngine for MacEngine {
                     CGEventCreateMouseEvent(null(), ty, st.at, cg_button)
                 }
                 Injected::Wheel { dx, dy } => {
-                    // 120 = one notch = one line; never drop a partial (high-resolution) tick
-                    let lines = |v: i32| if v != 0 && v / 120 == 0 { v.signum() } else { v / 120 };
-                    CGEventCreateScrollWheelEvent(null(), SCROLL_UNIT_LINE, 2, lines(dy), lines(dx))
+                    // scroll in pixels (120 wire units = PX_PER_NOTCH px) and flag it continuous, so apps
+                    // treat it like a trackpad and can scroll as finely as it is driven; the fraction carries
+                    let mut rest = WHEEL_REST.lock().unwrap();
+                    let (fx, fy) = (rest.0 + dy as f64 * PX_PER_NOTCH / 120.0, rest.1 + dx as f64 * PX_PER_NOTCH / 120.0);
+                    let (px, py) = (fx.trunc(), fy.trunc());
+                    *rest = (fx - px, fy - py);
+                    let ev = CGEventCreateScrollWheelEvent(null(), SCROLL_UNIT_PIXEL, 2, py as i32, px as i32);
+                    if !ev.is_null() {
+                        CGEventSetIntegerValueField(ev, SCROLL_CONTINUOUS, 1);
+                    }
+                    ev
                 }
                 Injected::Key { scan, down } => {
                     let Some(code) = mac_key(scan) else { return };
@@ -577,6 +590,9 @@ static MOTION: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
 
 /// Sub-unit scroll (x, y) not sent yet; the fixed-point field is fractional lines.
 static SCROLL_REST: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
+
+/// Sub-pixel scroll (x, y) not injected yet; the wire is in 1/120 notches, injection in whole px.
+static WHEEL_REST: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
 
 /// A Spaces/Mission Control swipe (when it ends) or a pinch (every step) as a portable gesture.
 unsafe fn gesture(event: Ref, field: impl Fn(u32) -> i64) -> Option<InputEvent> {

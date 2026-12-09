@@ -1998,6 +1998,7 @@ fn start_session(app: &AppHandle, label: String, fp: String, portal: Portal, y: 
     let layout = platform::key_text().filter(|_| os == "android");
     let mut tune = kvm::Tune::new(prefs.speed, prefs.scroll_speed, prefs.swap_ctrl_cmd && (os == "macos") != cfg!(target_os = "macos")).text(text, layout);
     tune.dwell = prefs.edge_delay_ms.min(u16::MAX.into()) as u16;
+    tune.smooth = prefs.smooth_scroll;
     let (app, engine) = (app.clone(), app.state::<Arc<dyn SpatialPlatformEngine>>().inner().clone());
     tauri::async_runtime::spawn(async move {
         let _ = app.emit("kvm", serde_json::json!({ "active": true, "y": y, "device": fp }));

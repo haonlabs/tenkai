@@ -58,6 +58,22 @@ export function Pointer({ initial, mac }: { initial: CursorPrefs; mac: boolean }
           <span className="w-12 text-right tabular-nums text-muted">{p.scrollSpeed.toFixed(2)}×</span>
         </div>
 
+        <span id="smooth-label" className="text-muted">Smooth</span>
+        <button
+          role="switch"
+          aria-checked={p.smoothScroll}
+          aria-labelledby="smooth-label smooth-text"
+          onClick={() => change({ smoothScroll: !p.smoothScroll })}
+          className="group flex items-center gap-3 text-left focus-visible:outline-none"
+        >
+          <span
+            className={`relative h-6 w-10 shrink-0 rounded-full transition-colors duration-200 group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-accent ${p.smoothScroll ? "bg-accent" : "bg-white/15"}`}
+          >
+            <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-fg transition-[left] duration-200 ease-[var(--ease-spring)] ${p.smoothScroll ? "left-[18px]" : "left-0.5"}`} />
+          </span>
+          <span id="smooth-text" className="text-fg">Scroll in small steps</span>
+        </button>
+
         <label htmlFor="delay" className="text-muted">Edge delay</label>
         <div className="flex items-center gap-3">
           <input
