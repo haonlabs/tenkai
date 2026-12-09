@@ -1,46 +1,38 @@
 // Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
-import { useEffect, useId } from "react";
+import { useId } from "react";
 
 /**
- * Oka, Tenkai's mascot: a chubby cursor arrow, the thing that actually travels between screens.
- * Every device gets its own Oka (hue from its fingerprint); the face carries state:
- *   idle      blinks now and then, eyes follow the pointer, small smile
- *   waiting   eyes dart side to side, "o" mouth (a pairing request is out)
- *   happy     ^ ^ with an open smile (paired)
- *   sad       half-shut eyes, frown (declined / offline)
- *   searching hovers up and down while rings radiate from its tip, the hotspot (listening on the network)
+ * Tenkai's device mark: a quiet screen with a warm light rising over one edge — half inside,
+ * half spilling past the bezel. Same idea as the app icon, so a device in a list and the app in
+ * the Dock read as the same family. The old mascot's moods become one status dot plus a
+ * one-word title, because expression is not a label:
+ *   idle      edge light soft, dot dim
+ *   waiting   halo pulses on the dot (a pairing request is out)
+ *   happy     edge light full, dot solid (paired)
+ *   sad       edge light almost out, dot grey (declined / offline)
+ *   searching rings radiate from the light (listening on the network)
+ *
+ * Kept API: seed, size, mood, look, label — the nine call sites stay untouched.
+ * `look` lights the matching screen edge (right by default) so two marks can face each other.
  */
 export type Mood = "idle" | "waiting" | "happy" | "sad" | "searching";
 
-function hash(seed: string) {
-  let h = 0;
-  for (const c of seed) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return h;
-}
+/** one word per mood: the status label the mascot's face used to carry */
+const STATUS: Record<Mood, string> = {
+  idle: "ready",
+  waiting: "waiting",
+  happy: "paired",
+  sad: "offline",
+  searching: "searching",
+};
 
-// one listener for every mascot: eyes drift toward the pointer
-let tracking = false;
-function trackPointer() {
-  if (tracking || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  tracking = true;
-  const root = document.documentElement.style;
-  addEventListener("pointermove", (e) => {
-    root.setProperty("--lx", ((e.clientX / innerWidth) * 2 - 1).toFixed(3));
-    root.setProperty("--ly", ((e.clientY / innerHeight) * 2 - 1).toFixed(3));
-  });
-}
-
-// classic pointer silhouette; a thick round stroke of the same paint makes it soft and chubby
-const BODY = "M24 9 L24 78 L41 63 L51 83 L62 78 L53 59 L78 58 Z";
-const INK = "#05060c";
-const EYES: [number, number][] = [[36, 45], [51, 45]];
-
-const MOUTH: Record<Mood, React.ReactNode> = {
-  idle: <path d="M40.5 57 Q44 60 47.5 57" />,
-  searching: <path d="M40.5 57 Q44 60 47.5 57" />,
-  waiting: <circle cx="44" cy="58" r="1.9" fill={INK} stroke="none" />,
-  happy: <path d="M39.5 56 Q44 63 48.5 56 Z" fill={INK} />,
-  sad: <path d="M40.5 59.5 Q44 56.5 47.5 59.5" />,
+/** how strongly the edge light burns in each mood */
+const LIGHT: Record<Mood, number> = {
+  idle: 0.55,
+  waiting: 0.6,
+  happy: 1,
+  sad: 0.14,
+  searching: 0.8,
 };
 
 export function Face({
@@ -58,30 +50,22 @@ export function Face({
   /** accessible name; omit when a visible name sits next to the mascot */
   label?: string;
 }) {
-  useEffect(trackPointer, []);
   const id = useId();
-  const h = hash(seed);
-  const hue = h % 360;
-  const blinkDelay = `${(h % 4000) / 1000}s`;
-  const open = mood === "idle" || mood === "searching" || mood === "waiting";
-
-  const eye = ([x, y]: [number, number]) =>
-    mood === "happy" ? (
-      <path key={x} d={`M${x - 3.6} ${y + 1.5} Q${x} ${y - 4} ${x + 3.6} ${y + 1.5}`} />
-    ) : mood === "sad" ? (
-      <path key={x} d={`M${x - 3.4} ${y + 0.5} Q${x} ${y + 2.5} ${x + 3.4} ${y + 0.5}`} />
-    ) : (
-      <g key={x}>
-        <ellipse cx={x} cy={y} rx="3.4" ry="4.6" fill={INK} stroke="none" />
-        <circle cx={x + 1.2} cy={y - 1.7} r="1.25" fill="white" stroke="none" />
-      </g>
-    );
+  // the seed still matters: it gives every device its own breathing phase
+  let h = 0;
+  for (const c of seed) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const glowDelay = `-${((h % 4400) / 1000).toFixed(2)}s`;
+  const light = LIGHT[mood];
+  const offline = mood === "sad";
+  const accent = offline ? "var(--tk-faint)" : "var(--tk-accent)";
 
   return (
     <span
       role={label ? "img" : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}
+      title={label ? undefined : STATUS[mood]}
+      data-mood={mood}
       className="relative inline-block shrink-0"
       style={{ width: size, height: size }}
     >
@@ -89,49 +73,65 @@ export function Face({
         [0, 1].map((i) => (
           <span
             key={i}
-            className="absolute left-[20%] top-[6%] h-[44%] w-[44%] -translate-x-1/2 -translate-y-1/2 rounded-full border border-accent/50"
-            style={{ animation: `ripple 2.6s ${i * 1.3}s var(--ease-out-soft) infinite` }}
+            className="pointer-events-none absolute left-[70%] top-[46%] h-[46%] w-[46%] -translate-x-1/2 -translate-y-1/2 rounded-full"
+            style={{ border: `1.5px solid ${accent}`, animation: `ripple 3.2s ${i * 1.6}s ease-out infinite` }}
           />
         ))}
       <svg
         viewBox="0 0 100 100"
-        className="relative block h-full w-full overflow-visible drop-shadow-[0_0.06em_0.08em_rgb(0_0_0/0.5)]"
-        style={{
-          transform: look === "right" ? "scaleX(-1)" : undefined,
-          animation: mood === "searching" ? "hop 2.4s ease-in-out infinite" : undefined,
-        }}
+        className="relative block h-full w-full"
+        style={{ transform: look === "left" ? "scaleX(-1)" : undefined }}
       >
         <defs>
-          <linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" style={{ stopColor: `oklch(0.88 0.09 ${hue})` }} />
-            <stop offset="1" style={{ stopColor: `oklch(0.66 0.15 ${hue})` }} />
-          </linearGradient>
+          <radialGradient id={id}>
+            <stop offset="0" stopColor={accent} stopOpacity={0.5} />
+            <stop offset="0.55" stopColor={accent} stopOpacity={0.14} />
+            <stop offset="1" stopColor={accent} stopOpacity="0" />
+          </radialGradient>
         </defs>
-        <g transform="translate(-1 4)">
-          <path d={BODY} fill={`url(#${id})`} stroke={`url(#${id})`} strokeWidth="15" strokeLinejoin="round" />
-          {/* soft rim light along the leading edge */}
-          <path d="M22 16 L22 40" stroke="white" strokeOpacity="0.45" strokeWidth="3" strokeLinecap="round" />
-          <g fill="none" stroke={INK} strokeWidth="2.6" strokeLinecap="round">
-            <g
-              className="transition-[translate] duration-300 ease-out"
-              style={{
-                translate: look ? "-2.5px 0" : "calc(var(--lx, 0) * 2.5px) calc(var(--ly, 0) * 2px)",
-                animation: mood === "waiting" ? "glance 1.8s ease-in-out infinite" : undefined,
-              }}
-            >
-              <g
-                style={{
-                  transformBox: "fill-box",
-                  transformOrigin: "center",
-                  animation: open && mood !== "waiting" ? `blink 6s ${blinkDelay} infinite` : undefined,
-                }}
-              >
-                {EYES.map(eye)}
-              </g>
-            </g>
-            {MOUTH[mood]}
-          </g>
-        </g>
+
+        {/* light spilling past the bezel */}
+        <circle
+          cx="70"
+          cy="46"
+          r="34"
+          fill={`url(#${id})`}
+          className={mood === "searching" ? "mark-breathe" : undefined}
+          style={mood === "searching" ? { animationDelay: glowDelay } : { opacity: 0.35 + light * 0.55 }}
+        />
+
+        {/* the screen itself, and its stand */}
+        <rect
+          x="10"
+          y="26"
+          width="60"
+          height="40"
+          rx="9"
+          fill="currentColor"
+          fillOpacity="0.04"
+          stroke="currentColor"
+          strokeOpacity="0.28"
+          strokeWidth="2.4"
+        />
+        <path d="M31 81h18" stroke="currentColor" strokeOpacity="0.28" strokeWidth="2.4" strokeLinecap="round" />
+
+        {/* the light: half in, half out */}
+        <circle cx="70" cy="46" r="13" fill={accent} fillOpacity={offline ? 0.45 : 0.65 + light * 0.35} />
+        <path d="M70 34.5v23" stroke="#fff8e8" strokeWidth="2.6" strokeLinecap="round" strokeOpacity={offline ? 0.5 : 0.9} />
+
+        {/* the old moods, as a dot: pulsing = waiting, solid = paired, grey = offline */}
+        <circle cx="84" cy="19" r="6" fill={accent} fillOpacity={offline ? 0.65 : mood === "idle" ? 0.5 : 1} />
+        {mood === "waiting" && (
+          <circle
+            cx="84"
+            cy="19"
+            r="6"
+            fill="none"
+            stroke={accent}
+            strokeWidth="2"
+            className="mark-pulse"
+          />
+        )}
       </svg>
     </span>
   );

@@ -88,3 +88,17 @@ Cherry-picked from LOKA pull request heads (authorship kept, original commits `4
   driven instead of rounding every partial tick up to a whole line. `PX_PER_NOTCH` (40 px) is a calibration
   constant to tune on a real Mac. Windows and Linux receivers already accept partial/hi-res wheel input.
 - No protocol change.
+## Design foundation — direction C "Cakrawala"
+
+- New palette tokens in `src/index.css`: dark and light (follows `prefers-color-scheme`), radii for the
+  20 px card / 16 px device tile / pill, calm shadows and calmer motion (no overshoot). Existing Tailwind
+  names (`bg-ink`, `text-fg`, `text-accent`, …) now resolve to these tokens, so screens pick the palette up
+  without being rewritten.
+- Replaced Bricolage Grotesque with **Outfit**, bundled through `@fontsource-variable/outfit` (no CDN);
+  removed the Bricolage package.
+- Rewrote `src/Face.tsx` (the "Oka" mascot) as the Cakrawala device mark: a screen with an amber light
+  rising over one edge. The exported API (`seed`, `size`, `mood`, `look`, `label`) and `Mood` type are
+  unchanged, so all nine call sites still work; the moods now read as one status dot plus a one-word title
+  (`ready`, `waiting`, `paired`, `offline`, `searching`).
+- `src/look.ts`: the default glow colour is Amber and the runtime accent now feeds `--tk-accent`, from which
+  the readable text amber is derived for both appearances.
