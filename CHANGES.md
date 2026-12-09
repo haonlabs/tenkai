@@ -6,6 +6,21 @@ Tenkai is a modified version of [LOKA](https://github.com/fanrsd/LOKA) 0.9.9 by 
 Files changed by Tenkai carry a "Modified for Tenkai (2026)" header, except JSON files (which cannot hold
 comments) and generated lock files.
 
+## 0.9.11 — Safer updates and old-data cleanup
+
+- **Release pipeline hardening**: repository permissions are read-only except in the job that publishes the
+  release; signing secrets live in a `release` environment that only `v*` tags can use; a `v*` tag must match
+  the version in `tauri.conf.json`, `Cargo.toml` and `package.json` before anything is built; every checkout
+  keeps no credentials and every action is pinned to a commit; assets and `latest.json` go to a draft release
+  that is published only after every upload succeeds.
+- **Atomic migration**: the one-time copy from the old `dev.tenkai.app` folder is written to
+  `id.haonlabs.tenkai.migrating` and renamed into place, so an interrupted copy never leaves a half-filled
+  data folder. Migration and cleanup failures are written to the app journal.
+- **Old data cleanup**: after a successful migration — or on a 0.9.10+ install whose new folder already has
+  `identity.key` — the old `dev.tenkai.app` folders are removed on macOS (Application Support, Caches, WebKit)
+  and Windows (`%APPDATA%`, `%LOCALAPPDATA%` including EBWebView data). If the new folder has no
+  `identity.key`, the old data is kept.
+
 ## 0.9.10 — In-app updates
 
 - **In-app updates**: Tenkai now updates itself, from this version on. It checks the signed `latest.json` on

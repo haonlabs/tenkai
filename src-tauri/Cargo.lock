@@ -4936,7 +4936,7 @@ dependencies = [
 
 [[package]]
 name = "tenkai"
-version = "0.9.10"
+version = "0.9.11"
 dependencies = [
  "arboard",
  "base64 0.23.1",

@@ -1,33 +1,65 @@
 name: Release
 
 # Builds the signed updater artifacts and publishes a GitHub release + latest.json.
-# Push a v* tag (or run this workflow on that tag) to release.
+# Only tags v* can build/sign/publish: a workflow_dispatch on a branch skips every job.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  version:
+    name: Check tag matches version
+    # Signing only ever happens for a v* tag, never a branch dispatched by hand.
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Tag matches every manifest version
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" == v* ]] || { echo "Run this workflow on a v* tag, not $TAG"; exit 1; }
+          VERSION="${TAG#v}"
+          CONF=$(jq -r '.version' src-tauri/tauri.conf.json)
+          CARGO=$(awk -F'"' '/^version = /{print $2; exit}' src-tauri/Cargo.toml)
+          PKG=$(jq -r '.version' package.json)
+          for pair in "tauri.conf.json=$CONF" "Cargo.toml=$CARGO" "package.json=$PKG"; do
+            name=${pair%%=*}; got=${pair#*=}
+            [[ "$got" == "$VERSION" ]] || { echo "$name has version $got, tag is $VERSION"; exit 1; }
+          done
+          echo "Version $VERSION matches tauri.conf.json, Cargo.toml and package.json." >> "$GITHUB_STEP_SUMMARY"
+
   macos:
     name: macOS arm64
+    needs: version
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-latest
+    # Signing secrets live in the `release` environment, which only tags v* may use.
+    environment: release
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: aarch64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2
         with:
           workspaces: src-tauri
       - run: npm ci
@@ -35,7 +67,7 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: macos-arm64
           if-no-files-found: error
@@ -46,15 +78,20 @@ jobs:
 
   windows:
     name: Windows x64
+    needs: version
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
+    environment: release
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2
         with:
           workspaces: src-tauri
       - run: npm ci
@@ -62,7 +99,7 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-x64
           if-no-files-found: error
@@ -73,14 +110,20 @@ jobs:
 
   release:
     name: Publish release
-    needs: [macos, windows]
+    needs: [version, macos, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    # Only this job writes to the repository (release + assets).
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: artifacts
-      - name: Create latest.json and publish
+      - name: Create draft, upload assets, publish
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -117,21 +160,27 @@ jobs:
                 "windows-x86_64": {signature: $exe_sig, url: $exe_url}
               }}' > latest.json
 
+          # Checksums of everything about to be published.
+          sha256sum "$APP" "$APP_SIG" "$EXE" "$EXE_SIG" \
+            $(find artifacts -name '*.msi') $(find artifacts -name '*.dmg') latest.json \
+            | sed 's#  .*/#  #' > SHA256SUMS.txt
+
+          # Draft first: nothing is public until every asset is uploaded.
           gh release create "$TAG" \
             --repo haonlabs/tenkai \
+            --draft \
             --title "Tenkai $VERSION" \
-            --notes-file notes.md \
+            --notes-file notes.md
+
+          gh release upload "$TAG" --repo haonlabs/tenkai \
             "$APP" "$APP_SIG" \
             "$EXE" "$EXE_SIG" \
             $(find artifacts -name '*.msi') \
             $(find artifacts -name '*.dmg') \
-            latest.json
+            latest.json SHA256SUMS.txt
 
-          # Checksums of everything just published (the dmg, the signed updater files and latest.json).
-          sha256sum "$APP" "$APP_SIG" "$EXE" "$EXE_SIG" \
-            $(find artifacts -name '*.msi') $(find artifacts -name '*.dmg') latest.json \
-            | sed 's#  .*/#  #' > SHA256SUMS.txt
-          gh release upload "$TAG" --repo haonlabs/tenkai SHA256SUMS.txt
+          # Publish last.
+          gh release edit "$TAG" --repo haonlabs/tenkai --draft=false
 
       - name: Summary
         run: |

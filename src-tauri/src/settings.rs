@@ -119,15 +119,90 @@ pub fn legacy_data_dir(new_dir: &Path) -> PathBuf {
     new_dir.parent().map(|p| p.join(LEGACY_APP_ID)).unwrap_or_else(|| PathBuf::from(LEGACY_APP_ID))
 }
 
-/// One-time copy of the old identifier's data folder when the new one does not exist yet (desktop and
-/// headless). Best effort: a failure only means a fresh setup. The old folder is kept for a rollback.
-pub fn migrate_data_dir(new_dir: &Path) {
+/// Every folder the old identifier left behind on this platform. Derived from `new_dir` (not the
+/// environment) so a test's sandbox never points at the real profile.
+fn legacy_dirs(new_dir: &Path) -> Vec<PathBuf> {
+    let Some(base) = new_dir.parent() else { return vec![PathBuf::from(LEGACY_APP_ID)] };
+    let mut dirs = vec![base.join(LEGACY_APP_ID)];
+    #[cfg(target_os = "macos")]
+    if let Some(library) = base.parent() {
+        dirs.push(library.join("Caches").join(LEGACY_APP_ID));
+        dirs.push(library.join("WebKit").join(LEGACY_APP_ID));
+    }
+    #[cfg(target_os = "windows")]
+    if base.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Roaming")) {
+        if let Some(local) = base.parent() {
+            // includes the EBWebView (WebView2) data under it
+            dirs.push(local.join("Local").join(LEGACY_APP_ID));
+        }
+    }
+    dirs
+}
+
+/// One-time, atomic copy of the old identifier's data folder when the new one does not exist yet
+/// (desktop and headless). The folder is copied into `<new>.migrating` (a stale one is dropped) and
+/// then renamed into place, so an interrupted copy never leaves a half-filled new folder. On success
+/// the old folders are deleted; they are kept when the new folder has no `identity.key` (nothing was
+/// carried over). Best effort and never panics; the returned lines go to the app journal once open.
+pub fn migrate_data_dir(new_dir: &Path) -> Vec<String> {
+    let mut log = Vec::new();
     let old = legacy_data_dir(new_dir);
-    if new_dir.exists() || !old.is_dir() {
+    if new_dir.exists() {
+        // 0.9.10+ install: the new folder is in use, still clean up what the old identifier left.
+        cleanup_legacy(new_dir, &mut log);
+        return log;
+    }
+    if !old.is_dir() {
+        return log;
+    }
+
+    let staging = staging_dir(new_dir);
+    if staging.exists() {
+        if let Err(e) = std::fs::remove_dir_all(&staging) {
+            log.push(format!("migrating {}: stale {} could not be removed: {e}", old.display(), staging.display()));
+            return log;
+        }
+    }
+    if let Err(e) = copy_dir(&old, &staging) {
+        log.push(format!("migrating {}: could not copy to {}: {e}", old.display(), staging.display()));
+        let _ = std::fs::remove_dir_all(&staging);
+        return log;
+    }
+    if let Err(e) = std::fs::rename(&staging, new_dir) {
+        log.push(format!("migrating {}: could not rename {} to {}: {e}", old.display(), staging.display(), new_dir.display()));
+        let _ = std::fs::remove_dir_all(&staging);
+        return log;
+    }
+    log.push(format!("copied old data from {} to {}", old.display(), new_dir.display()));
+    cleanup_legacy(new_dir, &mut log);
+    log
+}
+
+/// `<new>.migrating`, on the same filesystem as `new` so the final rename is atomic.
+fn staging_dir(new_dir: &Path) -> PathBuf {
+    let mut name = new_dir.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    name.push(".migrating");
+    new_dir.with_file_name(name)
+}
+
+/// Deletes the old identifier's folders, only once the new folder holds the device identity.
+fn cleanup_legacy(new_dir: &Path, log: &mut Vec<String>) {
+    let dirs = legacy_dirs(new_dir);
+    if !new_dir.join("identity.key").is_file() {
+        // The old folder may be the only copy of the identity: keep it.
+        if let Some(dir) = dirs.iter().find(|d| d.exists()) {
+            log.push(format!("kept old data {}: {} has no identity.key", dir.display(), new_dir.display()));
+        }
         return;
     }
-    if let Err(e) = copy_dir(&old, new_dir) {
-        eprintln!("tenkai: could not copy {} to {}: {e}", old.display(), new_dir.display());
+    for dir in dirs {
+        if !dir.exists() {
+            continue;
+        }
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => log.push(format!("removed old data folder {}", dir.display())),
+            Err(e) => log.push(format!("could not remove old data folder {}: {e}", dir.display())),
+        }
     }
 }
 
@@ -190,27 +265,76 @@ mod tests {
         assert_eq!(legacy_data_dir(Path::new("id.haonlabs.tenkai")), PathBuf::from("dev.tenkai.app"));
     }
 
-    #[test]
-    fn migration_copies_settings_and_identity_once_and_keeps_the_old_folder() {
+    /// A new app-data folder inside a throwaway profile, never the real one.
+    fn sandbox() -> (PathBuf, PathBuf) {
         let root = std::env::temp_dir().join(format!("tenkai-migrate-{}", uuid::Uuid::new_v4()));
+        #[cfg(target_os = "macos")]
+        let new = root.join("Library/Application Support").join("id.haonlabs.tenkai");
+        #[cfg(not(target_os = "macos"))]
         let new = root.join("id.haonlabs.tenkai");
-        let old = root.join("dev.tenkai.app");
+        (root, new)
+    }
+
+    #[test]
+    fn migration_copies_settings_and_identity_once_then_removes_the_old_folder() {
+        let (root, new) = sandbox();
+        let old = legacy_data_dir(&new);
         std::fs::create_dir_all(old.join("logs")).unwrap();
         std::fs::write(old.join("settings.json"), b"old").unwrap();
         std::fs::write(old.join("logs/tenkai.log"), b"log").unwrap();
         std::fs::write(old.join("identity.key"), b"key").unwrap();
+        #[cfg(target_os = "macos")]
+        {
+            let library = new.parent().unwrap().parent().unwrap();
+            std::fs::create_dir_all(library.join("Caches").join(LEGACY_APP_ID)).unwrap();
+            std::fs::create_dir_all(library.join("WebKit").join(LEGACY_APP_ID)).unwrap();
+        }
 
-        migrate_data_dir(&new);
+        let log = migrate_data_dir(&new);
         assert_eq!(std::fs::read(new.join("settings.json")).unwrap(), b"old");
         assert_eq!(std::fs::read(new.join("identity.key")).unwrap(), b"key");
         assert!(new.join("logs/tenkai.log").exists(), "subfolders come along");
-        assert!(old.join("settings.json").exists(), "the old folder is kept");
+        assert!(!old.exists(), "the old folder goes once the identity is in place: {log:?}");
 
         // A second start never overwrites what the new install has written.
         std::fs::write(new.join("settings.json"), b"new").unwrap();
-        std::fs::write(old.join("settings.json"), b"changed").unwrap();
         migrate_data_dir(&new);
         assert_eq!(std::fs::read(new.join("settings.json")).unwrap(), b"new");
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn old_data_is_kept_when_the_new_folder_lacks_the_identity() {
+        let (root, new) = sandbox();
+        let old = legacy_data_dir(&new);
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("identity.key"), b"key").unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("settings.json"), b"new").unwrap(); // no identity.key
+
+        let log = migrate_data_dir(&new);
+        assert!(old.join("identity.key").exists(), "never delete the only identity: {log:?}");
+        assert_eq!(std::fs::read(new.join("settings.json")).unwrap(), b"new");
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_copy_leaves_no_new_folder() {
+        let (root, new) = sandbox();
+        let old = legacy_data_dir(&new);
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("settings.json"), b"old").unwrap();
+        // A dangling symlink makes copy_dir fail after settings.json was already copied.
+        std::os::unix::fs::symlink(root.join("missing"), old.join("dangling")).unwrap();
+
+        let log = migrate_data_dir(&new);
+        assert!(!new.exists(), "a partial copy is never renamed into place");
+        assert!(!staging_dir(&new).exists(), "the staging folder is cleaned up: {log:?}");
+        assert!(old.join("settings.json").exists(), "the old data stays");
+        assert!(log.iter().any(|l| l.contains("could not copy")), "the failure is logged: {log:?}");
 
         std::fs::remove_dir_all(&root).ok();
     }
