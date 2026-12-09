@@ -1808,6 +1808,13 @@ mod tray_icons {
             assert!(idle.width() >= 16 && idle.height() >= 16);
             assert!(active.width() >= 16 && active.height() >= 16);
         }
+        // macOS draws both as template images: it uses the alpha channel only, so an opaque background
+        // would show as a solid square. (The Windows `.ico` must keep its transparent corners too.)
+        for (name, icon) in [("idle", &idle), ("active", &active)] {
+            let alpha = |a: u8| icon.rgba().chunks_exact(4).map(|px| px[3]).any(|v| v == a);
+            assert!(alpha(0), "{name} tray icon has no transparent pixels: a macOS template draws a solid square");
+            assert!(alpha(255), "{name} tray icon has no opaque pixels");
+        }
     }
 }
 

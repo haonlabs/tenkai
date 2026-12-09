@@ -6,6 +6,15 @@ Tenkai is a modified version of [LOKA](https://github.com/fanrsd/LOKA) 0.9.9 by 
 Files changed by Tenkai carry a "Modified for Tenkai (2026)" header, except JSON files (which cannot hold
 comments) and generated lock files.
 
+## 0.9.10 — macOS menu-bar icon
+
+- The macOS menu-bar (tray) icon showed as a plain white square: `tray.png`, `tray@2x.png`,
+  `tray-active.png` and `tray-active@2x.png` were fully opaque, and a macOS template image uses alpha only.
+  They are re-rendered from `tray.svg`/`tray-active.svg` as a black glyph on a transparent background.
+- The Windows tray `tray.ico`/`tray-active.ico` are re-rendered from `tray-win.svg`/`tray-win-active.svg`
+  (the active variant was stale), keeping transparency around the badge at every size.
+- `tray_icons::both_variants_decode` now fails if either tray image has no transparent or no opaque pixels.
+
 ## P0 — Rebrand and setup
 
 - Renamed the app and binary from LOKA to **Tenkai**: `tauri.conf.json`, `Cargo.toml`, `main.rs`,
