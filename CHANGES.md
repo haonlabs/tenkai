@@ -6,7 +6,7 @@ Tenkai is a modified version of [LOKA](https://github.com/fanrsd/LOKA) 0.9.9 by 
 Files changed by Tenkai carry a "Modified for Tenkai (2026)" header, except JSON files (which cannot hold
 comments) and generated lock files.
 
-## Unreleased
+## 0.9.12 — Mac cursor stays hidden while driving another computer
 
 - **Fix**: while a Mac drove another computer, its own cursor could come back (two cursors, clicks still went
   to the other computer). The hide is now re-asserted a few times a second while a session runs, because

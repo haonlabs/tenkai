@@ -1,7 +1,7 @@
 # Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 [package]
 name = "tenkai"
-version = "0.9.11"
+version = "0.9.12"
 edition = "2021"
 license = "Apache-2.0"
 # repository: set to the Tenkai fork's URL once it is published
