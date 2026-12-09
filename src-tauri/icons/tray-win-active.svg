@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Modified for Tenkai (2026): original Tenkai Windows tray icon (active). -->
+<!-- Direction A "Lingkar": closed ring + solid centre = the cursor is on another computer. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="n" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0d1526"/>
+      <stop offset="1" stop-color="#05070d"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#n)"/>
+  <circle cx="102.5" cy="153.75" r="66" fill="none" stroke="#ffb23e" stroke-width="19"/>
+  <circle cx="102.5" cy="153.75" r="104" fill="none" stroke="#ffb23e" stroke-width="10" stroke-opacity="0.5"/>
+  <circle cx="102.5" cy="153.75" r="30" fill="#ffb23e"/>
+  <circle cx="180" cy="80" r="17" fill="#ffb23e"/>
+</svg>

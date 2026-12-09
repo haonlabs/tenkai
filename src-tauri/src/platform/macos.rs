@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026): rebrand from LOKA, plus the Retina right-edge and slow-trackpad fixes from LOKA PRs #3 and #4 by albarmuzaqi, fine-grained trackpad scroll capture, and pixel-unit smooth scroll injection. Original: LOKA by Aufa Nirsad.
 use super::{Captured, CursorSample, Gesture, Injected, InputEvent, SpatialPlatformEngine, Typed};
 use objc2_app_kit::{NSMainMenuWindowLevel, NSWindow, NSWindowCollectionBehavior};
 use std::{
@@ -66,6 +66,8 @@ const DELTA_Y: u32 = 5;
 const KEYCODE: u32 = 9;
 const SCROLL_AXIS1: u32 = 11;
 const SCROLL_AXIS2: u32 = 12;
+const FIXED_SCROLL_AXIS1: u32 = 93;
+const FIXED_SCROLL_AXIS2: u32 = 94;
 // undocumented gesture fields (as used by open-source gesture tools)
 const GESTURE_HID_TYPE: u32 = 110;
 const GESTURE_ZOOM: u32 = 113;
@@ -88,7 +90,11 @@ const SESSION_TAP: u32 = 1; // kCGSessionEventTap
 const HID_TAP: u32 = 0; // kCGHIDEventTap
 const HEAD_INSERT: u32 = 0;
 const TAP_DEFAULT: u32 = 0; // active tap: may swallow events
-const SCROLL_UNIT_LINE: u32 = 1;
+const SCROLL_UNIT_PIXEL: u32 = 0; // kCGScrollEventUnitPixel
+const SCROLL_CONTINUOUS: u32 = 88; // kCGScrollWheelEventIsContinuous
+/// px one wheel notch (120 wire units) scrolls on this side.
+/// `ponytail:` a guess (~2 lines); tune on a real Mac if scrolling feels too slow or fast.
+const PX_PER_NOTCH: f64 = 40.0;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
@@ -114,6 +120,7 @@ extern "C" {
     fn CGEventCreateKeyboardEvent(source: *const c_void, key: u16, down: bool) -> Ref;
     fn CGEventKeyboardSetUnicodeString(event: Ref, len: usize, chars: *const u16);
     fn CGEventCreateScrollWheelEvent(source: *const c_void, units: u32, count: u32, wheel1: i32, ...) -> Ref;
+    fn CGEventSetIntegerValueField(event: Ref, field: u32, value: i64);
     fn CGEventPost(tap: u32, event: Ref);
     fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
     fn CGDisplayHideCursor(display: u32) -> i32;
@@ -266,6 +273,8 @@ pub(crate) fn ensure_cursor_visible() -> bool {
 /// Everything `stop_capture` undoes except the warp; idempotent, any thread.
 fn release() {
     *CAPTURE.lock().unwrap() = None;
+    *MOTION.lock().unwrap() = (0.0, 0.0);
+    *SCROLL_REST.lock().unwrap() = (0.0, 0.0);
     TAP.store(null_mut(), Ordering::SeqCst);
     let rl = RUN_LOOP.swap(null_mut(), Ordering::SeqCst);
     unsafe {
@@ -433,9 +442,17 @@ impl SpatialPlatformEngine for MacEngine {
                     CGEventCreateMouseEvent(null(), ty, st.at, cg_button)
                 }
                 Injected::Wheel { dx, dy } => {
-                    // 120 = one notch = one line; never drop a partial (high-resolution) tick
-                    let lines = |v: i32| if v != 0 && v / 120 == 0 { v.signum() } else { v / 120 };
-                    CGEventCreateScrollWheelEvent(null(), SCROLL_UNIT_LINE, 2, lines(dy), lines(dx))
+                    // scroll in pixels (120 wire units = PX_PER_NOTCH px) and flag it continuous, so apps
+                    // treat it like a trackpad and can scroll as finely as it is driven; the fraction carries
+                    let mut rest = WHEEL_REST.lock().unwrap();
+                    let (fx, fy) = (rest.0 + dy as f64 * PX_PER_NOTCH / 120.0, rest.1 + dx as f64 * PX_PER_NOTCH / 120.0);
+                    let (px, py) = (fx.trunc(), fy.trunc());
+                    *rest = (fx - px, fy - py);
+                    let ev = CGEventCreateScrollWheelEvent(null(), SCROLL_UNIT_PIXEL, 2, py as i32, px as i32);
+                    if !ev.is_null() {
+                        CGEventSetIntegerValueField(ev, SCROLL_CONTINUOUS, 1);
+                    }
+                    ev
                 }
                 Injected::Key { scan, down } => {
                     let Some(code) = mac_key(scan) else { return };
@@ -541,8 +558,12 @@ unsafe extern "C" fn tap_callback(_proxy: Ref, ty: u32, event: Ref, _info: Ref) 
     let flags = CGEventGetFlags(event);
     let input = match ty {
         MOVED | LEFT_DRAGGED | RIGHT_DRAGGED | OTHER_DRAGGED => {
-            let (dx, dy) = (field(DELTA_X) as i32, field(DELTA_Y) as i32);
-            (dx != 0 || dy != 0).then_some(InputEvent::Move { dx, dy })
+            // a trackpad moves in fractions of a point: the integer field reads 0 for slow strokes, so sum the doubles
+            let mut rest = MOTION.lock().unwrap();
+            let (fx, fy) = (rest.0 + CGEventGetDoubleValueField(event, DELTA_X), rest.1 + CGEventGetDoubleValueField(event, DELTA_Y));
+            let (dx, dy) = (fx.trunc(), fy.trunc());
+            *rest = (fx - dx, fy - dy);
+            (dx != 0.0 || dy != 0.0).then_some(InputEvent::Move { dx: dx as i32, dy: dy as i32 })
         }
         LEFT_DOWN => Some(InputEvent::Button { button: 1, down: true }),
         LEFT_UP => Some(InputEvent::Button { button: 1, down: false }),
@@ -550,7 +571,19 @@ unsafe extern "C" fn tap_callback(_proxy: Ref, ty: u32, event: Ref, _info: Ref) 
         RIGHT_UP => Some(InputEvent::Button { button: 2, down: false }),
         OTHER_DOWN => Some(InputEvent::Button { button: field(BUTTON_NUMBER) as u8 + 1, down: true }),
         OTHER_UP => Some(InputEvent::Button { button: field(BUTTON_NUMBER) as u8 + 1, down: false }),
-        SCROLL => Some(InputEvent::Wheel { dx: field(SCROLL_AXIS2) as i32 * 120, dy: field(SCROLL_AXIS1) as i32 * 120 }),
+        SCROLL => {
+            // a trackpad scrolls in fractions of a line: the integer field reads 0 for slow strokes and drops them.
+            // Fixed-point deltas carry the fraction; an old-style wheel that only fills the integer field falls back.
+            let (mut fx, mut fy) = (CGEventGetDoubleValueField(event, FIXED_SCROLL_AXIS2) * 120.0, CGEventGetDoubleValueField(event, FIXED_SCROLL_AXIS1) * 120.0);
+            if fx == 0.0 && fy == 0.0 {
+                (fx, fy) = (field(SCROLL_AXIS2) as f64 * 120.0, field(SCROLL_AXIS1) as f64 * 120.0);
+            }
+            let mut rest = SCROLL_REST.lock().unwrap();
+            let (fx, fy) = (rest.0 + fx, rest.1 + fy);
+            let (dx, dy) = (fx.trunc(), fy.trunc());
+            *rest = (fx - dx, fy - dy);
+            (dx != 0.0 || dy != 0.0).then_some(InputEvent::Wheel { dx: dx as i32, dy: dy as i32 })
+        }
         KEY_DOWN | KEY_UP => {
             let code = field(KEYCODE) as u16;
             if ty == KEY_DOWN && code == 0x35 && flags & FLAG_CONTROL != 0 && flags & FLAG_ALT != 0 {
@@ -577,6 +610,15 @@ unsafe extern "C" fn tap_callback(_proxy: Ref, ty: u32, event: Ref, _info: Ref) 
 
 /// Swipe progress summed over one Dock swipe and its motion; pinch amount since the last zoom step.
 static SWIPE: Mutex<(f64, i64, f64)> = Mutex::new((0.0, 0, 0.0));
+
+/// Sub-point motion (x, y) not sent yet.
+static MOTION: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
+
+/// Sub-unit scroll (x, y) not sent yet; the fixed-point field is fractional lines.
+static SCROLL_REST: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
+
+/// Sub-pixel scroll (x, y) not injected yet; the wire is in 1/120 notches, injection in whole px.
+static WHEEL_REST: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
 
 /// A Spaces/Mission Control swipe (when it ends) or a pinch (every step) as a portable gesture.
 unsafe fn gesture(event: Ref, field: impl Fn(u32) -> i64) -> Option<InputEvent> {
@@ -642,11 +684,15 @@ unsafe fn display_scale(id: u32) -> f64 {
 
 /// Backing scale of the display under `p`; matches tao's `position = points * scale`.
 unsafe fn scale_at(p: CGPoint) -> f64 {
-    let (mut id, mut n) = (0u32, 0u32);
-    if CGGetDisplaysWithPoint(p, 1, &mut id, &mut n) != 0 || n == 0 {
-        return 1.0;
+    // pushed against the right/bottom edge the cursor can sit at x == width (or y == height), just outside every
+    // display's bounds: look a point inward there, or the ×1 fallback puts it half a Retina screen from the portal
+    for (dx, dy) in [(0.0, 0.0), (-1.0, 0.0), (0.0, -1.0), (-1.0, -1.0)] {
+        let (mut id, mut n) = (0u32, 0u32);
+        if CGGetDisplaysWithPoint(CGPoint { x: p.x + dx, y: p.y + dy }, 1, &mut id, &mut n) == 0 && n > 0 {
+            return display_scale(id);
+        }
     }
-    display_scale(id)
+    1.0
 }
 
 #[cfg(test)]

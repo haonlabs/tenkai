@@ -11,7 +11,7 @@ import type { Portal } from "./calibration";
 export type DeviceInfo = { alias: string; deviceType: "desktop" | "mobile"; os: string; fingerprint: string; proto: number; aspectRatio: number; controllable?: boolean; text?: boolean };
 export type Peer = { info: DeviceInfo; addr: string };
 export type PairedDevice = { fingerprint: string; alias: string };
-export type CursorPrefs = { speed: number; edgeDelayMs: number; swapCtrlCmd: boolean };
+export type CursorPrefs = { speed: number; scrollSpeed: number; smoothScroll: boolean; edgeDelayMs: number; swapCtrlCmd: boolean };
 export type Sharing = { terminal: boolean; folder: string | null; sound: boolean; notifications: boolean; mic: boolean };
 export type Device = {
   info: DeviceInfo;

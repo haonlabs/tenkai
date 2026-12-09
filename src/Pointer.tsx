@@ -3,6 +3,10 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { CursorPrefs } from "./Pairing";
 
+/** Scroll speed 0.25–4 on a log-ish slider: 1× sits in the middle. */
+const scrollStep = (v: number) => Math.round((Math.log(v / 0.25) / Math.log(16)) * 100);
+const scrollAt = (step: number) => +(0.25 * 16 ** (step / 100)).toFixed(2);
+
 /** How this computer's mouse and keyboard behave on the device they drive. Saved in the Rust settings. */
 export function Pointer({ initial, mac }: { initial: CursorPrefs; mac: boolean }) {
   const [p, setP] = useState(initial);
@@ -36,6 +40,39 @@ export function Pointer({ initial, mac }: { initial: CursorPrefs; mac: boolean }
           />
           <span className="w-12 text-right tabular-nums text-muted">{p.speed.toFixed(2)}×</span>
         </div>
+
+        <label htmlFor="scroll" className="text-muted">Scroll speed</label>
+        <div className="flex items-center gap-3">
+          <input
+            id="scroll"
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={scrollStep(p.scrollSpeed)}
+            onChange={(e) => change({ scrollSpeed: scrollAt(+e.target.value) })}
+            aria-valuetext={`${p.scrollSpeed.toFixed(2)} times`}
+            className="tenkai-range flex-1"
+            style={{ "--fill": `${scrollStep(p.scrollSpeed)}%` } as React.CSSProperties}
+          />
+          <span className="w-12 text-right tabular-nums text-muted">{p.scrollSpeed.toFixed(2)}×</span>
+        </div>
+
+        <span id="smooth-label" className="text-muted">Smooth</span>
+        <button
+          role="switch"
+          aria-checked={p.smoothScroll}
+          aria-labelledby="smooth-label smooth-text"
+          onClick={() => change({ smoothScroll: !p.smoothScroll })}
+          className="group flex items-center gap-3 text-left focus-visible:outline-none"
+        >
+          <span
+            className={`relative h-6 w-10 shrink-0 rounded-full transition-colors duration-200 group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-accent ${p.smoothScroll ? "bg-accent" : "bg-white/15"}`}
+          >
+            <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-fg transition-[left] duration-200 ease-[var(--ease-spring)] ${p.smoothScroll ? "left-[18px]" : "left-0.5"}`} />
+          </span>
+          <span id="smooth-text" className="text-fg">Scroll in small steps</span>
+        </button>
 
         <label htmlFor="delay" className="text-muted">Edge delay</label>
         <div className="flex items-center gap-3">

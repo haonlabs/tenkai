@@ -56,3 +56,92 @@ comments) and generated lock files.
 - Verified on the Mac with `cargo test --lib` (57 passed); `cargo check --target x86_64-pc-windows-msvc`
   type-checks the Windows code too, with the native C/resource steps stubbed because this Mac has no Windows
   SDK. Runtime behaviour of the Windows drag and watchdog is unverified here.
+
+## P1 — Mac Retina edge and slow trackpad (upstream PRs #3 and #4, by albarmuzaqi)
+
+Cherry-picked from LOKA pull request heads (authorship kept, original commits `4d5ad76` and `baf6b7f`):
+
+- **Retina right edge never crosses** (PR #3): `Portal::sample` now treats up to 1 px past the last pixel as
+  the edge, and macOS `scale_at` looks a point inward when the cursor sits exactly on a display's right/bottom
+  bound. New test `retina_cursor_a_fraction_past_the_last_pixel_is_on_the_edge`.
+  Files: `platform/mod.rs`, `platform/macos.rs`.
+- **Slow trackpad strokes don't move the other cursor** (PR #4): `tap_callback` reads the double motion
+  deltas and carries the sub-point remainder in `MOTION`, which `release()` resets. File: `platform/macos.rs`.
+- No protocol change.
+
+## P3 — Adjustable scroll speed and fine-grained Mac scroll capture
+
+- **Scroll speed** (both directions, set on the driving computer): new `scroll_speed` preference
+  (default 1.0, clamped 0.25–4), applied by `Tune::shape` to `Wheel` deltas with a carried
+  sub-notch remainder so slow/small steps are never dropped. Slider in "How it feels over there",
+  type in `src/Pairing.tsx`. Files: `settings.rs`, `kvm.rs` (plus test), `lib.rs`, `src/Pairing.tsx`,
+  `src/Pointer.tsx`.
+- **Mac scroll capture**: `platform/macos.rs` `tap_callback` now reads the fixed-point scroll deltas
+  (fields 93/94) with a carried remainder, so a slow two-finger trackpad scroll is no longer read as 0
+  and dropped. Falls back to the integer fields for a wheel that only fills those; `release()` resets
+  the remainder. File: `platform/macos.rs`.
+- Old settings JSON without `scrollSpeed` still loads (default 1.0); test
+  `cursor_prefs_without_scroll_speed_still_load`.
+- No protocol change. Smooth scrolling is a separate piece (P4).
+## P2 — Windows dual-monitor cursor
+
+- **Root cause A:** Windows injection now moves the cursor with `SetCursorPos` in physical pixels (the same space
+  as tao's monitor rects and `GetCursorPos`) plus one tagged zero relative `SendInput` hover, instead of absolute
+  virtual-desktop `SendInput`, which landed short on mixed-DPI multi-monitor desktops. The process is made
+  per-monitor-v2 DPI aware before the first monitor query, and the first move of each driven session journals
+  where Windows actually put the cursor: `platform/windows.rs`, `platform/mod.rs`, `lib.rs` (`platform::init()`
+  at the top of `run()`), `Cargo.toml` (`Win32_UI_HiDpi`).
+- **Root cause B:** on a screen change, a portal whose segment now sits on the border between two monitors is
+  moved off it (to the outer edge, or wherever `fit` has room) and journaled. Unit test
+  `portal_moves_off_an_edge_shared_with_a_new_screen`: `platform/mod.rs`, `lib.rs` screen-change handler.
+- **Hot-plug during a driven session:** the receiving side re-reads its screens every session beat and follows
+  the new bounding box (`kvm.rs` `Receiver::resize`), and the "way back" band follows the live screens too
+  (`lib.rs`), so a session that started before monitor 2 was plugged in can enter it and return.
+- **Needs real hardware:** a Mac and a two-monitor Windows PC (ideally mixed scaling) to confirm the fix.
+
+## P4 — Smooth scrolling (both directions)
+
+- **Setting**: new `smooth_scroll` preference (default **on**); old settings JSON without it still loads
+  and keeps smooth scrolling on. Switch next to the scroll speed slider in "How it feels over there",
+  type in `src/Pairing.tsx`. Files: `settings.rs` (plus test), `lib.rs`, `src/Pairing.tsx`, `src/Pointer.tsx`.
+- **Sender side** (`kvm.rs` `send_session`): when smooth is on, a whole wheel notch (|d| ≥ 120 and a
+  multiple of 120 on one axis, i.e. a real wheel) is split into 6 steps over ~90 ms, paced by the existing
+  `select!` loop; new notches join what is pending so a fast spin never queues up lag. Trackpad deltas
+  (already fine) pass through unchanged, and the wire format is untouched. New unit test
+  `smooth_splitter_sums_to_the_notch_and_finishes_within_the_burst` checks that the steps add up exactly
+  and that the frame count and burst time stay bounded.
+- **Mac receiver** (`platform/macos.rs` `Injected::Wheel`): injects in pixel units with
+  `kCGScrollWheelEventIsContinuous`, carrying the sub-pixel remainder, so apps scroll as finely as they are
+  driven instead of rounding every partial tick up to a whole line. `PX_PER_NOTCH` (40 px) is a calibration
+  constant to tune on a real Mac. Windows and Linux receivers already accept partial/hi-res wheel input.
+- No protocol change.
+## Design foundation — direction C "Cakrawala"
+
+- New palette tokens in `src/index.css`: dark and light (follows `prefers-color-scheme`), radii for the
+  20 px card / 16 px device tile / pill, calm shadows and calmer motion (no overshoot). Existing Tailwind
+  names (`bg-ink`, `text-fg`, `text-accent`, …) now resolve to these tokens, so screens pick the palette up
+  without being rewritten.
+- Replaced Bricolage Grotesque with **Outfit**, bundled through `@fontsource-variable/outfit` (no CDN);
+  removed the Bricolage package.
+- Rewrote `src/Face.tsx` (the "Oka" mascot) as the Cakrawala device mark: a screen with an amber light
+  rising over one edge. The exported API (`seed`, `size`, `mood`, `look`, `label`) and `Mood` type are
+  unchanged, so all nine call sites still work; the moods now read as one status dot plus a one-word title
+  (`ready`, `waiting`, `paired`, `offline`, `searching`).
+- `src/look.ts`: the default glow colour is Amber and the runtime accent now feeds `--tk-accent`, from which
+  the readable text amber is derived for both appearances.
+## P2 — Tenkai identity: app icon and tray icon (direction A "Lingkar")
+
+The chosen visual direction is C "Cakrawala"; its logo was swapped for A's expanding rings, drawn in C's
+night-and-amber palette (original artwork, no LOKA or anime assets).
+
+- New `src-tauri/icons/source.svg`; `npx tauri icon` regenerated `32x32`, `64x64`, `128x128`,
+  `128x128@2x`, `icon.png`, `icon.icns`, `icon.ico`, the Windows `Square*Logo`/`StoreLogo` images and the
+  Android mipmaps in `icons/android`, copied into `gen/android`'s `res/mipmap-*` too.
+- Android adaptive icon background is `#070A12` (night); `ic_launcher_round.xml` now matches `ic_launcher.xml`
+  and the old `@color/ic_launcher_bg` (`#0B0D16`) is gone.
+- New tray sources and files: `tray.svg` → `tray.png` (18 px) / `tray@2x.png` (36 px) and
+  `tray-active.svg` → the same pair, black + alpha for macOS templates; `tray-win.svg` /
+  `tray-win-active.svg` → `tray.ico` / `tray-active.ico` (16–256 px) for Windows.
+- `setup_tray` now loads those instead of `default_window_icon`, with `icon_as_template(true)` on macOS;
+  `refresh_tray` swaps to the active glyph while this computer drives another one (the tracker calls it when
+  a crossing starts or ends). `Cargo.toml`: enabled tauri's `image-ico` feature to decode the `.ico` at runtime.

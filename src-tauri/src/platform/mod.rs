@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026): rebrand from LOKA, plus the Retina right-edge fix from LOKA PR #3 by albarmuzaqi. Original: LOKA by Aufa Nirsad.
 //! OS abstraction for the Bezel Portal. All coordinates are global physical pixels,
 //! top-left origin of the primary display (same space as `tauri::Monitor`).
 
@@ -196,6 +196,13 @@ pub trait SpatialPlatformEngine: Send + Sync {
     }
 }
 
+/// Very early start-up: platform quirks that must be set before the first query (Windows: per-monitor-v2
+/// DPI awareness, so monitor rects and cursor positions are physical pixels).
+pub fn init() {
+    #[cfg(target_os = "windows")]
+    windows::init_dpi();
+}
+
 pub fn engine() -> Box<dyn SpatialPlatformEngine> {
     #[cfg(target_os = "windows")]
     return Box::new(windows::WindowsEngine);
@@ -385,9 +392,12 @@ impl Portal {
             Edge::Top => ((x - m.x) / m.w, y - m.y),
             Edge::Bottom => ((x - m.x) / m.w, m.y + m.h - 1.0 - y),
         };
-        if dist < 0.0 || dist > self.reach || along < self.start || along > self.end {
+        // a Retina Mac's cursor stops at a fraction of a point short of the width: ×2 that is up to a pixel past
+        // the last one, which still is the edge
+        if dist < -1.0 || dist > self.reach || along < self.start || along > self.end {
             return None;
         }
+        let dist = dist.max(0.0);
         let ny = (along - self.start) / (self.end - self.start);
         Some((ny as f32, (1.0 - dist / self.reach) as f32))
     }
@@ -470,6 +480,37 @@ pub fn fit(screens: &[Rect], edge: Edge, taken: &[Portal]) -> Option<Portal> {
     Some(Portal { edge, monitor, start, end: start + len, reach: 120.0 })
 }
 
+/// A portal whose whole segment no longer lies on a free stretch of its edge (a screen was plugged in
+/// beside it, or another portal took part of it): the screen it now shares the border with (for the
+/// journal; `p.monitor` when it was another portal) and where `fit` puts it instead. `None`: still clear.
+/// `others` are the other portals, which the new place avoids.
+pub fn unshare(screens: &[Rect], p: Portal, others: &[Portal]) -> Option<(Rect, Portal)> {
+    if free_spans(screens, p.monitor, p.edge, others).iter().any(|(a, b)| p.start >= a - 1e-9 && p.end <= b + 1e-9) {
+        return None;
+    }
+    let vertical = matches!(p.edge, Edge::Left | Edge::Right);
+    let (lo, len) = if vertical { (p.monitor.y, p.monitor.h) } else { (p.monitor.x, p.monitor.w) };
+    let shared = screens
+        .iter()
+        .filter(|n| **n != p.monitor)
+        .find(|n| {
+            let touches = match p.edge {
+                Edge::Left => n.x + n.w == p.monitor.x,
+                Edge::Right => n.x == p.monitor.x + p.monitor.w,
+                Edge::Top => n.y + n.h == p.monitor.y,
+                Edge::Bottom => n.y == p.monitor.y + p.monitor.h,
+            };
+            if !touches {
+                return false;
+            }
+            let (a, b) = if vertical { ((n.y - lo) / len, (n.y + n.h - lo) / len) } else { ((n.x - lo) / len, (n.x + n.w - lo) / len) };
+            p.start < b && p.end > a
+        })
+        .copied()
+        .unwrap_or(p.monitor);
+    fit(screens, p.edge, others).map(|moved| (shared, moved))
+}
+
 /// px kept free at each end of every edge: caption buttons, Start, Show desktop live in the corners, and a
 /// cursor thrown there to click them must not cross.
 pub const CORNER: f64 = 150.0;
@@ -520,6 +561,25 @@ mod tests {
     }
 
     #[test]
+    fn portal_moves_off_an_edge_shared_with_a_new_screen() {
+        let r = |x, y, w, h| Rect { x, y, w, h };
+        let (main, side) = (r(0.0, 0.0, 1920.0, 1080.0), r(1920.0, 0.0, 1920.0, 1080.0));
+        // the Mac was placed on the primary's right edge before monitor 2 was plugged in there
+        let mac = Portal { edge: Edge::Right, monitor: main, start: 0.25, end: 0.55, reach: 120.0 };
+        assert_eq!(unshare(&[main], mac, &[]), None, "alone, the segment is free");
+        let (shared, moved) = unshare(&[main, side], mac, &[]).expect("the segment now sits on the border");
+        assert_eq!(shared, side);
+        assert_eq!(moved.monitor, side, "it moves to an outer edge");
+        assert_eq!(moved.edge, Edge::Right);
+        let c = CORNER / side.w;
+        assert!(moved.start >= c - 1e-9 && moved.end <= 1.0 - c + 1e-9, "{moved:?}");
+        assert_eq!(unshare(&[main, side], moved, &[]), None, "and stays there");
+        // an edge the new screen does not touch is left alone
+        let bottom = Portal { edge: Edge::Bottom, monitor: main, start: 0.25, end: 0.55, reach: 120.0 };
+        assert_eq!(unshare(&[main, side], bottom, &[]), None);
+    }
+
+    #[test]
     fn clipboard_pictures_can_be_read_from_several_threads_at_once() {
         // the history watcher and a crossing both read the picture; unserialised, that corrupted the heap
         set_clipboard_image(64, 64, vec![200; 64 * 64 * 4]);
@@ -550,6 +610,12 @@ mod tests {
         assert_eq!(P.sample(4378.0, 720.0), None); // 101 px away
         assert_eq!(P.sample(4479.0, 300.0), None); // above segment
         assert_eq!(P.sample(4481.0, 720.0), None); // past the monitor
+    }
+
+    #[test]
+    fn retina_cursor_a_fraction_past_the_last_pixel_is_on_the_edge() {
+        // a Mac stops the cursor at 2239.98 pt: ×2 that is 4479.96 px
+        assert_eq!(P.sample(4479.96, 720.0), Some((0.5, 1.0)));
     }
 
     #[test]

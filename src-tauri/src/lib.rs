@@ -1101,7 +1101,13 @@ static PLACED: Mutex<(f64, f64)> = Mutex::new((f64::NAN, f64::NAN));
 
 impl kvm::Sink for EngineSink {
     fn screens(&self) -> Vec<Rect> {
-        self.screens.clone()
+        // live: a monitor plugged in during a driven session must be reachable without waiting for the next one
+        let live = screens(&self.app);
+        if live.is_empty() {
+            self.screens.clone()
+        } else {
+            live
+        }
     }
     fn inject(&mut self, e: Injected) {
         if let Injected::MoveTo { x, y } = e {
@@ -1155,6 +1161,8 @@ fn install_send_to() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // before any monitor query: Windows has to be per-monitor-v2 DPI aware for rects and cursor px to agree
+    platform::init();
     #[cfg(target_os = "windows")]
     {
         let args: Vec<String> = std::env::args().collect();
@@ -1734,11 +1742,55 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 show_main(tray.app_handle());
             }
         });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
+    if let Some(icon) = tray_image(false) {
+        tray = tray.icon(icon);
+        // macOS: a black-on-transparent template image, tinted by the menu bar (dark or light)
+        #[cfg(target_os = "macos")]
+        {
+            tray = tray.icon_as_template(true);
+        }
     }
     tray.build(app)?;
     Ok(())
+}
+
+/// The Tenkai tray glyph: `active` (a closed ring) while this computer drives another one.
+/// macOS gets the black template PNG (18 pt, @2x here); elsewhere the Windows `.ico` badge.
+#[cfg(desktop)]
+fn tray_image(active: bool) -> Option<tauri::image::Image<'static>> {
+    #[cfg(target_os = "macos")]
+    let bytes: &'static [u8] = if active {
+        include_bytes!("../icons/tray-active@2x.png")
+    } else {
+        include_bytes!("../icons/tray@2x.png")
+    };
+    #[cfg(not(target_os = "macos"))]
+    let bytes: &'static [u8] = if active {
+        include_bytes!("../icons/tray-active.ico")
+    } else {
+        include_bytes!("../icons/tray.ico")
+    };
+    tauri::image::Image::from_bytes(bytes).ok()
+}
+
+#[cfg(all(test, desktop))]
+mod tray_icons {
+    /// The tray files are embedded and decodable: an `.ico` needs tauri's `image-ico` feature.
+    #[test]
+    fn both_variants_decode() {
+        let idle = super::tray_image(false).expect("idle tray icon decodes");
+        let active = super::tray_image(true).expect("active tray icon decodes");
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!((idle.width(), idle.height()), (36, 36));
+            assert_eq!((active.width(), active.height()), (36, 36));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert!(idle.width() >= 16 && idle.height() >= 16);
+            assert!(active.width() >= 16 && active.height() >= 16);
+        }
+    }
 }
 
 /// Open, "Control <device>" for every placed paired device (switch to it without the edge), Disconnect,
@@ -1800,6 +1852,13 @@ fn refresh_tray(app: &AppHandle) {
         let _ = app.clone().run_on_main_thread(move || {
             if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY), tray_menu(&app)) {
                 let _ = tray.set_menu(Some(menu));
+                if let Some(icon) = tray_image(DRIVING.load(Ordering::SeqCst)) {
+                    // macOS: set both together so the template flag survives and the icon doesn't flicker
+                    #[cfg(target_os = "macos")]
+                    let _ = tray.set_icon_with_as_template(Some(icon), true);
+                    #[cfg(not(target_os = "macos"))]
+                    let _ = tray.set_icon(Some(icon));
+                }
             }
         });
     }
@@ -2067,8 +2126,9 @@ fn start_session(app: &AppHandle, label: String, fp: String, portal: Portal, y: 
     let (os, text) = peer.unwrap_or_default();
     // an Android keymap is US only: characters go as text in this keyboard's layout; computers map keys themselves
     let layout = platform::key_text().filter(|_| os == "android");
-    let mut tune = kvm::Tune::new(prefs.speed, prefs.swap_ctrl_cmd && (os == "macos") != cfg!(target_os = "macos")).text(text, layout);
+    let mut tune = kvm::Tune::new(prefs.speed, prefs.scroll_speed, prefs.swap_ctrl_cmd && (os == "macos") != cfg!(target_os = "macos")).text(text, layout);
     tune.dwell = prefs.edge_delay_ms.min(u16::MAX.into()) as u16;
+    tune.smooth = prefs.smooth_scroll;
     let (app, engine) = (app.clone(), app.state::<Arc<dyn SpatialPlatformEngine>>().inner().clone());
     tauri::async_runtime::spawn(async move {
         let _ = app.emit("kvm", serde_json::json!({ "active": true, "y": y, "device": fp }));
@@ -2236,43 +2296,81 @@ fn spawn_watchdog(app: AppHandle, state: AppState) {
                 } else {
                     None
                 };
-                if let Some(screens) = screens {
-                    if !screens.is_empty() && screens != shown {
-                        journal!("screens: {screens:?}");
-                        shown = screens.clone();
-                        let (moved, lost): (Vec<(String, String, Portal)>, Vec<String>) = {
-                            let mut s = state.lock().unwrap();
-                            let moved: Vec<(String, Portal)> = s
-                                .settings
-                                .portals
-                                .iter_mut()
-                                .filter_map(|(fp, p)| {
-                                    let refit = platform::refit(p.monitor, &screens);
-                                    if let Some(m) = refit {
-                                        p.monitor = m;
-                                    }
-                                    // portals saved before 0.9.6 may sit over the corners
-                                    let cut = screens.contains(&p.monitor) && platform::off_corners(p);
-                                    (refit.is_some() || cut).then(|| (fp.clone(), *p))
-                                })
-                                .collect();
-                            if !moved.is_empty() {
-                                s.settings.save();
+                let Some(screens) = screens else { continue; };
+                if screens.is_empty() || screens == shown {
+                    continue;
+                }
+                journal!("screens: {screens:?}");
+                shown = screens.clone();
+                // (alias, fingerprint, portal, the screen it shared an edge with) and the live band
+                let (moved, lost, band): (Vec<(String, String, Portal, Option<Rect>)>, Vec<String>, Option<(String, Portal)>) = {
+                    let mut s = state.lock().unwrap();
+                    // a snapshot of every portal, so each one that moves avoids the others
+                    let all: Vec<(String, Portal)> = s.settings.portals.iter().map(|(fp, p)| (fp.clone(), *p)).collect();
+                    let mut moved: Vec<(String, String, Portal, Option<Rect>)> = Vec::new();
+                    for (fp, saved) in &all {
+                        let others: Vec<Portal> = all.iter().filter(|(f, _)| f != fp).map(|(_, p)| *p).collect();
+                        let mut p = *saved;
+                        let refit = platform::refit(p.monitor, &screens);
+                        if let Some(m) = refit {
+                            p.monitor = m;
+                        }
+                        // portals saved before 0.9.6 may sit over the corners
+                        let cut = screens.contains(&p.monitor) && platform::off_corners(&mut p);
+                        // a screen was plugged in beside it: the segment now sits on the border between two
+                        // screens, and moving toward it would enter the other screen instead of the device
+                        let unshared = screens.contains(&p.monitor).then(|| platform::unshare(&screens, p, &others)).flatten();
+                        let (shared, changed) = match unshared {
+                            Some((shared, moved_portal)) => {
+                                p = moved_portal;
+                                (Some(shared), true)
                             }
-                            let lost = s.settings.portals.iter().filter(|(_, p)| !screens.contains(&p.monitor)).map(|(fp, _)| s.who(fp).0).collect();
-                            (moved.into_iter().map(|(fp, p)| (s.who(&fp).0, fp, p)).collect(), lost)
+                            None => (None, refit.is_some() || cut),
                         };
-                        for (alias, fp, p) in &moved {
-                            journal!("portal to {alias} moved: now {:?} {:.2}–{:.2}", p.monitor, p.start, p.end);
-                            let _ = place_overlay(&app, &portal_label(fp), p);
-                        }
-                        for alias in lost {
-                            journal!("portal to {alias} is on a screen that isn't there now: it works again once that screen is back, or place it again");
-                        }
-                        if !moved.is_empty() {
-                            let _ = app.emit("device", ());
+                        if changed {
+                            moved.push((s.who(fp).0, fp.clone(), p, shared));
+                            s.settings.portals.insert(fp.clone(), p);
                         }
                     }
+                    if !moved.is_empty() {
+                        s.settings.save();
+                    }
+                    // the band back to whoever drives this computer follows the screens as they are now: a
+                    // monitor plugged in during a session must still be able to push the cursor home
+                    let mut band = None;
+                    let driven = s.session.as_ref().map(|(fp, _)| fp.clone());
+                    if let Some(fp) = driven {
+                        let alias = s.who(&fp).0;
+                        if let Some((_, b)) = s.session.as_mut() {
+                            let area = kvm::bounds(&screens);
+                            if b.monitor != area {
+                                b.monitor = area;
+                                band = Some((alias, *b));
+                            }
+                        }
+                    }
+                    let lost = s.settings.portals.iter().filter(|(_, p)| !screens.contains(&p.monitor)).map(|(fp, _)| s.who(fp).0).collect();
+                    (moved, lost, band)
+                };
+                for (alias, fp, p, shared) in &moved {
+                    match shared {
+                        Some(n) if n != &p.monitor => {
+                            let n = screens.iter().position(|s| s == n).map_or(1, |i| i + 1);
+                            journal!("portal to {alias} moved off the edge shared with screen {n}: now {:?} {:.2}–{:.2}", p.monitor, p.start, p.end);
+                        }
+                        _ => journal!("portal to {alias} moved: now {:?} {:.2}–{:.2}", p.monitor, p.start, p.end),
+                    }
+                    let _ = place_overlay(&app, &portal_label(fp), p);
+                }
+                if let Some((alias, b)) = &band {
+                    journal!("the way back to {alias} now covers {:?}", b.monitor);
+                    let _ = place_overlay(&app, BAND, b);
+                }
+                for alias in lost {
+                    journal!("portal to {alias} is on a screen that isn't there now: it works again once that screen is back, or place it again");
+                }
+                if !moved.is_empty() {
+                    let _ = app.emit("device", ());
                 }
             }
             #[cfg(mobile)]
@@ -2338,6 +2436,8 @@ async fn track(app: AppHandle, engine: Arc<dyn SpatialPlatformEngine>, state: Ap
         if busy != was_busy {
             was_busy = busy;
             changed = std::time::Instant::now();
+            // the tray glyph turns solid while the cursor is on another computer
+            refresh_tray(&app);
         }
         ticks = ticks.wrapping_add(1);
         if busy && ticks % 6 == 0 {

@@ -452,6 +452,18 @@ impl Receiver {
         (me, Injected::MoveTo { x, y })
     }
 
+    /// The screens changed while this session runs (a monitor was plugged in): follow them live, so the
+    /// cursor can move onto the new one and the way back is the new bounding box's entry edge.
+    pub fn resize(&mut self, screens: Vec<Rect>) {
+        if screens.is_empty() || screens == self.screens {
+            return;
+        }
+        self.screens = screens;
+        self.area = bounds(&self.screens);
+        let (x, y) = nearest(&self.screens, self.x, self.y);
+        (self.x, self.y) = (x, y);
+    }
+
     /// `now`: the event's time (cooldown and dwell).
     pub fn apply(&mut self, e: InputEvent, now: Instant) -> Applied {
         match e {
@@ -572,9 +584,15 @@ pub static DRIVEN_LOCKED: AtomicBool = AtomicBool::new(false);
 /// Sender-side shaping of captured input before it goes out.
 pub struct Tune {
     speed: f32,
+    /// scroll speed: `Wheel` deltas are scaled by this (both directions)
+    scroll_speed: f32,
     swap_ctrl_cmd: bool,
     /// sub-pixel motion left over after scaling, so slow speeds still move
     rest: (f32, f32),
+    /// sub-notch scroll left over after scaling, so slow speeds still scroll
+    wheel_rest: (f32, f32),
+    /// smooth scroll: `send_session` splits whole wheel notches into steps (set by its caller)
+    pub smooth: bool,
     locked: bool,
     /// double-tap Ctrl: when the Ctrl now held went down (and nothing else since), when the last clean tap ended
     ctrl_down: Option<(Instant, bool)>,
@@ -599,11 +617,14 @@ const TAP: Duration = Duration::from_millis(400);
 
 impl Tune {
     /// A session never starts locked: the tracker does not cross while the lock is on.
-    pub fn new(speed: f32, swap_ctrl_cmd: bool) -> Self {
+    pub fn new(speed: f32, scroll_speed: f32, swap_ctrl_cmd: bool) -> Self {
         Self {
             speed: speed.clamp(0.25, 4.0),
+            scroll_speed: scroll_speed.clamp(0.25, 4.0),
             swap_ctrl_cmd,
             rest: (0.0, 0.0),
+            wheel_rest: (0.0, 0.0),
+            smooth: false,
             locked: false,
             ctrl_down: None,
             tapped: None,
@@ -692,6 +713,15 @@ impl Tune {
                 }
                 Msg::Input(InputEvent::Move { dx: mx as i32, dy: my as i32 })
             }
+            InputEvent::Wheel { dx, dy } => {
+                let (fx, fy) = (dx as f32 * self.scroll_speed + self.wheel_rest.0, dy as f32 * self.scroll_speed + self.wheel_rest.1);
+                let (wx, wy) = (fx.trunc(), fy.trunc());
+                self.wheel_rest = (fx - wx, fy - wy);
+                if wx == 0.0 && wy == 0.0 {
+                    return None;
+                }
+                Msg::Input(InputEvent::Wheel { dx: wx as i32, dy: wy as i32 })
+            }
             InputEvent::Key { scan: LOCK_SCAN, down } => {
                 if !down {
                     return None;
@@ -712,6 +742,70 @@ impl Tune {
             }
             e => Msg::Input(e),
         })
+    }
+}
+
+/// Smooth scrolling: a whole wheel notch from a real wheel goes out as small steps over ~90 ms, so the
+/// other side scrolls in pixels instead of jumping a line. New notches join what is pending, so a fast
+/// spin never queues up lag. Trackpad deltas are already fine and pass through unchanged.
+/// `ponytail:` fixed 6 steps / 90 ms; tune on real hardware if it feels stepped.
+struct Smooth {
+    /// what is still to send, in 1/120-notch units
+    pending: (i32, i32),
+    /// when the burst started, while one is running
+    at: Option<Instant>,
+    /// steps sent in this burst
+    sent: u32,
+}
+
+const SMOOTH_STEPS: u32 = 6;
+const SMOOTH_MS: u64 = 90;
+const SMOOTH_STEP: Duration = Duration::from_millis(SMOOTH_MS / SMOOTH_STEPS as u64);
+
+impl Smooth {
+    fn new() -> Self {
+        Self { pending: (0, 0), at: None, sent: 0 }
+    }
+
+    /// The notch in `(dx, dy)`, if it is one: a real wheel steps by whole 120s on one axis.
+    fn notch(dx: i32, dy: i32) -> Option<(i32, i32)> {
+        let whole = |d: i32| d != 0 && d % 120 == 0;
+        match (dx, dy) {
+            (0, dy) if whole(dy) => Some((0, dy)),
+            (dx, 0) if whole(dx) => Some((dx, 0)),
+            _ => None,
+        }
+    }
+
+    /// Adds a notch, starting a burst if none is running.
+    fn push(&mut self, (dx, dy): (i32, i32), now: Instant) {
+        self.pending = (self.pending.0 + dx, self.pending.1 + dy);
+        if self.at.is_none() {
+            self.at = Some(now);
+            self.sent = 0;
+        }
+    }
+
+    fn active(&self) -> bool {
+        self.at.is_some()
+    }
+
+    /// When the next step is due.
+    fn due(&self) -> Option<Instant> {
+        self.at.map(|t| t + SMOOTH_STEP * (self.sent + 1))
+    }
+
+    /// The next frame: an even share of what is pending, the rest on the last step, so the sum is exact.
+    fn step(&mut self) -> Option<(i32, i32)> {
+        let (px, py) = self.pending;
+        let left = SMOOTH_STEPS - self.sent;
+        let (dx, dy) = if left <= 1 { (px, py) } else { (px / left as i32, py / left as i32) };
+        self.pending = (px - dx, py - dy);
+        self.sent += 1;
+        if self.sent >= SMOOTH_STEPS || self.pending == (0, 0) {
+            self.at = None;
+        }
+        (dx != 0 || dy != 0).then_some((dx, dy))
     }
 }
 
@@ -741,6 +835,8 @@ pub async fn send_session(
     let started = Instant::now();
     let heard = Arc::new(AtomicU64::new(0));
     let heard_read = heard.clone();
+    // whole wheel notches waiting to go out as smooth steps
+    let mut smooth = Smooth::new();
 
     // reading in its own task keeps frames intact when the select below picks the other branch
     // shortcut: the Client's clipboard only comes back on an edge return, not on Ctrl+Alt+Esc; add a Leave ack if needed.
@@ -811,6 +907,14 @@ pub async fn send_session(
                         }
                         continue;
                     }
+                    _ = tokio::time::sleep_until(smooth.due().unwrap_or_else(|| Instant::now() + Duration::from_secs(60)).into()), if smooth.active() => {
+                        if let Some((dx, dy)) = smooth.step() {
+                            if let Some(msg) = tune.shape(InputEvent::Wheel { dx, dy }) {
+                                timeout(WRITE_TIMEOUT, send(&mut wr, msg)).await??;
+                            }
+                        }
+                        continue;
+                    }
                 },
             };
             let e = match c {
@@ -849,6 +953,14 @@ pub async fn send_session(
                 Typed::Text(text) => {
                     timeout(WRITE_TIMEOUT, write_text(&mut wr, &text)).await??;
                     continue;
+                }
+            }
+            if tune.smooth {
+                if let InputEvent::Wheel { dx, dy } = e {
+                    if let Some(d) = Smooth::notch(dx, dy) {
+                        smooth.push(d, Instant::now());
+                        continue;
+                    }
                 }
             }
             if let Some(msg) = tune.shape(e) {
@@ -1242,6 +1354,8 @@ async fn session(
             Ev::End => break hand_back(&mut s, sink, &seen, None, rcv.along()).await.map(|()| None),
             Ev::Beat => {
                 beat();
+                // screens may have changed during a long session (P2 hot-plug)
+                rcv.resize(sink.screens());
                 // App-level heartbeat: the driver releases its cursor after 3 s without one, even when QUIC
                 // keep-alives still answer. Reusing Lock{off} keeps the wire format: drivers ignore it.
                 match timeout(WRITE_TIMEOUT, send(&mut s, Msg::Lock { on: false })).await {
@@ -1444,7 +1558,7 @@ mod tests {
         let engine = Arc::new(Captor::default());
         let portal = Portal { edge: Edge::Right, monitor: AREA, start: 0.0, end: 1.0, reach: 100.0 };
         let started = Instant::now();
-        let e = send_session(&me, engine.clone(), ([127, 0, 0, 1], port).into(), &them_fp, portal, 0.5, Tune::new(1.0, false), None).await.unwrap_err();
+        let e = send_session(&me, engine.clone(), ([127, 0, 0, 1], port).into(), &them_fp, portal, 0.5, Tune::new(1.0, 1.0, false), None).await.unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::TimedOut, "the app, not the network, stopped answering: {e}");
         let took = started.elapsed();
         assert!(took >= HEARTBEAT_TIMEOUT, "gave up too early: {took:?}");
@@ -1563,25 +1677,80 @@ mod tests {
 
     #[test]
     fn tune_scales_without_losing_slow_motion() {
-        let mut t = Tune::new(0.5, false);
+        let mut t = Tune::new(0.5, 1.0, false);
         assert_eq!(t.shape(InputEvent::Move { dx: 1, dy: -1 }), None, "half a pixel is kept, not sent");
         assert_eq!(t.shape(InputEvent::Move { dx: 1, dy: -1 }), Some(Msg::Input(InputEvent::Move { dx: 1, dy: -1 })));
-        let mut fast = Tune::new(1.5, false);
+        let mut fast = Tune::new(1.5, 1.0, false);
         assert_eq!(fast.shape(InputEvent::Move { dx: 3, dy: 0 }), Some(Msg::Input(InputEvent::Move { dx: 4, dy: 0 })));
         assert_eq!(fast.shape(InputEvent::Move { dx: 1, dy: 0 }), Some(Msg::Input(InputEvent::Move { dx: 2, dy: 0 })));
     }
 
     #[test]
+    fn tune_scales_scroll_without_losing_partial_notches() {
+        let wheel = |dx, dy| Msg::Input(InputEvent::Wheel { dx, dy });
+        // half speed of two full notches is one notch's worth in two equal parts
+        let mut half = Tune::new(1.0, 0.5, false);
+        assert_eq!(half.shape(InputEvent::Wheel { dx: 0, dy: -120 }), Some(wheel(0, -60)));
+        assert_eq!(half.shape(InputEvent::Wheel { dx: 0, dy: -120 }), Some(wheel(0, -60)));
+        // 0.75× of 3-unit steps: 2 + 2 + 2 + 3 = 9, the fraction carries across events
+        let mut carry = Tune::new(1.0, 0.75, false);
+        let got: Vec<i32> = (0..4)
+            .filter_map(|_| match carry.shape(InputEvent::Wheel { dx: 0, dy: 3 }) {
+                Some(Msg::Input(InputEvent::Wheel { dy, .. })) => Some(dy),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(got, vec![2, 2, 2, 3], "fractions are kept, never dropped");
+    }
+
+    #[test]
+    fn smooth_splitter_sums_to_the_notch_and_finishes_within_the_burst() {
+        // a whole notch goes out as bounded steps that add up exactly, over at most one burst (~90 ms)
+        let t0 = Instant::now();
+        let mut s = Smooth::new();
+        s.push(Smooth::notch(0, -240).unwrap(), t0);
+        let (mut frames, mut at) = (Vec::new(), t0);
+        while s.active() {
+            at = s.due().unwrap();
+            if let Some(d) = s.step() {
+                frames.push(d);
+            }
+        }
+        assert_eq!(frames.iter().map(|d| d.1).sum::<i32>(), -240, "the steps add up to the notch");
+        assert!(frames.len() <= SMOOTH_STEPS as usize, "{} frames", frames.len());
+        assert!(at - t0 <= Duration::from_millis(SMOOTH_MS), "{:?}", at - t0);
+
+        // a notch arriving mid-burst joins it instead of starting a second one
+        let mut s = Smooth::new();
+        s.push(Smooth::notch(0, 120).unwrap(), t0);
+        let mut sum = s.step().unwrap().1 + s.step().unwrap().1;
+        let mut n = 2;
+        s.push(Smooth::notch(0, 120).unwrap(), t0 + SMOOTH_STEP * 2);
+        while s.active() {
+            sum += s.step().unwrap().1;
+            n += 1;
+        }
+        assert_eq!(sum, 240, "both notches still add up");
+        assert!(n <= SMOOTH_STEPS as usize, "{n} frames");
+
+        // a trackpad's fine deltas are not notches: they pass through unsplit
+        assert_eq!(Smooth::notch(0, 60), None);
+        assert_eq!(Smooth::notch(0, 3), None);
+        assert_eq!(Smooth::notch(120, 120), None, "one axis at a time");
+        assert_eq!(Smooth::notch(0, 120), Some((0, 120)));
+    }
+
+    #[test]
     fn tune_swaps_ctrl_and_cmd_and_toggles_the_lock() {
         let key = |scan, down| InputEvent::Key { scan, down };
-        let mut t = Tune::new(1.0, true);
+        let mut t = Tune::new(1.0, 1.0, true);
         assert_eq!(t.shape(key(0x1D, true)), Some(Msg::Input(key(0xE05B, true))), "Ctrl+C on the PC is ⌘C on the Mac");
         assert_eq!(t.shape(key(0xE05C, false)), Some(Msg::Input(key(0xE01D, false))));
         assert_eq!(t.shape(key(0x2E, true)), Some(Msg::Input(key(0x2E, true))));
         assert_eq!(t.shape(key(LOCK_SCAN, true)), Some(Msg::Lock { on: true }));
         assert_eq!(t.shape(key(LOCK_SCAN, false)), None, "the lock key itself never reaches the other device");
         assert_eq!(t.shape(key(LOCK_SCAN, true)), Some(Msg::Lock { on: false }));
-        assert_eq!(Tune::new(1.0, false).shape(key(0x1D, true)), Some(Msg::Input(key(0x1D, true))));
+        assert_eq!(Tune::new(1.0, 1.0, false).shape(key(0x1D, true)), Some(Msg::Input(key(0x1D, true))));
     }
 
     struct Recorder(Arc<Mutex<Vec<Injected>>>);
@@ -1701,7 +1870,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(100)).await;
         let engine = Arc::new(Captor::default());
         let portal = Portal { edge: Edge::Right, monitor: AREA, start: 0.0, end: 1.0, reach: 100.0 };
-        let e = send_session(&me, engine.clone(), ([127, 0, 0, 1], port).into(), &them_fp, portal, 0.5, Tune::new(1.0, false), None).await.unwrap_err();
+        let e = send_session(&me, engine.clone(), ([127, 0, 0, 1], port).into(), &them_fp, portal, 0.5, Tune::new(1.0, 1.0, false), None).await.unwrap_err();
         assert_eq!(e.to_string(), Refusal::NotPaired.text());
         assert_eq!(*engine.warped.lock().unwrap(), Some(portal.point(0.5, RETURN_INSET)));
     }
@@ -1756,7 +1925,7 @@ mod tests {
         }));
         tokio::time::sleep(Duration::from_millis(100)).await;
         let portal = Portal { edge: Edge::Right, monitor: AREA, start: 0.0, end: 1.0, reach: 100.0 };
-        let e = send_session(&me, Arc::new(NoCapture), ([127, 0, 0, 1], port).into(), &them_fp, portal, 0.5, Tune::new(1.0, false), None).await.unwrap_err();
+        let e = send_session(&me, Arc::new(NoCapture), ([127, 0, 0, 1], port).into(), &them_fp, portal, 0.5, Tune::new(1.0, 1.0, false), None).await.unwrap_err();
         assert_eq!(e.to_string(), "no Accessibility");
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(!entered.load(Ordering::SeqCst), "the peer's cursor jumped to its edge for a session that never ran");
@@ -1786,7 +1955,7 @@ mod tests {
         let portal = Portal { edge: Edge::Right, monitor: AREA, start: 0.0, end: 1.0, reach: 100.0 };
         let to: SocketAddr = ([127, 0, 0, 1], port).into();
         let e = engine.clone();
-        let main = tokio::spawn(async move { send_session(&me, e, to, &them_fp, portal, 0.5, Tune::new(1.0, false), Some(5)).await });
+        let main = tokio::spawn(async move { send_session(&me, e, to, &them_fp, portal, 0.5, Tune::new(1.0, 1.0, false), Some(5)).await });
         // other sessions in this test binary reset DRAG_OUT when they start; let them settle first
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(*drags.lock().unwrap(), vec![5], "the Client was told a drag came along");
@@ -1860,27 +2029,27 @@ mod tests {
         let t0 = Instant::now();
         let at = |ms| t0 + Duration::from_millis(ms);
         let key = |scan, down| InputEvent::Key { scan, down };
-        let mut t = Tune::new(1.0, false);
+        let mut t = Tune::new(1.0, 1.0, false);
         assert!(!t.home(&key(0x1D, true), at(0)));
         assert!(!t.home(&key(0x1D, false), at(80)));
         assert!(!t.home(&InputEvent::Move { dx: 3, dy: 0 }, at(100)), "the hand on the mouse doesn't break it");
         assert!(t.home(&key(0xE01D, true), at(200)), "second tap, either Ctrl");
         // Ctrl+C then Ctrl+V is not a double tap
-        let mut t = Tune::new(1.0, false);
+        let mut t = Tune::new(1.0, 1.0, false);
         for (e, ms) in [(key(0x1D, true), 0), (key(0x2E, true), 50), (key(0x2E, false), 90), (key(0x1D, false), 120)] {
             assert!(!t.home(&e, at(ms)));
         }
         assert!(!t.home(&key(0x1D, true), at(200)));
         // auto-repeat of a held Ctrl, Ctrl+click, and a slow second tap
-        let mut t = Tune::new(1.0, false);
+        let mut t = Tune::new(1.0, 1.0, false);
         assert!(!t.home(&key(0x1D, true), at(0)));
         assert!(!t.home(&key(0x1D, true), at(300)));
-        let mut t = Tune::new(1.0, false);
+        let mut t = Tune::new(1.0, 1.0, false);
         t.home(&key(0x1D, true), at(0));
         t.home(&InputEvent::Button { button: 1, down: true }, at(20));
         t.home(&key(0x1D, false), at(60));
         assert!(!t.home(&key(0x1D, true), at(120)));
-        let mut t = Tune::new(1.0, false);
+        let mut t = Tune::new(1.0, 1.0, false);
         t.home(&key(0x1D, true), at(0));
         t.home(&key(0x1D, false), at(50));
         assert!(!t.home(&key(0x1D, true), at(900)));
@@ -1899,7 +2068,7 @@ mod tests {
             }
         }
         let key = |scan, down| InputEvent::Key { scan, down };
-        let mut t = Tune::new(1.0, false).text(true, Some(german));
+        let mut t = Tune::new(1.0, 1.0, false).text(true, Some(german));
         t.mac = false;
         assert_eq!(t.typed(&key(0x15, true)), Typed::Text("z".into()));
         assert_eq!(t.typed(&key(0x15, false)), Typed::Nothing, "its up went as text with it");
@@ -1930,8 +2099,8 @@ mod tests {
         t.mac = true;
         assert_eq!(t.typed(&key(0x10, true)), Typed::Text("@".into()));
         // no layout (desktop peers) or a peer without Text frames: everything stays positional
-        assert_eq!(Tune::new(1.0, false).text(true, None).typed(&key(0x15, true)), Typed::Key);
-        assert_eq!(Tune::new(1.0, false).text(false, Some(german)).typed(&key(0x15, true)), Typed::Key);
+        assert_eq!(Tune::new(1.0, 1.0, false).text(true, None).typed(&key(0x15, true)), Typed::Key);
+        assert_eq!(Tune::new(1.0, 1.0, false).text(false, Some(german)).typed(&key(0x15, true)), Typed::Key);
     }
 
     /// Device B: forwards to C once its cursor reaches x = 999 (its right edge).
@@ -2088,7 +2257,7 @@ mod tests {
         let engine = Arc::new(Captor::default());
         let portal = Portal { edge: Edge::Right, monitor: AREA, start: 0.0, end: 1.0, reach: 100.0 };
         let e = engine.clone();
-        let driver = tokio::spawn(async move { send_session(&me, e, ([127, 0, 0, 1], proxy).into(), &them_fp, portal, 0.5, Tune::new(1.0, false), None).await });
+        let driver = tokio::spawn(async move { send_session(&me, e, ([127, 0, 0, 1], proxy).into(), &them_fp, portal, 0.5, Tune::new(1.0, 1.0, false), None).await });
         tokio::time::sleep(Duration::from_millis(500)).await;
         let down = Injected::Key { scan: 0x1E, down: true };
         engine.out.lock().unwrap().as_ref().unwrap().send(Captured::Input(InputEvent::Key { scan: 0x1E, down: true })).unwrap();
