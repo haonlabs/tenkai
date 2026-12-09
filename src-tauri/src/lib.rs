@@ -2180,6 +2180,22 @@ static LAST_CROSSING: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(N
 #[cfg(desktop)]
 static PROBE: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 
+/// Windows: does the main thread still dispatch window messages? A native menu (`Menu::popup`, the tray menu)
+/// runs a modal loop inside the event handler: a posted `run_on_main_thread` closure stays queued until the
+/// menu closes, but the loop still answers a sent `WM_NULL`. So an open menu is alive, not a hang. A truly
+/// stuck thread does not answer within 10 s.
+#[cfg(target_os = "windows")]
+fn main_thread_alive(window: &tauri::WebviewWindow) -> bool {
+    use windows_sys::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{SendMessageTimeoutW, SMTO_BLOCK, WM_NULL},
+    };
+    let Ok(hwnd) = window.hwnd() else { return false };
+    let mut answered: usize = 0;
+    // SAFETY: our own window handle; `answered` is a valid out pointer for this call.
+    unsafe { SendMessageTimeoutW(hwnd.0 as HWND, WM_NULL, 0, 0, SMTO_BLOCK, 10_000, &mut answered) != 0 }
+}
+
 /// Windows: a plain thread (not tokio) that proves the main thread and the tokio runtime still answer. If the
 /// app wedges again like on 2026-12-09, write `hang.log` (independently of the normal logger, whose mutex may
 /// be the stuck thing), restore cursors and lift held buttons, start a fresh copy of Tenkai and exit. F4
@@ -2191,12 +2207,25 @@ fn spawn_hang_watchdog(app: AppHandle) {
         if QUITTING.load(Ordering::SeqCst) {
             return; // normal shutdown, not a hang
         }
-        let (tx, rx) = std::sync::mpsc::channel();
-        let posted = app.run_on_main_thread(move || {
-            let _ = tx.send(());
-        }).is_ok();
-        if !posted || rx.recv_timeout(Duration::from_secs(10)).is_err() {
-            hang_and_restart(&app, "main");
+        // A native menu (tray, device right-click) runs a modal loop inside the event handler: it answers
+        // window messages, but a posted `run_on_main_thread` closure stays queued until the menu closes. Ask
+        // the window itself, so an open menu is not mistaken for a hang.
+        match app.get_webview_window(MAIN_WINDOW) {
+            Some(w) => {
+                if !main_thread_alive(&w) {
+                    hang_and_restart(&app, "main");
+                }
+            }
+            // no window to ask (should not happen on desktop): the posted closure still proves the loop runs
+            None => {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let posted = app.run_on_main_thread(move || {
+                    let _ = tx.send(());
+                }).is_ok();
+                if !posted || rx.recv_timeout(Duration::from_secs(10)).is_err() {
+                    hang_and_restart(&app, "main");
+                }
+            }
         }
         let (tx, rx) = std::sync::mpsc::channel();
         tauri::async_runtime::spawn(async move {
@@ -2230,10 +2259,47 @@ fn hang_and_restart(app: &AppHandle, what: &str) {
     // exited) and then launches Tenkai again.
     if let Ok(exe) = std::env::current_exe() {
         use std::os::windows::process::CommandExt;
-        let cmd = format!("ping -n 3 127.0.0.1 >nul & start \"\" \"{}\"", exe.display());
-        let _ = std::process::Command::new("cmd").args(["/C", cmd.as_str()]).creation_flags(0x0800_0000).spawn();
+        // `raw_arg`: the path's quotes must reach cmd.exe verbatim. `.arg()` would escape them as `\"`, which
+        // cmd.exe does not undo, so `start` would get no program and the app would stay closed.
+        let _ = std::process::Command::new("cmd")
+            .raw_arg("/C")
+            .raw_arg(restart_command(&exe))
+            .creation_flags(0x0800_0000)
+            .spawn();
     }
     std::process::exit(1);
+}
+
+/// The `cmd.exe` command line that starts a fresh Tenkai after this process is gone. Built as one raw string
+/// on purpose: the executable path is quoted and `cmd` sees those quotes as written (see `hang_and_restart`).
+#[cfg(any(target_os = "windows", test))]
+fn restart_command(exe: &std::path::Path) -> String {
+    // `ping -n 3` is a ~2 s sleep: the old process must exit and release the single-instance guard first
+    format!("ping -n 3 127.0.0.1 >nul & start \"\" \"{}\"", exe.display())
+}
+
+#[cfg(test)]
+mod restart_command_tests {
+    use super::restart_command;
+    use std::path::Path;
+
+    /// The regression: `.arg()`/`.args()` escape the quotes as `\"`, which `cmd.exe` keeps literally, so
+    /// `start "" "C:\Tenkai\tenkai.exe"` never runs and the app stays closed. The raw command must carry
+    /// plain quotes.
+    #[test]
+    fn quotes_reach_cmd_verbatim() {
+        let cmd = restart_command(Path::new(r"C:\Program Files\Tenkai\tenkai.exe"));
+        assert_eq!(cmd, r#"ping -n 3 127.0.0.1 >nul & start "" "C:\Program Files\Tenkai\tenkai.exe""#);
+        assert!(!cmd.contains(r#"\""#), "cmd.exe does not understand \\-escaped quotes");
+    }
+
+    #[test]
+    fn an_ampersand_stays_inside_the_quoted_path() {
+        // `&` outside quotes would split the command; inside the quotes it is part of the path
+        let cmd = restart_command(Path::new(r"C:\Tools\a&b\tenkai.exe"));
+        assert!(cmd.starts_with("ping -n 3 127.0.0.1 >nul & start "));
+        assert!(cmd.ends_with(r#""C:\Tools\a&b\tenkai.exe""#));
+    }
 }
 
 /// Every 2 s: logs what changed (devices heard, screens, cursor lock), follows screen changes with the
@@ -2272,11 +2338,13 @@ fn spawn_watchdog(app: AppHandle, state: AppState) {
                 lock = !lock;
                 journal!("cursor lock {}", if lock { "on" } else { "off" });
             }
-            // At home and still hidden: CGDisplayShowCursor's count can be off, so verify and re-show.
+            // At home and still hidden: CGDisplayShowCursor's count can be off, so verify and re-show. Only
+            // when we hid it: an app that hides the cursor itself (full-screen video, a game) is not ours to
+            // fight, and retrying every 2 s there just fills the log.
             #[cfg(target_os = "macos")]
             {
                 let at_home = !DRIVING.load(Ordering::SeqCst) && state.lock().unwrap().session.is_none();
-                if at_home && !crate::platform::cursor_visible() {
+                if at_home && crate::platform::cursor_hidden() && !crate::platform::cursor_visible() {
                     journal!("watchdog: cursor hidden while at home, re-showing it: {}", crate::platform::ensure_cursor_visible());
                 }
             }

@@ -248,6 +248,11 @@ fn set_cursor_hidden(hide: bool) {
     }
 }
 
+/// Is the cursor hidden by us (capture parked it), rather than by the app in front (a video, a game)?
+pub(crate) fn cursor_hidden() -> bool {
+    HIDDEN.load(Ordering::SeqCst)
+}
+
 /// Is CoreGraphics drawing the cursor right now?
 pub(crate) fn cursor_visible() -> bool {
     unsafe { CGCursorIsVisible() }
@@ -537,6 +542,16 @@ pub fn key_text(scan: u16, shift: bool, alt: bool, caps: bool) -> Typed {
     ask.out
 }
 
+/// Scroll delta in 1/120 notches: `continuous` events (trackpads) use the fixed-point fraction, discrete
+/// ones (wheel mice) the integer line count. See the SCROLL arm of `tap_callback`.
+fn scroll_delta(continuous: bool, fixed: (f64, f64), lines: (i64, i64)) -> (f64, f64) {
+    if continuous {
+        (fixed.0 * 120.0, fixed.1 * 120.0)
+    } else {
+        (lines.0 as f64 * 120.0, lines.1 as f64 * 120.0)
+    }
+}
+
 unsafe extern "C" fn tap_callback(_proxy: Ref, ty: u32, event: Ref, _info: Ref) -> Ref {
     if ty == TAP_DISABLED_TIMEOUT || ty == TAP_DISABLED_USER {
         let tap = TAP.load(Ordering::SeqCst);
@@ -572,12 +587,14 @@ unsafe extern "C" fn tap_callback(_proxy: Ref, ty: u32, event: Ref, _info: Ref) 
         OTHER_DOWN => Some(InputEvent::Button { button: field(BUTTON_NUMBER) as u8 + 1, down: true }),
         OTHER_UP => Some(InputEvent::Button { button: field(BUTTON_NUMBER) as u8 + 1, down: false }),
         SCROLL => {
-            // a trackpad scrolls in fractions of a line: the integer field reads 0 for slow strokes and drops them.
-            // Fixed-point deltas carry the fraction; an old-style wheel that only fills the integer field falls back.
-            let (mut fx, mut fy) = (CGEventGetDoubleValueField(event, FIXED_SCROLL_AXIS2) * 120.0, CGEventGetDoubleValueField(event, FIXED_SCROLL_AXIS1) * 120.0);
-            if fx == 0.0 && fy == 0.0 {
-                (fx, fy) = (field(SCROLL_AXIS2) as f64 * 120.0, field(SCROLL_AXIS1) as f64 * 120.0);
-            }
+            // A trackpad scrolls in fractions of a line, so its fixed-point delta is right. A wheel mouse's
+            // fixed-point delta is scaled by pointer acceleration (about 0.1 per slow notch), while its
+            // integer field is the notch count: using the fraction there scrolls ~10x too slowly.
+            let (fx, fy) = scroll_delta(
+                field(SCROLL_CONTINUOUS) != 0,
+                (CGEventGetDoubleValueField(event, FIXED_SCROLL_AXIS2), CGEventGetDoubleValueField(event, FIXED_SCROLL_AXIS1)),
+                (field(SCROLL_AXIS2), field(SCROLL_AXIS1)),
+            );
             let mut rest = SCROLL_REST.lock().unwrap();
             let (fx, fy) = (rest.0 + fx, rest.1 + fy);
             let (dx, dy) = (fx.trunc(), fy.trunc());
@@ -704,5 +721,18 @@ mod tests {
         for (i, (s, m)) in KEYMAP.iter().enumerate() {
             assert!(KEYMAP[i + 1..].iter().all(|(s2, m2)| s2 != s && m2 != m), "duplicate {s:#x}/{m:#x}");
         }
+    }
+
+    /// A wheel notch is one integer line even when acceleration scales its fixed-point delta to ~0.1.
+    #[test]
+    fn a_wheel_uses_whole_lines() {
+        assert_eq!(scroll_delta(false, (0.0, 0.1), (0, 1)), (0.0, 120.0));
+        assert_eq!(scroll_delta(false, (-1.0, 0.0), (-1, 0)), (-120.0, 0.0));
+    }
+
+    /// A trackpad's slow stroke has no integer line yet and must keep its fraction.
+    #[test]
+    fn a_trackpad_keeps_the_fraction() {
+        assert_eq!(scroll_delta(true, (0.0, 0.25), (0, 0)), (0.0, 30.0));
     }
 }

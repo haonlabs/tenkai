@@ -22,7 +22,7 @@ pub use linux::{allow_input, HEADLESS};
 #[cfg(target_os = "macos")]
 pub use macos::allow_input;
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{cursor_visible, ensure_cursor_visible};
+pub(crate) use macos::{cursor_hidden, cursor_visible, ensure_cursor_visible};
 #[cfg(target_os = "windows")]
 pub(crate) use windows::{drag_finished, drag_started, emergency_restore, end_session_drag_cleanup};
 

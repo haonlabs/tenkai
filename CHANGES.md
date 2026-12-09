@@ -57,6 +57,26 @@ comments) and generated lock files.
   type-checks the Windows code too, with the native C/resource steps stubbed because this Mac has no Windows
   SDK. Runtime behaviour of the Windows drag and watchdog is unverified here.
 
+## S5 — Hang watchdog restart and menu, Mac wheel scroll, leftover headers
+
+- Windows hang watchdog restart: the relaunch command is now passed to `cmd.exe` with `CommandExt::raw_arg`,
+  so the executable path's quotes reach `cmd` verbatim. Before, `.args()` escaped them as `\"`, `start`
+  got no program and the app stayed closed after a detected hang. Command building is `restart_command` with
+  two unit tests: `lib.rs`.
+- Windows hang watchdog and native menus: the main-thread liveness ping is now `SendMessageTimeoutW(WM_NULL)`
+  to the main window instead of a posted `run_on_main_thread` closure. A tray menu or device right-click menu
+  runs a modal loop that answers window messages but leaves posted closures queued, so a menu left open for
+  10 s killed a healthy app; it no longer does: `lib.rs`.
+- Mac cursor watchdog: the 2 s re-show only runs when Tenkai itself hid the cursor (`cursor_hidden`), so a
+  full-screen video or game that hides the pointer is no longer fought, and the log no longer fills with
+  retries: `lib.rs`, `platform/macos.rs`, `platform/mod.rs`.
+- Mac wheel scrolling: discrete wheel events use the integer line field while continuous (trackpad) events
+  keep the fixed-point fraction. An accelerated wheel's fixed-point delta (~0.1 per slow notch) made it
+  scroll ~10x too slowly on the other computer; `scroll_speed` 1.0 now matches native for both: added
+  `scroll_delta` and two tests: `platform/macos.rs`.
+- Added the `Modified for Tenkai (2026)` header to the two modified adaptive-icon files:
+  `gen/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml`, `ic_launcher_round.xml`.
+
 ## P1 — Mac Retina edge and slow trackpad (upstream PRs #3 and #4, by albarmuzaqi)
 
 Cherry-picked from LOKA pull request heads (authorship kept, original commits `4d5ad76` and `baf6b7f`):
