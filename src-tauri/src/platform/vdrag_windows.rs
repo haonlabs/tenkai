@@ -22,38 +22,38 @@ use windows::{
     Win32::{
         Foundation::*,
         Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL},
-        System::{Com::*, Memory::*, Ole::*, SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS}},
+        System::{Com::*, Memory::*, Ole::*, SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS}, Threading::AttachThreadInput},
         UI::Shell::*,
     },
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, GetCursorPos, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+use windows_sys::Win32::{
+    System::Threading::GetCurrentThreadId,
+    UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GetCursorPos, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    },
 };
 
 type WinResult<T> = windows::core::Result<T>;
+
+/// What a drag thread offers: a streamed batch (virtual files, still arriving) or complete files on disk.
+enum Source {
+    Streamed(u64, Vec<Promised>),
+    Complete(Vec<PathBuf>),
+}
 
 /// Start a streamed drag of `files` on a thread of its own. OLE's modal drag loop must never run inside the
 /// tao main-thread handler: on 2026-12-09 it stayed there after the session ended, hiding both cursors and
 /// leaving the tray (Quit included) dead until End Task.
 pub fn start(_window: &tauri::WebviewWindow, batch: u64, files: Vec<Promised>) -> Result<(), String> {
-    spawn_drag(batch, files, "streamed drag")
+    spawn_drag(Source::Streamed(batch, files), "streamed drag")
 }
 
 /// Start a drag of complete files (the button is already held) the same way.
 pub fn start_files(_window: &tauri::WebviewWindow, files: Vec<PathBuf>) -> Result<(), String> {
-    let batch = uuid::Uuid::new_v4().as_u128() as u64;
-    let files = files
-        .into_iter()
-        .filter_map(|path| {
-            let name = path.file_name()?.to_string_lossy().into_owned();
-            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            Some(Promised { name, path, size })
-        })
-        .collect();
-    spawn_drag(batch, files, "drag")
+    spawn_drag(Source::Complete(files), "drag")
 }
 
-fn spawn_drag(batch: u64, files: Vec<Promised>, what: &'static str) -> Result<(), String> {
+fn spawn_drag(source: Source, what: &'static str) -> Result<(), String> {
     // A drag either belongs to the driven session that is running now, or it is a drag coming back with the
     // cursor after a driving session ended (there is no session then). Both go on their own thread; only the
     // first must be cancelled when that session ends.
@@ -61,14 +61,14 @@ fn spawn_drag(batch: u64, files: Vec<Promised>, what: &'static str) -> Result<()
     let belongs = kvm::driven();
     std::thread::Builder::new()
         .name("tenkai-drag".into())
-        .spawn(move || unsafe { drag_on_thread(batch, files, what, epoch, belongs) })
+        .spawn(move || unsafe { drag_on_thread(source, what, epoch, belongs) })
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
 
 /// The drag thread: its own STA, its own tiny window under the cursor, and a drop source that cancels once
 /// the session that started it is gone.
-unsafe fn drag_on_thread(batch: u64, files: Vec<Promised>, what: &str, epoch: u64, belongs: bool) {
+unsafe fn drag_on_thread(source: Source, what: &str, epoch: u64, belongs: bool) {
     let ole = OleInitialize(None).is_ok();
     let hwnd = if ole { make_window() } else { std::ptr::null_mut() };
     if !ole || hwnd.is_null() {
@@ -76,14 +76,24 @@ unsafe fn drag_on_thread(batch: u64, files: Vec<Promised>, what: &str, epoch: u6
         emergency_restore();
         return;
     }
+    // DoDragDrop must inherit the input state of the UI thread that received the injected press: this thread
+    // never saw a button-down, so without sharing that input queue OLE reads the left button as up and the
+    // drag drops at once (or never moves). Attach for the length of the drag only: the main thread keeps
+    // pumping its own (now shared) queue, so the tray and teardown stay alive, while DoDragDrop runs here.
+    let press_thread = crate::platform::main_thread();
+    let attached = press_thread != 0 && AttachThreadInput(GetCurrentThreadId(), press_thread, true).as_bool();
     drag_started();
     journal!("{what}: started on its own thread");
-    let data: IDataObject = match Files::new(batch, files) {
+    let data: IDataObject = match match source {
+        Source::Streamed(batch, files) => Files::new(batch, files),
+        Source::Complete(files) => Files::complete(files),
+    } {
         Ok(f) => f.into(),
         Err(e) => {
             journal!("{what}: {}", e.message());
             drag_finished();
             emergency_restore();
+            detach(press_thread, attached);
             DestroyWindow(hwnd);
             OleUninitialize();
             return;
@@ -103,9 +113,17 @@ unsafe fn drag_on_thread(batch: u64, files: Vec<Promised>, what: &str, epoch: u6
             pump();
         }
     }
+    detach(press_thread, attached);
     emergency_restore();
     DestroyWindow(hwnd);
     OleUninitialize();
+}
+
+/// Stop sharing the press thread's input queue.
+unsafe fn detach(press_thread: u32, attached: bool) {
+    if attached {
+        let _ = AttachThreadInput(GetCurrentThreadId(), press_thread, false);
+    }
 }
 
 /// A tiny, non-activating window at the cursor for OLE to own the drag; destroyed when the drag ends.
@@ -188,6 +206,8 @@ struct Files {
     batch: u64,
     /// descriptor order: '\'-separated relative name, `None` for a folder (listed before its contents)
     items: Vec<(String, Option<Promised>)>,
+    /// a drag of complete files: real absolute paths offered as `CF_HDROP` (folders keep their whole tree)
+    paths: Option<Vec<PathBuf>>,
     /// keeps whatever else targets and the drag image helper set (`SetData`)
     inner: IDataObject,
     descriptor: u16,
@@ -212,6 +232,23 @@ impl Files {
         Ok(Self {
             batch,
             items,
+            paths: None,
+            inner: unsafe { SHCreateDataObject(None, None, None)? },
+            descriptor: cf(CFSTR_FILEDESCRIPTORW),
+            contents: cf(CFSTR_FILECONTENTS),
+            busy: Cell::new(false),
+        })
+    }
+
+    /// Complete files (already on disk): offer the real paths, so Explorer copies files and whole folders
+    /// itself. Virtual descriptors turned a folder root into a 0-byte file and were refused by apps that only
+    /// take real paths.
+    fn complete(paths: Vec<PathBuf>) -> WinResult<Self> {
+        let cf = |name: windows::core::PCWSTR| unsafe { windows_sys::Win32::System::DataExchange::RegisterClipboardFormatW(name.0) as u16 };
+        Ok(Self {
+            batch: 0,
+            items: Vec::new(),
+            paths: Some(paths),
             inner: unsafe { SHCreateDataObject(None, None, None)? },
             descriptor: cf(CFSTR_FILEDESCRIPTORW),
             contents: cf(CFSTR_FILECONTENTS),
@@ -221,6 +258,23 @@ impl Files {
 
     fn is(f: &FORMATETC, cf: u16, tymed: TYMED) -> bool {
         f.cfFormat == cf && f.tymed & tymed.0 as u32 != 0
+    }
+
+    /// `CF_HDROP`: DROPFILES header, then every path NUL-terminated, then an extra NUL (`fWide` = UTF-16).
+    fn hdrop(&self) -> WinResult<HGLOBAL> {
+        let list = drop_list(self.paths.as_deref().unwrap_or_default());
+        let head = std::mem::size_of::<DROPFILES>();
+        unsafe {
+            let h = GlobalAlloc(GHND, head + list.len() * 2)?;
+            let p = GlobalLock(h) as *mut u8;
+            if p.is_null() {
+                return Err(E_OUTOFMEMORY.into());
+            }
+            (p as *mut DROPFILES).write_unaligned(DROPFILES { pFiles: head as u32, pt: POINT { x: 0, y: 0 }, fNC: BOOL(0), fWide: BOOL(1) });
+            std::ptr::copy_nonoverlapping(list.as_ptr(), p.add(head).cast::<u16>(), list.len());
+            let _ = GlobalUnlock(h);
+            Ok(h)
+        }
     }
 
     /// FILEGROUPDESCRIPTORW: item count, then one descriptor per item (packed).
@@ -255,10 +309,31 @@ impl Files {
     }
 }
 
+/// The `CF_HDROP` file list: each path UTF-16 with a NUL, then the list's final NUL.
+fn drop_list(paths: &[PathBuf]) -> Vec<u16> {
+    let mut list = Vec::new();
+    for path in paths {
+        list.extend(std::os::windows::ffi::OsStrExt::encode_wide(path.as_os_str()));
+        list.push(0);
+    }
+    list.push(0);
+    list
+}
+
 #[allow(non_snake_case)]
 impl IDataObject_Impl for Files_Impl {
     fn GetData(&self, pformatetcin: *const FORMATETC) -> WinResult<STGMEDIUM> {
         let f = unsafe { pformatetcin.as_ref() }.ok_or(E_INVALIDARG)?;
+        if self.paths.is_some() {
+            if Files::is(f, CF_HDROP.0, TYMED_HGLOBAL) {
+                return Ok(STGMEDIUM {
+                    tymed: TYMED_HGLOBAL.0 as u32,
+                    u: STGMEDIUM_0 { hGlobal: self.hdrop()? },
+                    pUnkForRelease: ManuallyDrop::new(None),
+                });
+            }
+            return unsafe { self.inner.GetData(pformatetcin) };
+        }
         if Files::is(f, self.descriptor, TYMED_HGLOBAL) {
             return Ok(STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: self.descriptors()? }, pUnkForRelease: ManuallyDrop::new(None) });
         }
@@ -276,7 +351,10 @@ impl IDataObject_Impl for Files_Impl {
 
     fn QueryGetData(&self, pformatetc: *const FORMATETC) -> HRESULT {
         let Some(f) = (unsafe { pformatetc.as_ref() }) else { return E_INVALIDARG };
-        if Files::is(f, self.descriptor, TYMED_HGLOBAL) || Files::is(f, self.contents, TYMED_ISTREAM) {
+        if self.paths.is_some() && Files::is(f, CF_HDROP.0, TYMED_HGLOBAL) {
+            return S_OK;
+        }
+        if self.paths.is_none() && (Files::is(f, self.descriptor, TYMED_HGLOBAL) || Files::is(f, self.contents, TYMED_ISTREAM)) {
             S_OK
         } else {
             unsafe { self.inner.QueryGetData(pformatetc) }
@@ -299,7 +377,12 @@ impl IDataObject_Impl for Files_Impl {
             return Err(E_NOTIMPL.into());
         }
         let fmt = |cf, tymed: TYMED| FORMATETC { cfFormat: cf, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: tymed.0 as u32 };
-        unsafe { SHCreateStdEnumFmtEtc(&[fmt(self.descriptor, TYMED_HGLOBAL), fmt(self.contents, TYMED_ISTREAM)]) }
+        let formats = if self.paths.is_some() {
+            vec![fmt(CF_HDROP.0, TYMED_HGLOBAL)]
+        } else {
+            vec![fmt(self.descriptor, TYMED_HGLOBAL), fmt(self.contents, TYMED_ISTREAM)]
+        };
+        unsafe { SHCreateStdEnumFmtEtc(&formats) }
     }
 
     fn DAdvise(&self, _: *const FORMATETC, _: u32, _: Ref<IAdviseSink>) -> WinResult<u32> {
@@ -451,6 +534,17 @@ mod tests {
         let mut n = 0u32;
         let hr = unsafe { s.Read(buf.as_mut_ptr() as _, buf.len() as u32, Some(&mut n as *mut u32)) };
         (hr, n)
+    }
+
+    #[test]
+    fn complete_drag_keeps_folders_and_real_paths() {
+        let paths = vec![PathBuf::from(r"C:\recv\drag\Photos"), PathBuf::from(r"C:\recv\drag\a.txt")];
+        let list = drop_list(&paths);
+        assert_eq!(list.iter().filter(|&&c| c == 0).count(), 3, "two paths and the list's final NUL");
+        let first: Vec<u16> = list.iter().copied().take_while(|&c| c != 0).collect();
+        // a folder root must stay a real folder path, not become a 0-byte virtual file
+        assert_eq!(String::from_utf16_lossy(&first), r"C:\recv\drag\Photos");
+        assert_eq!(*list.last().unwrap(), 0);
     }
 
     #[test]

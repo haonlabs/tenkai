@@ -57,6 +57,26 @@ comments) and generated lock files.
   type-checks the Windows code too, with the native C/resource steps stubbed because this Mac has no Windows
   SDK. Runtime behaviour of the Windows drag and watchdog is unverified here.
 
+### P5 follow-up — Windows drag review fixes (2026-12-09)
+
+- Session and drag cleanup no longer injects bare button-ups: Windows tracks the buttons Tenkai itself pressed
+  and lifts only those still down (`GetAsyncKeyState`), so no stray right mouse-up opens a context menu after
+  a session or drag: `platform/windows.rs`.
+- Cursor moves on the Windows lock screen/secure desktop use the absolute virtual-desktop `SendInput` again
+  (the lock-screen helper replays it); normal desktops keep the physical-pixel `SetCursorPos` path:
+  `platform/windows.rs`.
+- Complete-file drags offer `CF_HDROP` with the real paths instead of virtual file descriptors, so a folder
+  root arrives as a folder (not a 0-byte file) and apps that only take real paths accept the drop:
+  `platform/vdrag_windows.rs` (unit test for the `DROPFILE` list).
+- The Windows virtual drag thread attaches to the UI thread's input queue for the length of the OLE drag
+  (`AttachThreadInput`), so `DoDragDrop` sees the button the UI thread received; the drag still runs on its
+  own thread, so the main thread and tray never block for the drag: `platform/vdrag_windows.rs`,
+  `platform/windows.rs` (`main_thread`), `platform/mod.rs`.
+- A quick release that races the posts of a file drag's synthetic button-down is noticed and the button is
+  lifted again, instead of staying stuck: `lib.rs` (`DRIVER_UPS`, test).
+- Still needs the real Windows PC: one Mac→Windows file drag (folder and files), a drag during the lock
+  screen, and a 10 s session end to confirm no context menu appears.
+
 ## P1 — Mac Retina edge and slow trackpad (upstream PRs #3 and #4, by albarmuzaqi)
 
 Cherry-picked from LOKA pull request heads (authorship kept, original commits `4d5ad76` and `baf6b7f`):

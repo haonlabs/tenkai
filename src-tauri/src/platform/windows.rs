@@ -18,17 +18,17 @@ use windows_sys::Win32::{
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, GetKeyState, GetKeyboardLayout, MapVirtualKeyExW, SendInput, ToUnicodeEx, VkKeyScanExW, INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
             KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, MAPVK_VSC_TO_VK_EX,
-            MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
-            MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP,
-            VK_CAPITAL, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_MENU, VK_SCROLL, VK_SHIFT, VK_SPACE,
+            MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
+            MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP,
+            VK_CAPITAL, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_SCROLL, VK_SHIFT, VK_SPACE, VK_XBUTTON1, VK_XBUTTON2,
         },
         HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
         WindowsAndMessaging::{
             CallNextHookEx, CreateCursor, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
             GetWindowThreadProcessId, PeekMessageW,
             PostThreadMessageW, SetCursorPos, SetSystemCursor, SetTimer, SetWindowLongPtrW, SetWindowsHookExW, SystemParametersInfoW,
-            UnhookWindowsHookEx, GWL_EXSTYLE, MKF_AVAILABLE, MKF_MOUSEKEYSON, SM_MOUSEPRESENT, SPIF_SENDCHANGE, SPI_GETMOUSEKEYS,
-            SPI_SETCURSORS, SPI_SETMOUSEKEYS,
+            UnhookWindowsHookEx, GWL_EXSTYLE, MKF_AVAILABLE, MKF_MOUSEKEYSON, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_MOUSEPRESENT,
+            SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SPIF_SENDCHANGE, SPI_GETMOUSEKEYS, SPI_SETCURSORS, SPI_SETMOUSEKEYS,
             HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
             WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
             WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER, WM_USER, WM_XBUTTONDOWN, WM_XBUTTONUP,
@@ -44,14 +44,29 @@ const TAG: usize = 0x4C4F_4B41; // original four-byte tag, kept so injected even
 /// and `SetCursorPos` only agree in physical pixels when the process says which space it is in. Already set
 /// (tao, or the manifest) is fine: Windows refuses and changes nothing.
 pub fn init_dpi() {
+    // the thread that will pump tao (and therefore receive an injected press) runs this at startup
+    MAIN_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
 }
 
+/// The tao/UI thread id (the one that receives injected presses), `0` before `init_dpi`.
+static MAIN_THREAD: AtomicU32 = AtomicU32::new(0);
+
+/// The UI thread whose input queue a virtual drag thread must share to see a held button.
+pub(crate) fn main_thread() -> u32 {
+    MAIN_THREAD.load(Ordering::SeqCst)
+}
+
 /// First `MoveTo` of a driven session: log where Windows actually put the cursor, so a coordinate-space
 /// mismatch (mixed DPI, virtual desktop) shows up in the journal.
 static FIRST_MOVE: AtomicBool = AtomicBool::new(true);
+
+/// Mouse buttons this process pressed with `SendInput` and has not lifted yet (bit = button number - 1).
+/// Session cleanup lifts only these: an up for a button nobody pressed still reaches the app under the
+/// cursor, which is how a stray right mouse-up opened a context menu after every session and drag.
+static PRESSED: AtomicU32 = AtomicU32::new(0);
 
 /// Every injected key goes out one at a time from this thread. The Windows 11 Notepad (WinUI) reads the modifier
 /// state late: Shift sent in the same burst as its letter is lost, and fast VK_PACKETs garble (12-15 ms per event
@@ -353,15 +368,27 @@ impl SpatialPlatformEngine for WindowsEngine {
                             // SendInput normalised against the virtual desktop landed short (or back on the
                             // primary) when the monitors scale differently; SetCursorPos has no second space.
                             let (ix, iy) = (x.round() as i32, y.round() as i32);
-                            unsafe {
-                                SetCursorPos(ix, iy);
+                            let secure = secure_desktop();
+                            if secure {
+                                // SetCursorPos moves the cursor on this app's own desktop only, and a zero
+                                // relative move carries no position: on the lock screen/UAC desktop the SYSTEM
+                                // helper replays the INPUT, so keep the old absolute virtual-desktop move.
+                                let (vx, vy) = (GetSystemMetrics(SM_XVIRTUALSCREEN) as f64, GetSystemMetrics(SM_YVIRTUALSCREEN) as f64);
+                                let (vw, vh) = (GetSystemMetrics(SM_CXVIRTUALSCREEN) as f64, GetSystemMetrics(SM_CYVIRTUALSCREEN) as f64);
+                                mi.dx = ((x - vx) * 65535.0 / (vw - 1.0).max(1.0)).round() as i32;
+                                mi.dy = ((y - vy) * 65535.0 / (vh - 1.0).max(1.0)).round() as i32;
+                                mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+                            } else {
+                                unsafe {
+                                    SetCursorPos(ix, iy);
+                                }
+                                // one zero relative move so the window under the cursor gets a WM_MOUSEMOVE
+                                mi.dx = 0;
+                                mi.dy = 0;
+                                mi.dwFlags = MOUSEEVENTF_MOVE;
                             }
-                            // one zero relative move so the window under the cursor gets a WM_MOUSEMOVE
-                            mi.dx = 0;
-                            mi.dy = 0;
-                            mi.dwFlags = MOUSEEVENTF_MOVE;
                             send(&input);
-                            if FIRST_MOVE.swap(false, Ordering::SeqCst) {
+                            if !secure && FIRST_MOVE.swap(false, Ordering::SeqCst) {
                                 let mut p = POINT { x: 0, y: 0 };
                                 if unsafe { GetCursorPos(&mut p) } != 0 {
                                     journal!("injected move to ({ix}, {iy}); cursor landed at ({}, {})", p.x, p.y);
@@ -385,6 +412,12 @@ impl SpatialPlatformEngine for WindowsEngine {
                             };
                             mi.dwFlags = flags;
                             mi.mouseData = data as _;
+                            let bit = 1u32 << (button - 1);
+                            if down {
+                                PRESSED.fetch_or(bit, Ordering::SeqCst);
+                            } else {
+                                PRESSED.fetch_and(!bit, Ordering::SeqCst);
+                            }
                         }
                         Injected::Wheel { dx, dy } => {
                             // one axis per INPUT
@@ -465,13 +498,27 @@ fn show_cursors() {
     }
 }
 
-/// Lifts the mouse buttons a broken session may have left down here.
+/// Lifts the mouse buttons this process pressed and never saw released. It must not lift anything else: an
+/// up injected for a button nobody pressed still reaches the window under the cursor, and a right one opens
+/// a context menu. `GetAsyncKeyState` filters presses that never reached this desktop (lock-screen helper).
 fn release_buttons() {
+    const LIFT: [(u8, i32, u32, u32); 5] = [
+        (1, VK_LBUTTON as i32, MOUSEEVENTF_LEFTUP, 0),
+        (2, VK_RBUTTON as i32, MOUSEEVENTF_RIGHTUP, 0),
+        (3, VK_MBUTTON as i32, MOUSEEVENTF_MIDDLEUP, 0),
+        (4, VK_XBUTTON1 as i32, MOUSEEVENTF_XUP, 1),
+        (5, VK_XBUTTON2 as i32, MOUSEEVENTF_XUP, 2),
+    ];
+    let pressed = PRESSED.swap(0, Ordering::SeqCst);
     unsafe {
-        for flags in [MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_MIDDLEUP] {
+        for (button, vk, flags, data) in LIFT {
+            if pressed & (1 << (button - 1)) == 0 || GetAsyncKeyState(vk) >= 0 {
+                continue;
+            }
             let mut input: INPUT = zeroed();
             input.r#type = INPUT_MOUSE;
             input.Anonymous.mi.dwFlags = flags;
+            input.Anonymous.mi.mouseData = data as _;
             input.Anonymous.mi.dwExtraInfo = TAG;
             SendInput(1, &input, size_of::<INPUT>() as i32);
         }

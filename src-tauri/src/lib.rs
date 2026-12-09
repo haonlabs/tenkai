@@ -37,7 +37,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::Duration,
@@ -94,6 +94,11 @@ static DRIVING: AtomicBool = AtomicBool::new(false);
 
 /// The event loop is running its exit pass: the Windows hang watchdog must not mistake shutdown for a hang.
 static QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// Driver left-button-ups injected by a driven session. A file drag's button-down is posted to the main
+/// thread while the up is injected at once by the session task; this lets the closure notice an up that
+/// raced past it and lift the button again instead of leaving it stuck.
+static DRIVER_UPS: AtomicU64 = AtomicU64::new(0);
 
 /// A stream to paired device `fingerprint`'s `service` (it must share it). Err = user-readable message.
 pub(crate) async fn open_service(app: &AppHandle, fingerprint: &str, service: kvm::Service) -> Result<secure::Stream, String> {
@@ -1113,6 +1118,9 @@ impl kvm::Sink for EngineSink {
         if let Injected::MoveTo { x, y } = e {
             *PLACED.lock().unwrap() = (x, y);
         }
+        if matches!(e, Injected::Button { button: 1, down: false }) {
+            DRIVER_UPS.fetch_add(1, Ordering::SeqCst);
+        }
         self.engine.inject(e);
     }
     fn clipboard(&self) -> Option<String> {
@@ -1618,12 +1626,22 @@ fn hold_drag(app: &AppHandle, window: &str, batch: u64) {
     let Some(w) = app.get_webview_window(window) else { return };
     // One main-thread closure keeps the order: overlay catches input, the synthetic button goes down, then
     // the drag starts. Posting it keeps the receiving session loop (tokio) free of main-thread waits.
+    let pressed_at = DRIVER_UPS.load(Ordering::SeqCst);
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
         let _ = engine.set_click_through(&w, false);
         engine.inject(Injected::Button { button: 1, down: true });
         carry_out(&app, step);
+        // the driver let go while this down was waiting for the main thread: its up already ran first
+        if released_since(pressed_at) {
+            engine.inject(Injected::Button { button: 1, down: false });
+        }
     });
+}
+
+/// Did the driven session inject a left button-up after `mark` was taken?
+fn released_since(mark: u64) -> bool {
+    DRIVER_UPS.load(Ordering::SeqCst) != mark
 }
 
 fn carry_out(app: &AppHandle, step: carry::Step) {
@@ -2600,5 +2618,18 @@ async fn track(app: AppHandle, engine: Arc<dyn SpatialPlatformEngine>, state: Ap
         if let Some(to) = to {
             telemetry::send(&sock, to, &packet).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod drag_release_tests {
+    use super::*;
+
+    #[test]
+    fn a_quick_release_is_noticed_after_the_button_went_down() {
+        let mark = DRIVER_UPS.load(Ordering::SeqCst);
+        assert!(!released_since(mark), "nothing released yet: the synthetic down stays");
+        DRIVER_UPS.fetch_add(1, Ordering::SeqCst); // the session task injected the driver's up first
+        assert!(released_since(mark), "the posted closure must lift the button again");
     }
 }
