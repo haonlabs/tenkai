@@ -118,4 +118,8 @@ night-and-amber palette (original artwork, no LOKA or anime assets).
 - `setup_tray` now loads those instead of `default_window_icon`, with `icon_as_template(true)` on macOS;
   `refresh_tray` swaps to the active glyph while this computer drives another one (the tracker calls it when
   a crossing starts or ends). `Cargo.toml`: enabled tauri's `image-ico` feature to decode the `.ico` at runtime.
+- **In-app device mark** (`src/Face.tsx`): the screen-with-a-glowing-edge is replaced by the same Lingkar rings
+  (centre dot, solid ring, broken ring, cursor dot) in the `--tk-accent` tokens. Props are unchanged, and the
+  mood still rides a status dot plus the one-word title: `happy` closes the boundary like the tray's active
+  glyph, `waiting` pulses the cursor dot, `sad` fades to `--tk-faint`, `searching` spreads rings from the centre.
 
