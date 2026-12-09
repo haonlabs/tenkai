@@ -54,7 +54,7 @@ export function Home() {
   return (
     <main className="mx-auto flex min-h-full max-w-3xl flex-col px-8 pb-6 pt-6">
       <header className="flex items-center gap-3">
-        <Face seed={fingerprint} size={34} />
+        <Face seed={fingerprint} size={34} self />
         <div className="min-w-0 flex-1 leading-tight">
           <p className="truncate font-display text-[15px] font-semibold">{alias}</p>
           <p className="text-xs text-muted">This computer</p>
@@ -266,7 +266,7 @@ function Devices({ device, peers, onChange }: { device: Device; peers: Peer[]; o
 
       {empty ? (
         <div className="rise mt-8 flex items-center gap-5 rounded-card bg-raised p-6 ring-1 ring-line" style={{ "--i": 2 } as React.CSSProperties}>
-          <Face seed={device.info.fingerprint} size={56} mood="searching" />
+          <Face seed={device.info.fingerprint} size={56} mood="searching" self />
           <div>
             <p className="font-display text-lg font-semibold">Looking for other computers…</p>
             <p className="mt-1 text-sm text-muted">Open Tenkai on the other computer.</p>
@@ -403,7 +403,11 @@ function Devices({ device, peers, onChange }: { device: Device; peers: Peer[]; o
           className="fixed bottom-5 left-1/2 z-20 flex w-max max-w-[calc(100%-2.5rem)] -translate-x-1/2 items-center gap-3 rounded-full bg-raised py-2 pl-2 pr-4 text-sm ring-1 ring-line"
           style={{ animation: "sheet-in 0.4s var(--ease-calm)" }}
         >
-          {kvm.active && kvm.device ? <Face seed={kvm.device} size={26} mood="happy" /> : <Face seed={kvm.error ? "error" : device.info.fingerprint} size={26} mood={kvm.error ? "sad" : "idle"} />}
+          {kvm.active && kvm.device ? (
+            <Face seed={kvm.device} size={26} mood="happy" />
+          ) : (
+            <Face seed={kvm.error ? "error" : device.info.fingerprint} size={26} mood={kvm.error ? "sad" : "idle"} self={!kvm.error} />
+          )}
           {kvm.active ? (
             <span>
               Using {peers.find((p) => p.info.fingerprint === kvm.device)?.info.alias ?? "the other device"}

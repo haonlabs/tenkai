@@ -8,7 +8,7 @@ import { primaryButton, quietButton } from "./Pairing";
 
 type Phase = { at: "ready" } | { at: "downloading"; done: number; total?: number } | { at: "installing" } | { at: "failed"; error: string };
 
-/** A newer Tenkai: Oka hops in with what's new; installs in place where the updater can, else opens `downloadUrl`
+/** A newer Tenkai: the device mark rises in with what's new; installs in place where the updater can, else opens `downloadUrl`
  *  (default: the release page). */
 export function UpdatePrompt({ update, seed, downloadUrl, onClose }: { update: Update; seed: string; downloadUrl?: string; onClose: () => void }) {
   const [phase, setPhase] = useState<Phase>({ at: "ready" });
@@ -43,17 +43,15 @@ export function UpdatePrompt({ update, seed, downloadUrl, onClose }: { update: U
         aria-modal="true"
         aria-labelledby="update-title"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-full w-full max-w-sm flex-col items-center rounded-[28px] bg-raised px-7 pb-6 pt-8 text-center ring-1 ring-line"
-        style={{ animation: "sheet-in 0.45s var(--ease-spring)" }}
+        className="flex max-h-full w-full max-w-sm flex-col items-center rounded-card bg-raised px-7 pb-6 pt-8 text-center shadow-pop ring-1 ring-line"
+        style={{ animation: "sheet-in 0.45s var(--ease-calm)" }}
       >
-        {/* Oka hops on a pulse of the accent, like a crossing */}
+        {/* the device mark sits in a quiet pulse of the accent, like a crossing */}
         <div className="relative grid h-28 w-28 place-items-center">
           {[0, 0.8].map((d) => (
             <span key={d} aria-hidden className="absolute inset-3 rounded-full border-2 border-accent/60" style={{ animation: `ripple 1.6s ease-out ${d}s infinite` }} />
           ))}
-          <div style={{ animation: phase.at === "failed" ? undefined : "hop 1.6s ease-in-out infinite" }}>
-            <Face seed={seed} size={84} mood={phase.at === "failed" ? "sad" : busy ? "waiting" : "happy"} />
-          </div>
+          <Face seed={seed} size={84} mood={phase.at === "failed" ? "sad" : busy ? "waiting" : "happy"} self />
         </div>
 
         <p className="mt-3 rounded-full bg-accent/15 px-2.5 py-0.5 text-xs font-semibold text-accent">New version</p>
@@ -63,7 +61,7 @@ export function UpdatePrompt({ update, seed, downloadUrl, onClose }: { update: U
         {update.current && <p className="mt-1 text-sm text-muted">You have {update.current}.</p>}
 
         {notes && (
-          <section className="mt-5 max-h-48 w-full overflow-y-auto rounded-[20px] bg-white/[0.04] p-4 text-left">
+          <section className="mt-5 max-h-48 w-full overflow-y-auto rounded-card bg-fg/[0.04] p-4 text-left">
             <h3 className="text-xs font-medium text-faint">What's new</h3>
             <div className="mt-1.5 space-y-1.5 text-sm leading-relaxed text-muted">
               <Notes text={notes} />
@@ -74,9 +72,9 @@ export function UpdatePrompt({ update, seed, downloadUrl, onClose }: { update: U
         <div aria-live="polite" className="mt-6 w-full">
           {busy ? (
             <>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.06]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined} aria-label="Update progress">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-fg/[0.06]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined} aria-label="Update progress">
                 <div
-                  className="h-full rounded-full bg-accent shadow-[0_0_12px_color-mix(in_oklab,var(--color-accent)_60%,transparent)] transition-[width] duration-300"
+                  className="h-full rounded-full bg-accent-base shadow-[0_0_12px_color-mix(in_oklab,var(--tk-accent)_60%,transparent)] transition-[width] duration-300"
                   style={{ width: phase.at === "installing" ? "100%" : `${pct ?? 8}%` }}
                 />
               </div>

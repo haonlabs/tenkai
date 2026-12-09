@@ -1,3 +1,4 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { BezelPortal } from "./BezelPortal";
@@ -33,7 +34,7 @@ function VirtualCursor() {
       <div
         ref={cursor}
         data-down="false"
-        className="pointer-events-none absolute -left-2 -top-2 z-20 hidden h-4 w-4 rounded-full bg-white shadow-[0_0_0_3px_rgb(76_201_255/0.45)] transition-[scale] duration-150 data-[down=true]:scale-75"
+        className="pointer-events-none absolute -left-2 -top-2 z-20 hidden h-4 w-4 rounded-full bg-fg ring-4 ring-accent/40 transition-[scale] duration-150 data-[down=true]:scale-75"
       />
       {keys.length > 0 && <p className="absolute bottom-4 left-7 font-mono text-[11px] text-faint">keys {keys.join(" ")}</p>}
     </>
@@ -43,7 +44,7 @@ function VirtualCursor() {
 export function PhoneView() {
   const [progress, setProgress] = useState<{ name: string; pct: number } | null>(null);
   const [items, setItems] = useState<string[]>([]);
-  // the phone's glowing edge faces the monitor edge it is calibrated against
+  // the phone's lit edge faces the monitor edge it is calibrated against
   const side = opposite[useEdge()];
 
   useEffect(() => {
@@ -65,22 +66,22 @@ export function PhoneView() {
         <BezelPortal side={side} event="spatial-remote" />
       </div>
       <section className="relative flex h-full flex-col px-7 pt-10">
-        <Face seed="sim-mobile" size={56} mood={progress ? "waiting" : "idle"} />
+        <Face seed="sim-mobile" size={56} mood={progress ? "waiting" : "idle"} self />
         <h1 className="mt-5 font-display text-[28px] font-extrabold leading-none tracking-[-0.035em]">Simulated phone</h1>
         <p className="mt-2 text-sm leading-relaxed text-muted">
-          {items.length === 0 && !progress ? "Push the cursor or drop a file across the glowing edge." : "Received"}
+          {items.length === 0 && !progress ? "Push the cursor or drop a file past the edge." : "Received"}
         </p>
         {progress && (
           <div className="mt-5">
             <p className="truncate text-xs text-muted">{progress.name}</p>
-            <div className="mt-2 h-1 rounded-full bg-white/10">
-              <div className="h-full rounded-full bg-accent transition-[width] duration-150" style={{ width: `${progress.pct * 100}%` }} />
+            <div className="mt-2 h-1 rounded-full bg-fg/10">
+              <div className="h-full rounded-full bg-accent-base transition-[width] duration-150" style={{ width: `${progress.pct * 100}%` }} />
             </div>
           </div>
         )}
         <ul className="mt-4 space-y-2 overflow-y-auto pb-10">
           {items.map((t, i) => (
-            <li key={i} className="rise break-all rounded-2xl bg-raised p-3 text-xs ring-1 ring-line">
+            <li key={i} className="rise break-all rounded-node bg-raised p-3 text-xs ring-1 ring-line">
               {t}
             </li>
           ))}

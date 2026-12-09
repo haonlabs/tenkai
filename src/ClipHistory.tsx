@@ -1,3 +1,4 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -30,7 +31,7 @@ export function ClipHistory() {
     );
 
   return (
-    <section aria-labelledby="clip-title" className="rounded-[24px] bg-raised p-5 ring-1 ring-line">
+    <section aria-labelledby="clip-title" className="rounded-card bg-raised p-5 shadow-card ring-1 ring-line">
       <h2 id="clip-title" className="font-display text-lg font-bold tracking-tight">Recent clipboard</h2>
       {list.length === 0 ? (
         <p className="mt-2 text-sm text-muted">Things you copy show up here.</p>
@@ -39,7 +40,7 @@ export function ClipHistory() {
           {list.map((e) => (
             <li key={e.id}>
               <button
-                className="flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-left ring-1 ring-line transition-colors hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-accent"
+                className="flex w-full items-center gap-3 rounded-node px-3 py-2 text-left ring-1 ring-line transition-colors hover:bg-fg/5 focus-visible:outline-2 focus-visible:outline-accent"
                 onClick={() => restore(e.id)}
               >
                 {e.kind === "image" ? (

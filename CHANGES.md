@@ -149,6 +149,7 @@ night-and-amber palette (original artwork, no LOKA or anime assets).
   (centre dot, solid ring, broken ring, cursor dot) in the `--tk-accent` tokens. Props are unchanged, and the
   mood still rides a status dot plus the one-word title: `happy` closes the boundary like the tray's active
   glyph, `waiting` pulses the cursor dot, `sad` fades to `--tk-faint`, `searching` spreads rings from the centre.
+- The Lingkar rings now mark only this computer: `src/Face.tsx` gains an optional `self` prop (default off) that keeps the screen-with-a-glowing-edge device mark for every other device, and `src/Home.tsx` / `src/Pairing.tsx` pass it where they show this computer.
 
 
 ## S1 — Home: three areas, a visible device panel, one connection check
@@ -180,6 +181,17 @@ night-and-amber palette (original artwork, no LOKA or anime assets).
 - `src/BezelPortal.tsx`: the blocked-reason pill on the edge now reads `--tk-ink`/`--tk-fg` at draw time
   (refreshed on an appearance change) with a hairline, so it stays legible over a light window instead of
   being a fixed dark pill.
+## S4 — Overlays, phone screens and docs
+
+- Moved the remaining hard-coded surfaces onto the Cakrawala tokens: toggles in `src/Sharing.tsx`, transfer and
+  outbox cards, clipboard rows, remote/terminal panels, the update sheet and the Android screens in
+  `src/Mobile.tsx`/`src/PhoneView.tsx` now use `bg-raised`, `bg-fg/…` tracks and hovers, `line` rings, 20 px
+  `card` / 16 px `node` radii, and the calm easing instead of the old spring.
+- Dropped the last mascot-era motion and wording: the update sheet no longer hops, and the phone simulator says
+  "past the edge" instead of LOKA's "glowing edge".
+- Docs: `docs/icon.png` (the file README links to) is now the Tenkai Lingkar app icon, copied from the
+  generated `src-tauri/icons/128x128@2x.png`, and the unreferenced LOKA screenshots and setup images were
+  removed (`docs/screenshots/*`, `docs/og.png`, `docs/android-setup.*`).
 
 ## S3 — Pointer, Control, About and the title bar
 

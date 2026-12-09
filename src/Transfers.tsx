@@ -77,7 +77,7 @@ export function Transfers() {
               .filter(Boolean)
               .join(" · ");
         return (
-          <li key={x.key} className="rounded-2xl border border-white/10 bg-ink/95 p-3.5 shadow-2xl backdrop-blur">
+          <li key={x.key} className="rounded-node border border-line bg-raised/95 p-3.5 shadow-pop backdrop-blur">
             <div className="flex items-center gap-2">
               <p className="min-w-0 flex-1 truncate text-sm font-semibold" title={x.name}>{x.name}</p>
               {x.status === "active" ? (
@@ -96,10 +96,10 @@ export function Transfers() {
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={Math.floor(pct * 100)}
-              className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10"
+              className="mt-2 h-1.5 overflow-hidden rounded-full bg-fg/10"
             >
               <div
-                className={`h-full rounded-full transition-[width] duration-150 ${x.status === "failed" ? "bg-danger" : "bg-accent"}`}
+                className={`h-full rounded-full transition-[width] duration-150 ${x.status === "failed" ? "bg-danger" : "bg-accent-base"}`}
                 style={{ width: `${pct * 100}%` }}
               />
             </div>
