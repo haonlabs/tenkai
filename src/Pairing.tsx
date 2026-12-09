@@ -63,7 +63,7 @@ export function StateBadge({ state, title, dot }: { state: DeviceState; title?: 
   const off = state === "offline";
   if (dot)
     return <span role="img" aria-label={STATE_LABEL[state]} title={title ?? STATE_LABEL[state]} className={`block h-2.5 w-2.5 rounded-full ring-2 ring-raised ${off ? "bg-muted" : "bg-danger"}`} />;
-  return <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${off ? "bg-white/10 text-muted" : "bg-danger/15 text-danger"}`}>{STATE_LABEL[state]}</span>;
+  return <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${off ? "bg-fg/10 text-muted" : "bg-danger/15 text-danger"}`}>{STATE_LABEL[state]}</span>;
 }
 
 /** The selected device's state spelled out: badge, reason + fix, and Wake up when it's offline and wakeable. */
@@ -71,7 +71,7 @@ export function StateNote({ state, alias, os, onWake }: { state: DeviceState; al
   const reason = stateReason(state, alias, os);
   if (!reason) return null;
   return (
-    <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[20px] bg-white/[0.04] p-4 text-sm leading-relaxed">
+    <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-card bg-fg/[0.04] p-4 text-sm leading-relaxed">
       <StateBadge state={state} />
       <p className="min-w-0 flex-1 text-muted">{reason}.</p>
       {state === "offline" && onWake && (
@@ -158,11 +158,11 @@ export function Troubleshoot({ fingerprint, alias }: { fingerprint: string; alia
   );
 }
 
-/** Primary action: a white pill, like the rest of the system. */
+/** Primary action: the inverted pill (fg on ink), which stays legible in both appearances. Calm: colour only, no press bounce. */
 export const primaryButton =
-  "rounded-full bg-fg px-5 py-2.5 text-sm font-semibold text-ink transition-[transform,background-color] duration-200 ease-out hover:bg-white active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50";
+  "rounded-full bg-fg px-5 py-2.5 text-sm font-semibold text-ink transition-colors duration-200 hover:bg-fg/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50";
 export const quietButton =
-  "rounded-full px-4 py-2.5 text-sm font-medium text-muted transition-[color,background-color,transform] duration-200 hover:bg-white/5 hover:text-fg active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-accent";
+  "rounded-full px-4 py-2.5 text-sm font-medium text-muted transition-colors duration-200 hover:bg-fg/5 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent";
 
 /** Accept/decline sheet for an incoming pairing request addressed to this window. */
 export function PairPrompt({ selfSeed }: { selfSeed: string }) {
@@ -187,14 +187,14 @@ export function PairPrompt({ selfSeed }: { selfSeed: string }) {
   const { alias, fingerprint, os } = req.peer.info;
 
   return (
-    <div className="fixed inset-0 z-10 grid place-items-center bg-ink/70 p-5 backdrop-blur-md" style={{ animation: "fade-in 0.2s ease-out" }}>
+    <div className="fixed inset-0 z-10 grid place-items-center bg-ink/70 p-5 backdrop-blur-md" style={{ animation: "fade-in 0.2s var(--ease-calm)" }}>
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="pair-title"
         aria-describedby="pair-body"
-        className="w-full max-w-sm rounded-[28px] bg-raised p-7 text-center ring-1 ring-line"
-        style={{ animation: "sheet-in 0.45s var(--ease-spring)" }}
+        className="w-full max-w-sm rounded-card bg-raised p-7 text-center shadow-pop ring-1 ring-line"
+        style={{ animation: "sheet-in 0.4s var(--ease-calm)" }}
       >
         {/* the two devices look at each other */}
         <div className="flex items-center justify-center gap-3">
@@ -212,7 +212,7 @@ export function PairPrompt({ selfSeed }: { selfSeed: string }) {
         <p id="pair-body" className="mx-auto mt-2 max-w-[30ch] text-sm leading-relaxed text-muted">
           {alias} ({osLabel(os)}, {req.peer.addr}) will be able to use this device's mouse and keyboard and send it files. Pair only if it shows the same code:
         </p>
-        <p className="mt-4 font-display text-[34px] font-bold tabular-nums tracking-[0.06em] text-fg">{req.code}</p>
+        <p className="mt-4 font-display text-[34px] font-bold tabular-nums tracking-[0.06em] text-accent">{req.code}</p>
         <div className="mt-7 flex flex-col gap-1">
           <button onClick={() => answer(true)} className={primaryButton}>
             Pair

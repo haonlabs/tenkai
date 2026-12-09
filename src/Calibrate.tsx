@@ -79,6 +79,9 @@ export function Calibrate({ device, peers, selected, onSelect, onPair, onChange 
       .filter((p) => !device.paired.some((d) => d.fingerprint === p.info.fingerprint) && p.info.proto === device.info.proto)
       .map((p) => ({ fingerprint: p.info.fingerprint, alias: p.info.alias, aspect: p.info.aspectRatio || 16 / 10, peer: p })),
   ];
+  // paired, but no side yet: the guided step below asks for one (motion of the UX note: pairing done → place it)
+  const toPlace = paired.filter((i) => !portals[i.fingerprint]);
+  const guided = toPlace.find((i) => i.fingerprint === selected) ?? toPlace[0];
 
   // fit every screen into the map, with room around them
   const minX = Math.min(...screens.map((s) => s.x));
@@ -193,7 +196,7 @@ export function Calibrate({ device, peers, selected, onSelect, onPair, onChange 
   const selAlias = placed.find((i) => i.fingerprint === sel)?.alias;
 
   return (
-    <section aria-labelledby="cal-title" className="rise mt-12 rounded-[28px] bg-raised p-7 ring-1 ring-line" style={{ "--i": 3 } as React.CSSProperties}>
+    <section aria-labelledby="cal-title" className="rise mt-12 rounded-card bg-raised p-7 shadow-card ring-1 ring-line" style={{ "--i": 3 } as React.CSSProperties}>
       <h2 id="cal-title" className="font-display text-2xl font-bold tracking-[-0.025em]">
         Where your devices sit
       </h2>
@@ -201,12 +204,45 @@ export function Calibrate({ device, peers, selected, onSelect, onPair, onChange 
         Drag each device next to the edge it sits beside on your desk. The other computer puts this one on its matching edge. Drag in a device that isn't paired yet to pair it.
       </p>
 
+      {guided && (
+        <div className="mt-6 rounded-node bg-fg/[0.04] p-5 ring-1 ring-line">
+          <p className="text-xs font-semibold tracking-[0.12em] text-accent uppercase">Paired · place it</p>
+          <h3 id="place-title" className="mt-1 font-display text-xl font-bold tracking-[-0.02em]">
+            Where does {guided.alias} sit?
+          </h3>
+          <p className="mt-1 max-w-[54ch] text-sm leading-relaxed text-muted">
+            Pick the side of your screen it sits beside. Its edge light appears there, and the other device puts this one on the matching side.
+            {toPlace.length > 1 ? ` ${toPlace.length - 1} more to place after this one.` : ""}
+          </p>
+          <div role="group" aria-labelledby="place-title" className="mt-4 flex flex-wrap gap-2">
+            {EDGES.map((e) => {
+              const to = fit(screens, e, others(guided.fingerprint));
+              return (
+                <button
+                  key={e}
+                  disabled={!to}
+                  onClick={() => {
+                    if (!to) return setNote(`No room left on the ${e} edge.`);
+                    apply(guided.fingerprint, to, true);
+                    onSelect(guided.fingerprint);
+                  }}
+                  className="rounded-full bg-fg/[0.05] px-4 py-2 text-sm font-medium capitalize text-muted ring-1 ring-line transition-colors hover:bg-fg/[0.09] hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40"
+                >
+                  {e}
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-3 text-xs text-faint">Or drag it to an edge on the map below.</p>
+        </div>
+      )}
+
       <div ref={box} className="relative mx-auto mt-6 touch-none select-none" style={{ width: (maxX - minX) * k + 2 * PAD, height: (maxY - minY) * k + 2 * PAD }}>
         {screens.map((m, i) => (
           <div
             key={i}
             aria-hidden
-            className="absolute grid place-items-center rounded-[14px] bg-white/[0.05] font-display text-sm font-semibold text-faint ring-1 ring-white/20"
+            className="absolute grid place-items-center rounded-node bg-fg/[0.05] font-display text-sm font-semibold text-faint ring-1 ring-line"
             style={{ left: mx(m.x) + 3, top: my(m.y) + 3, width: m.w * k - 6, height: m.h * k - 6 }}
           >
             {i + 1}
@@ -226,8 +262,8 @@ export function Calibrate({ device, peers, selected, onSelect, onPair, onChange 
             <div key={f} className={moving ? "opacity-30" : ""}>
               <div
                 aria-hidden
-                className={`absolute rounded-full bg-accent transition-opacity ${f === sel ? "shadow-[0_0_10px_2px_color-mix(in_oklab,var(--color-accent)_70%,transparent),0_0_26px_6px_color-mix(in_oklab,var(--color-accent)_30%,transparent)]" : "opacity-50"}`}
-                style={bar}
+                className={`absolute rounded-full transition-opacity ${f === sel ? "" : "opacity-50"}`}
+                style={{ ...bar, background: look.color, boxShadow: f === sel ? `0 0 10px 2px ${look.color}b3, 0 0 26px 6px ${look.color}4d` : undefined }}
               />
               <button
                 {...grab(item)}
@@ -246,7 +282,7 @@ export function Calibrate({ device, peers, selected, onSelect, onPair, onChange 
                 aria-pressed={f === sel}
                 aria-label={`${item.alias}, ${p.edge} edge of screen ${screen}.${setup} Arrow keys slide it along, Delete takes it off.`}
                 title={reason ?? undefined}
-                className={`absolute flex cursor-grab flex-col items-center justify-center gap-1 overflow-hidden rounded-[12px] bg-white/[0.04] ring-1 transition-[background-color,box-shadow] duration-200 hover:bg-white/[0.08] focus-visible:outline-2 focus-visible:outline-accent active:cursor-grabbing ${f === sel ? "ring-accent" : "ring-line"}`}
+                className={`absolute flex cursor-grab flex-col items-center justify-center gap-1 overflow-hidden rounded-node bg-fg/[0.04] ring-1 transition-[background-color,box-shadow] duration-200 hover:bg-fg/[0.07] focus-visible:outline-2 focus-visible:outline-accent active:cursor-grabbing ${f === sel ? "ring-accent" : "ring-line"}`}
                 style={tile}
               >
                 <Face seed={f} size={Math.max(16, Math.min(40, Math.min(tile.width, tile.height) * 0.55))} mood={reason ? "sad" : f === sel ? "happy" : "idle"} />
@@ -267,8 +303,8 @@ export function Calibrate({ device, peers, selected, onSelect, onPair, onChange 
               const { bar, tile } = layout(drag.to, drag.item.aspect);
               return (
                 <div aria-hidden className="pointer-events-none">
-                  <div className="absolute rounded-full bg-accent" style={bar} />
-                  <div className="absolute grid place-items-center rounded-[12px] border border-dashed border-accent bg-white/[0.06]" style={tile}>
+                  <div className="absolute rounded-full" style={{ ...bar, background: look.color }} />
+                  <div className="absolute grid place-items-center rounded-node border border-dashed border-accent bg-fg/[0.06]" style={tile}>
                     <Face seed={drag.item.fingerprint} size={Math.max(16, Math.min(40, Math.min(tile.width, tile.height) * 0.55))} mood="happy" />
                   </div>
                 </div>
@@ -281,9 +317,9 @@ export function Calibrate({ device, peers, selected, onSelect, onPair, onChange 
           ))}
       </div>
 
-      <div ref={tray} className="mt-6 rounded-[20px] border border-dashed border-line px-4 py-3">
+      <div ref={tray} className="mt-6 rounded-card border border-dashed border-line px-4 py-3">
         <p className="text-xs text-muted">
-          {waiting.length ? "Not placed yet: drag one next to a screen, or click it." : "Drag a device here to take it off your screens."}
+          {waiting.length ? "Not placed yet: choose a side above, drag one next to a screen, or click it." : "Drag a device here to take it off your screens."}
         </p>
         {waiting.length > 0 && (
           <ul className="mt-2 flex flex-wrap gap-2">
@@ -298,11 +334,11 @@ export function Calibrate({ device, peers, selected, onSelect, onPair, onChange 
                     else setNote("Every edge is taken: take a device off first.");
                   }}
                   aria-label={item.peer ? `${item.alias}, not paired. Pair it and place it next to your screens.` : `${item.alias}. Place it next to your screens.`}
-                  className={`flex w-24 cursor-grab flex-col items-center gap-1 rounded-[18px] p-2 transition-[background-color,opacity] duration-200 hover:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-accent active:cursor-grabbing ${drag?.item.fingerprint === item.fingerprint && drag.moved ? "opacity-30" : ""}`}
+                  className={`flex w-24 cursor-grab flex-col items-center gap-1 rounded-node p-2 transition-colors duration-200 hover:bg-fg/[0.05] focus-visible:outline-2 focus-visible:outline-accent active:cursor-grabbing ${drag?.item.fingerprint === item.fingerprint && drag.moved ? "opacity-30" : ""}`}
                 >
                   <Face seed={item.fingerprint} size={40} />
                   <span className="w-full truncate text-center text-xs font-semibold">{item.alias}</span>
-                  <span className="text-[11px] text-faint">{item.peer ? "Drag to pair" : "Paired"}</span>
+                  <span className="text-[11px] text-faint">{item.peer ? "Drag to pair" : "Needs a side"}</span>
                 </button>
               </li>
             ))}
@@ -331,7 +367,7 @@ export function Calibrate({ device, peers, selected, onSelect, onPair, onChange 
                     if (to) apply(sel, to, true);
                     else setNote(`No room left on the ${e} edge.`);
                   }}
-                  className={`rounded-full px-3.5 py-1.5 font-medium capitalize transition-[background-color,color,transform] duration-200 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-accent ${selPortal.edge === e ? "bg-fg text-ink" : "bg-white/[0.05] text-muted hover:text-fg"}`}
+                  className={`rounded-full px-3.5 py-1.5 font-medium capitalize transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-accent ${selPortal.edge === e ? "bg-fg text-ink" : "bg-fg/[0.05] text-muted hover:text-fg"}`}
                 >
                   {e}
                 </button>
@@ -361,7 +397,7 @@ export function Calibrate({ device, peers, selected, onSelect, onPair, onChange 
           </>
         )}
 
-        <span id="glow-label" className="text-muted">Glow</span>
+        <span id="glow-label" className="text-muted">Edge light</span>
         <div role="radiogroup" aria-labelledby="glow-label" className="flex flex-wrap items-center gap-2.5">
           {Object.entries(SWATCHES).map(([name, c]) => (
             <button
@@ -370,13 +406,13 @@ export function Calibrate({ device, peers, selected, onSelect, onPair, onChange 
               aria-checked={look.color === c}
               aria-label={name}
               onClick={() => restyle({ color: c })}
-              className={`h-7 w-7 rounded-full transition-[transform,box-shadow] duration-200 ease-[var(--ease-spring)] hover:scale-110 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg ${look.color === c ? "ring-2 ring-fg ring-offset-[3px] ring-offset-raised" : ""}`}
+              className={`h-7 w-7 rounded-full transition-shadow duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg ${look.color === c ? "ring-2 ring-fg ring-offset-[3px] ring-offset-raised" : ""}`}
               style={{ background: c, filter: `drop-shadow(0 0 6px ${c}99)` }}
             />
           ))}
           {/* any colour: the native picker behind a rainbow swatch */}
           <label
-            className={`relative h-7 w-7 cursor-pointer rounded-full bg-[conic-gradient(#ff6fae,#ffb547,#c3f24a,#5ef0b0,#4cc9ff,#a98bff,#ff6fae)] transition-transform duration-200 hover:scale-110 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-fg ${Object.values(SWATCHES).includes(look.color) ? "" : "ring-2 ring-fg ring-offset-[3px] ring-offset-raised"}`}
+            className={`relative h-7 w-7 cursor-pointer rounded-full bg-[conic-gradient(#ff6fae,#ffb547,#c3f24a,#5ef0b0,#4cc9ff,#a98bff,#ff6fae)] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-fg ${Object.values(SWATCHES).includes(look.color) ? "" : "ring-2 ring-fg ring-offset-[3px] ring-offset-raised"}`}
           >
             <input
               type="color"
@@ -422,7 +458,7 @@ export function Calibrate({ device, peers, selected, onSelect, onPair, onChange 
           <span className="w-10 text-right tabular-nums text-muted">{look.width.toFixed(1)}×</span>
         </div>
 
-        <span id="show-label" className="text-muted">Show</span>
+        <span id="show-label" className="text-muted">Visible</span>
         <div role="radiogroup" aria-labelledby="show-label" className="flex flex-wrap gap-1.5">
           {([["Always", false], ["When near", true]] as const).map(([name, hide]) => (
             <button
@@ -430,14 +466,14 @@ export function Calibrate({ device, peers, selected, onSelect, onPair, onChange 
               role="radio"
               aria-checked={look.autoHide === hide}
               onClick={() => restyle({ autoHide: hide })}
-              className={`rounded-full px-3.5 py-1.5 font-medium transition-[background-color,color,transform] duration-200 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-accent ${look.autoHide === hide ? "bg-fg text-ink" : "bg-white/[0.05] text-muted hover:text-fg"}`}
+              className={`rounded-full px-3.5 py-1.5 font-medium transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-accent ${look.autoHide === hide ? "bg-fg text-ink" : "bg-fg/[0.05] text-muted hover:text-fg"}`}
             >
               {name}
             </button>
           ))}
         </div>
 
-        <span id="motion-label" className="text-muted">Crossing</span>
+        <span id="motion-label" className="text-muted">Motion</span>
         <div role="radiogroup" aria-labelledby="motion-label" className="flex flex-wrap gap-1.5">
           {MOTIONS.map((m) => (
             <button
@@ -445,7 +481,7 @@ export function Calibrate({ device, peers, selected, onSelect, onPair, onChange 
               role="radio"
               aria-checked={look.motion === m}
               onClick={() => restyle({ motion: m })}
-              className={`rounded-full px-3.5 py-1.5 font-medium capitalize transition-[background-color,color,transform] duration-200 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-accent ${look.motion === m ? "bg-fg text-ink" : "bg-white/[0.05] text-muted hover:text-fg"}`}
+              className={`rounded-full px-3.5 py-1.5 font-medium capitalize transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-accent ${look.motion === m ? "bg-fg text-ink" : "bg-fg/[0.05] text-muted hover:text-fg"}`}
             >
               {m}
             </button>

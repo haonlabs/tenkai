@@ -166,3 +166,17 @@ night-and-amber palette (original artwork, no LOKA or anime assets).
 - The phone simulator link renders only in dev builds (`import.meta.env.DEV`).
 - Hard-coded `bg-white/…`, arbitrary radii and the old spring/scale motion in this file now use the Cakrawala
   tokens and calm easing; wording drops LOKA phrasing ("glowing edge", "Looking around…").
+## Pairing, placement and the edge overlay — Cakrawala pass (S2)
+
+- `src/Pairing.tsx`: the pairing sheet, status note, badge and the two shared buttons move onto the palette
+  tokens (`rounded-card`, `shadow-pop`, `bg-fg/*` instead of white overlays); the pairing code takes the amber
+  accent and the press-bounce is gone. `primaryButton`/`quietButton` keep their exports, so every screen that
+  reuses them gets the calm pill too. `CursorPrefs` and the invoke()/event contract are untouched.
+- `src/Calibrate.tsx`: after pairing, the map now opens an explicit guided step — "Paired · place it — where
+  does <device> sit?" with one button per side (disabled when that edge is full) that places the device and
+  syncs the other one; it disappears once the device has a side. The tray says "Needs a side" for paired
+  devices, and the rounded tiles/radii follow `rounded-card`/`rounded-node`. Settings rows drop the LOKA
+  wording and bounce ("Edge light", "Visible", "Motion"); the selected edge light uses the user's glow colour.
+- `src/BezelPortal.tsx`: the blocked-reason pill on the edge now reads `--tk-ink`/`--tk-fg` at draw time
+  (refreshed on an appearance change) with a hairline, so it stays legible over a light window instead of
+  being a fixed dark pill.
