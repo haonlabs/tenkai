@@ -1064,7 +1064,13 @@ static PLACED: Mutex<(f64, f64)> = Mutex::new((f64::NAN, f64::NAN));
 
 impl kvm::Sink for EngineSink {
     fn screens(&self) -> Vec<Rect> {
-        self.screens.clone()
+        // live: a monitor plugged in during a driven session must be reachable without waiting for the next one
+        let live = screens(&self.app);
+        if live.is_empty() {
+            self.screens.clone()
+        } else {
+            live
+        }
     }
     fn inject(&mut self, e: Injected) {
         if let Injected::MoveTo { x, y } = e {
@@ -1118,6 +1124,8 @@ fn install_send_to() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // before any monitor query: Windows has to be per-monitor-v2 DPI aware for rects and cursor px to agree
+    platform::init();
     #[cfg(target_os = "windows")]
     {
         let args: Vec<String> = std::env::args().collect();
@@ -2087,31 +2095,69 @@ fn spawn_watchdog(app: AppHandle, state: AppState) {
                 }
                 journal!("screens: {screens:?}");
                 shown = screens.clone();
-                let (moved, lost): (Vec<(String, String, Portal)>, Vec<String>) = {
+                // (alias, fingerprint, portal, the screen it shared an edge with) and the live band
+                let (moved, lost, band): (Vec<(String, String, Portal, Option<Rect>)>, Vec<String>, Option<(String, Portal)>) = {
                     let mut s = state.lock().unwrap();
-                    let moved: Vec<(String, Portal)> = s
-                        .settings
-                        .portals
-                        .iter_mut()
-                        .filter_map(|(fp, p)| {
-                            let refit = platform::refit(p.monitor, &screens);
-                            if let Some(m) = refit {
-                                p.monitor = m;
+                    // a snapshot of every portal, so each one that moves avoids the others
+                    let all: Vec<(String, Portal)> = s.settings.portals.iter().map(|(fp, p)| (fp.clone(), *p)).collect();
+                    let mut moved: Vec<(String, String, Portal, Option<Rect>)> = Vec::new();
+                    for (fp, saved) in &all {
+                        let others: Vec<Portal> = all.iter().filter(|(f, _)| f != fp).map(|(_, p)| *p).collect();
+                        let mut p = *saved;
+                        let refit = platform::refit(p.monitor, &screens);
+                        if let Some(m) = refit {
+                            p.monitor = m;
+                        }
+                        // portals saved before 0.9.6 may sit over the corners
+                        let cut = screens.contains(&p.monitor) && platform::off_corners(&mut p);
+                        // a screen was plugged in beside it: the segment now sits on the border between two
+                        // screens, and moving toward it would enter the other screen instead of the device
+                        let unshared = screens.contains(&p.monitor).then(|| platform::unshare(&screens, p, &others)).flatten();
+                        let (shared, changed) = match unshared {
+                            Some((shared, moved_portal)) => {
+                                p = moved_portal;
+                                (Some(shared), true)
                             }
-                            // portals saved before 0.9.6 may sit over the corners
-                            let cut = screens.contains(&p.monitor) && platform::off_corners(p);
-                            (refit.is_some() || cut).then(|| (fp.clone(), *p))
-                        })
-                        .collect();
+                            None => (None, refit.is_some() || cut),
+                        };
+                        if changed {
+                            moved.push((s.who(fp).0, fp.clone(), p, shared));
+                            s.settings.portals.insert(fp.clone(), p);
+                        }
+                    }
                     if !moved.is_empty() {
                         s.settings.save();
                     }
+                    // the band back to whoever drives this computer follows the screens as they are now: a
+                    // monitor plugged in during a session must still be able to push the cursor home
+                    let mut band = None;
+                    let driven = s.session.as_ref().map(|(fp, _)| fp.clone());
+                    if let Some(fp) = driven {
+                        let alias = s.who(&fp).0;
+                        if let Some((_, b)) = s.session.as_mut() {
+                            let area = kvm::bounds(&screens);
+                            if b.monitor != area {
+                                b.monitor = area;
+                                band = Some((alias, *b));
+                            }
+                        }
+                    }
                     let lost = s.settings.portals.iter().filter(|(_, p)| !screens.contains(&p.monitor)).map(|(fp, _)| s.who(fp).0).collect();
-                    (moved.into_iter().map(|(fp, p)| (s.who(&fp).0, fp, p)).collect(), lost)
+                    (moved, lost, band)
                 };
-                for (alias, fp, p) in &moved {
-                    journal!("portal to {alias} moved: now {:?} {:.2}–{:.2}", p.monitor, p.start, p.end);
+                for (alias, fp, p, shared) in &moved {
+                    match shared {
+                        Some(n) if n != &p.monitor => {
+                            let n = screens.iter().position(|s| s == n).map_or(1, |i| i + 1);
+                            journal!("portal to {alias} moved off the edge shared with screen {n}: now {:?} {:.2}–{:.2}", p.monitor, p.start, p.end);
+                        }
+                        _ => journal!("portal to {alias} moved: now {:?} {:.2}–{:.2}", p.monitor, p.start, p.end),
+                    }
                     let _ = place_overlay(&app, &portal_label(fp), p);
+                }
+                if let Some((alias, b)) = &band {
+                    journal!("the way back to {alias} now covers {:?}", b.monitor);
+                    let _ = place_overlay(&app, BAND, b);
                 }
                 for alias in lost {
                     journal!("portal to {alias} is on a screen that isn't there now: it works again once that screen is back, or place it again");

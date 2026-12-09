@@ -29,3 +29,19 @@ comments) and generated lock files.
   `scripts/release.mjs`, and retargeted `codemagic.yaml` to build an unsigned universal `.app`/`.dmg` only.
 - Not touched in this piece: network protocol logic, `platform/windows.rs` logic (except comments),
   `kvm.rs` scroll code, and `platform/macos.rs` logic (string edits only).
+
+## P2 — Windows dual-monitor cursor
+
+- **Root cause A:** Windows injection now moves the cursor with `SetCursorPos` in physical pixels (the same space
+  as tao's monitor rects and `GetCursorPos`) plus one tagged zero relative `SendInput` hover, instead of absolute
+  virtual-desktop `SendInput`, which landed short on mixed-DPI multi-monitor desktops. The process is made
+  per-monitor-v2 DPI aware before the first monitor query, and the first move of each driven session journals
+  where Windows actually put the cursor: `platform/windows.rs`, `platform/mod.rs`, `lib.rs` (`platform::init()`
+  at the top of `run()`), `Cargo.toml` (`Win32_UI_HiDpi`).
+- **Root cause B:** on a screen change, a portal whose segment now sits on the border between two monitors is
+  moved off it (to the outer edge, or wherever `fit` has room) and journaled. Unit test
+  `portal_moves_off_an_edge_shared_with_a_new_screen`: `platform/mod.rs`, `lib.rs` screen-change handler.
+- **Hot-plug during a driven session:** the receiving side re-reads its screens every session beat and follows
+  the new bounding box (`kvm.rs` `Receiver::resize`), and the "way back" band follows the live screens too
+  (`lib.rs`), so a session that started before monitor 2 was plugged in can enter it and return.
+- **Needs real hardware:** a Mac and a two-monitor Windows PC (ideally mixed scaling) to confirm the fix.

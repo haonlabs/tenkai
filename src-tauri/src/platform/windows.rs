@@ -4,7 +4,7 @@ use std::{
     mem::{size_of, zeroed},
     ptr::{null, null_mut},
     sync::{
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         Mutex,
     },
 };
@@ -17,19 +17,19 @@ use windows_sys::Win32::{
         Accessibility::MOUSEKEYS,
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, GetKeyState, GetKeyboardLayout, MapVirtualKeyExW, SendInput, ToUnicodeEx, VkKeyScanExW, INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
-            KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, MAPVK_VSC_TO_VK_EX, MOUSEEVENTF_ABSOLUTE,
+            KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, MAPVK_VSC_TO_VK_EX,
             MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
-            MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP,
+            MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP,
             VK_CAPITAL, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_MENU, VK_SCROLL, VK_SHIFT, VK_SPACE,
         },
+        HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
         WindowsAndMessaging::{
             CallNextHookEx, CreateCursor, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
             GetWindowThreadProcessId, PeekMessageW,
             PostThreadMessageW, SetCursorPos, SetSystemCursor, SetTimer, SetWindowLongPtrW, SetWindowsHookExW, SystemParametersInfoW,
             UnhookWindowsHookEx, GWL_EXSTYLE, MKF_AVAILABLE, MKF_MOUSEKEYSON, SM_MOUSEPRESENT, SPIF_SENDCHANGE, SPI_GETMOUSEKEYS,
             SPI_SETCURSORS, SPI_SETMOUSEKEYS,
-            HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, SM_CXVIRTUALSCREEN,
-            SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
+            HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
             WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
             WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER, WM_USER, WM_XBUTTONDOWN, WM_XBUTTONUP,
             WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
@@ -39,6 +39,19 @@ use windows_sys::Win32::{
 
 /// Marks events we inject so our own hooks let them through.
 const TAG: usize = 0x4C4F_4B41; // original four-byte tag, kept so injected events stay recognisable
+
+/// Fixed per-monitor-v2 DPI awareness before the first monitor/cursor query: tao's monitor rects, `GetCursorPos`
+/// and `SetCursorPos` only agree in physical pixels when the process says which space it is in. Already set
+/// (tao, or the manifest) is fine: Windows refuses and changes nothing.
+pub fn init_dpi() {
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
+/// First `MoveTo` of a driven session: log where Windows actually put the cursor, so a coordinate-space
+/// mismatch (mixed DPI, virtual desktop) shows up in the journal.
+static FIRST_MOVE: AtomicBool = AtomicBool::new(true);
 
 /// Every injected key goes out one at a time from this thread. The Windows 11 Notepad (WinUI) reads the modifier
 /// state late: Shift sent in the same burst as its letter is lost, and fast VK_PACKETs garble (12-15 ms per event
@@ -336,11 +349,27 @@ impl SpatialPlatformEngine for WindowsEngine {
                     mi.dwExtraInfo = TAG;
                     match event {
                         Injected::MoveTo { x, y } => {
-                            let (vx, vy) = (GetSystemMetrics(SM_XVIRTUALSCREEN) as f64, GetSystemMetrics(SM_YVIRTUALSCREEN) as f64);
-                            let (vw, vh) = (GetSystemMetrics(SM_CXVIRTUALSCREEN) as f64, GetSystemMetrics(SM_CYVIRTUALSCREEN) as f64);
-                            mi.dx = ((x - vx) * 65535.0 / (vw - 1.0)).round() as i32;
-                            mi.dy = ((y - vy) * 65535.0 / (vh - 1.0)).round() as i32;
-                            mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+                            // physical px, the same space as tao's monitor rects and GetCursorPos. Absolute
+                            // SendInput normalised against the virtual desktop landed short (or back on the
+                            // primary) when the monitors scale differently; SetCursorPos has no second space.
+                            let (ix, iy) = (x.round() as i32, y.round() as i32);
+                            unsafe {
+                                SetCursorPos(ix, iy);
+                            }
+                            // one zero relative move so the window under the cursor gets a WM_MOUSEMOVE
+                            mi.dx = 0;
+                            mi.dy = 0;
+                            mi.dwFlags = MOUSEEVENTF_MOVE;
+                            send(&input);
+                            if FIRST_MOVE.swap(false, Ordering::SeqCst) {
+                                let mut p = POINT { x: 0, y: 0 };
+                                if unsafe { GetCursorPos(&mut p) } != 0 {
+                                    journal!("injected move to ({ix}, {iy}); cursor landed at ({}, {})", p.x, p.y);
+                                } else {
+                                    journal!("injected move to ({ix}, {iy}); GetCursorPos failed");
+                                }
+                            }
+                            return;
                         }
                         Injected::Button { button, down } => {
                             let (flags, data) = match (button, down) {
@@ -380,6 +409,9 @@ impl SpatialPlatformEngine for WindowsEngine {
     }
 
     fn show_cursor(&self, on: bool) {
+        if on {
+            FIRST_MOVE.store(true, Ordering::SeqCst);
+        }
         let mut saved = MOUSE_KEYS.lock().unwrap();
         let set = |mk: &mut MOUSEKEYS| unsafe { SystemParametersInfoW(SPI_SETMOUSEKEYS, mk.cbSize, (mk as *mut MOUSEKEYS).cast(), SPIF_SENDCHANGE) };
         if !on {
