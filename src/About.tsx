@@ -149,7 +149,7 @@ export function About({ update, seed, os, onClose, onUpdate, downloadUrl, extra 
         style={{ animation: "sheet-in 0.45s var(--ease-calm)" }}
       >
         <header className="flex items-center gap-4 px-7 pt-7">
-          <Face seed={seed} size={52} mood={update.available ? "waiting" : "happy"} />
+          <Face seed={seed} size={52} mood={update.available ? "waiting" : "happy"} self />
           <div className="min-w-0 flex-1">
             <h2 id="about-title" className="font-display text-[26px] font-bold leading-tight tracking-[-0.025em]">
               Tenkai

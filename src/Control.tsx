@@ -273,7 +273,7 @@ function Body({ title, text, face, children }: { title: string; text: string; fa
       {face && (
         <div className="mb-6 flex gap-4" aria-hidden>
           <Face seed="computer" size={56} look="right" mood="happy" />
-          <Face seed="phone" size={56} look="left" mood="happy" />
+          <Face seed="phone" size={56} look="left" mood="happy" self />
         </div>
       )}
       <h1 className="font-display text-[30px] font-extrabold leading-[1.05] tracking-[-0.035em]">{title}</h1>

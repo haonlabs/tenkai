@@ -69,7 +69,7 @@ export function Pointer({ initial, mac }: { initial: CursorPrefs; mac: boolean }
           <span
             className={`relative h-6 w-10 shrink-0 rounded-full transition-colors duration-200 group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-accent ${p.smoothScroll ? "bg-accent" : "bg-fg/15"}`}
           >
-            <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-fg transition-[left] duration-200 ease-[var(--ease-calm)] ${p.smoothScroll ? "left-[18px]" : "left-0.5"}`} />
+            <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-(--tk-knob) shadow-(--tk-knob-ring) transition-[left] duration-200 ease-[var(--ease-calm)] ${p.smoothScroll ? "left-[18px]" : "left-0.5"}`} />
           </span>
           <span id="smooth-text" className="text-fg">Scroll in small steps</span>
         </button>
@@ -105,7 +105,7 @@ export function Pointer({ initial, mac }: { initial: CursorPrefs; mac: boolean }
           <span
             className={`relative h-6 w-10 shrink-0 rounded-full transition-colors duration-200 group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-accent ${p.swapCtrlCmd ? "bg-accent" : "bg-fg/15"}`}
           >
-            <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-fg transition-[left] duration-200 ease-[var(--ease-calm)] ${p.swapCtrlCmd ? "left-[18px]" : "left-0.5"}`} />
+            <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-(--tk-knob) shadow-(--tk-knob-ring) transition-[left] duration-200 ease-[var(--ease-calm)] ${p.swapCtrlCmd ? "left-[18px]" : "left-0.5"}`} />
           </span>
           <span id="swap-text" className="text-fg">
             {mac ? "⌘ acts as Ctrl on a PC" : "Ctrl acts as ⌘ on a Mac"}

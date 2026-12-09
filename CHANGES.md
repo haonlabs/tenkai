@@ -201,6 +201,10 @@ night-and-amber palette (original artwork, no LOKA or anime assets).
   read correctly. The scroll-speed slider and the smooth-scroll switch keep working unchanged.
 - Dropped the last bouncy motion and LOKA wording: the Pointer heading is now "Pointer and scrolling" and
   the switches/sheet use `--ease-calm` instead of `--ease-spring`.
+- The smooth and shortcut switches take the `--tk-knob` token and its ring, so the knob stays visible on
+  the off track in light mode instead of vanishing into a white overlay.
+- `About` and the phone's `Control` legend pass `self` to `Face`, so this device shows the Lingkar rings;
+  the other computer in the Control legend keeps the Cakrawala device mark.
 - Native window background is now transparent in `tauri.conf.json` / `tauri.macos.conf.json` (was a
   hard-coded `#05060c`), so a light window shows no dark fringe; the page paints `--tk-ink` in both
   appearances.
