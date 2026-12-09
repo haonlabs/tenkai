@@ -6,6 +6,15 @@ Tenkai is a modified version of [LOKA](https://github.com/fanrsd/LOKA) 0.9.9 by 
 Files changed by Tenkai carry a "Modified for Tenkai (2026)" header, except JSON files (which cannot hold
 comments) and generated lock files.
 
+## Unreleased
+
+- **Fix**: while a Mac drove another computer, its own cursor could come back (two cursors, clicks still went
+  to the other computer). The hide is now re-asserted a few times a second while a session runs, because
+  macOS/another app redraws the cursor on app switches, Dock, notifications and Mission Control
+  (`SetsCursorInBackground` is set on the main and capture connections too). `CGDisplayHideCursor`/`ShowCursor`
+  are counted: an unbalanced extra show made the next session's single hide a no-op. Hides and shows are now
+  balanced one-for-one, so returning to the Mac shows the cursor exactly once.
+
 ## 0.9.11 — Safer updates and old-data cleanup
 
 - **Release pipeline hardening**: repository permissions are read-only except in the job that publishes the

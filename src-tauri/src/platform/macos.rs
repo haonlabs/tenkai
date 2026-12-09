@@ -5,7 +5,7 @@ use std::{
     ffi::c_void,
     ptr::{null, null_mut},
     sync::{
-        atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
+        atomic::{AtomicPtr, AtomicU32, Ordering},
         Mutex,
     },
     time::{Duration, Instant},
@@ -228,29 +228,94 @@ struct Capture {
 static CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
 static TAP: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static RUN_LOOP: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
-/// CGDisplayHide/ShowCursor are counted; keep them balanced.
-static HIDDEN: AtomicBool = AtomicBool::new(false);
+/// Our share of CoreGraphics' per-display hide count. `want` is the shared state (capture parked the cursor),
+/// `owned` how many hides we still have to give back. One show per hide, never more: an extra show drives the
+/// count negative, and then the *next* session's single hide does nothing — the Mac cursor shows up again on a
+/// Mac that is already driving another machine (two cursors).
+#[derive(Default)]
+struct Hides {
+    want: bool,
+    owned: u32,
+}
+
+impl Hides {
+    /// Hide only when CoreGraphics still draws it: hiding an already hidden cursor stacks a count we cannot see.
+    fn hide(&mut self, visible: bool) -> bool {
+        if !visible {
+            return false;
+        }
+        self.owned = self.owned.saturating_add(1);
+        true
+    }
+    /// Start capture: idempotent. A second start must not hide twice.
+    fn want_hidden(&mut self, visible: bool) -> bool {
+        if self.want {
+            return false;
+        }
+        self.want = true;
+        self.hide(visible)
+    }
+    /// Something drew the cursor again while we are still driving.
+    fn reassert(&mut self, visible: bool) -> bool {
+        self.want && self.hide(visible)
+    }
+    /// Give back what we hid: show once, then re-check, so we stop the moment it is drawn again. Showing `owned`
+    /// times blind would overshoot whenever the system already spent one of our hides (a negative count makes the
+    /// next session's single hide a no-op). Returns how many shows were issued.
+    fn want_visible(&mut self, mut visible: impl FnMut() -> bool, mut show: impl FnMut()) -> u32 {
+        self.want = false;
+        let mut left = std::mem::take(&mut self.owned);
+        let mut n = 0;
+        while left > 0 && !visible() {
+            show();
+            left -= 1;
+            n += 1;
+        }
+        n
+    }
+}
+
+static HIDES: Mutex<Hides> = Mutex::new(Hides { want: false, owned: 0 });
+/// Throttles the re-assert to a few times a second, not once per mouse event.
+static REHIDE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// `SetsCursorInBackground`. Without it macOS draws the cursor again the moment another app or the system shows
+/// one (app switch, Dock, notification, Mission Control), so a background app's hide is undone. Synergy/Barrier
+/// set the same private connection property; it is per connection, hence the main thread at startup and again
+/// from whichever thread hides.
+fn allow_background_hide() {
+    unsafe {
+        let key = CFStringCreateWithCString(null(), c"SetsCursorInBackground".as_ptr(), 0x0800_0100);
+        if key.is_null() {
+            return;
+        }
+        let cid = _CGSDefaultConnection();
+        CGSSetConnectionProperty(cid, cid, key, kCFBooleanTrue);
+        CFRelease(key);
+    }
+}
+
+fn hide_now() {
+    allow_background_hide();
+    unsafe { CGDisplayHideCursor(CGMainDisplayID()) };
+}
 
 fn set_cursor_hidden(hide: bool) {
-    if HIDDEN.swap(hide, Ordering::SeqCst) == hide {
-        return;
-    }
-    unsafe {
-        if hide {
-            let key = CFStringCreateWithCString(null(), c"SetsCursorInBackground".as_ptr(), 0x0800_0100);
-            let cid = _CGSDefaultConnection();
-            CGSSetConnectionProperty(cid, cid, key, kCFBooleanTrue);
-            CFRelease(key);
-            CGDisplayHideCursor(CGMainDisplayID());
-        } else {
-            CGDisplayShowCursor(CGMainDisplayID());
+    let mut st = HIDES.lock().unwrap();
+    if hide {
+        if st.want_hidden(cursor_visible()) {
+            hide_now();
         }
+    } else {
+        st.want_visible(cursor_visible, || unsafe {
+            CGDisplayShowCursor(CGMainDisplayID());
+        });
     }
 }
 
 /// Is the cursor hidden by us (capture parked it), rather than by the app in front (a video, a game)?
 pub(crate) fn cursor_hidden() -> bool {
-    HIDDEN.load(Ordering::SeqCst)
+    HIDES.lock().unwrap().want
 }
 
 /// Is CoreGraphics drawing the cursor right now?
@@ -258,10 +323,29 @@ pub(crate) fn cursor_visible() -> bool {
     unsafe { CGCursorIsVisible() }
 }
 
-/// Show the cursor until CoreGraphics agrees (capped). `CGDisplayShowCursor` only decrements a count and can
-/// return while the cursor is still invisible, so after a session ends we verify and retry instead of assuming.
+/// While a session runs the system or another app can draw the cursor again (app switch, Dock, notification,
+/// Mission Control). Put our hide back; throttled, as this is cheap but not free.
+fn keep_cursor_hidden() {
+    if !cursor_hidden() {
+        return; // not driving: the tracker polls this 60x a second
+    }
+    let now = Instant::now();
+    let mut next = REHIDE.lock().unwrap();
+    if next.is_some_and(|t| t > now) {
+        return;
+    }
+    *next = Some(now + Duration::from_millis(200));
+    drop(next);
+    let mut st = HIDES.lock().unwrap();
+    if st.reassert(cursor_visible()) {
+        hide_now();
+    }
+}
+
+/// Give the cursor back: exactly the hides we made, and none once CoreGraphics draws it again. `false` means
+/// something else still hides it (a video, a game) — not ours to fight.
 pub(crate) fn ensure_cursor_visible() -> bool {
-    HIDDEN.store(false, Ordering::SeqCst);
+    set_cursor_hidden(false);
     let until = Instant::now() + Duration::from_millis(500);
     loop {
         if cursor_visible() {
@@ -270,7 +354,6 @@ pub(crate) fn ensure_cursor_visible() -> bool {
         if Instant::now() >= until {
             return false;
         }
-        unsafe { CGDisplayShowCursor(CGMainDisplayID()) };
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -288,8 +371,7 @@ fn release() {
         }
         CGAssociateMouseAndMouseCursorPosition(1);
     }
-    set_cursor_hidden(false);
-    // the user must get the cursor back even if CGDisplayShowCursor's count was off
+    // the user must get the cursor back, balanced with the hides capture made
     journal!("capture stopped, cursor visible: {}", ensure_cursor_visible());
 }
 
@@ -349,10 +431,14 @@ impl SpatialPlatformEngine for MacEngine {
                 | NSWindowCollectionBehavior::IgnoresCycle,
         );
         ask_accessibility(); // runs once at launch, main thread
+        allow_background_hide(); // main thread's connection: capture hides from its own thread too
         window.set_ignore_cursor_events(true)
     }
 
     fn cursor(&self) -> Option<CursorSample> {
+        // the tracker polls this ~60x a second, including while another machine has the mouse: the cheapest
+        // moment to put back a hide the system or another app undid
+        keep_cursor_hidden();
         unsafe {
             let ev = CGEventCreate(null());
             if ev.is_null() {
@@ -734,5 +820,74 @@ mod tests {
     #[test]
     fn a_trackpad_keeps_the_fraction() {
         assert_eq!(scroll_delta(true, (0.0, 0.25), (0, 0)), (0.0, 30.0));
+    }
+
+    /// Two cursors come from an imbalanced hide count: one hide, one show, and never a show the count cannot pay.
+    #[test]
+    fn hides_and_shows_stay_balanced() {
+        use std::cell::Cell;
+        let mut h = Hides::default();
+        // fake CoreGraphics: a show decrements the count and draws the cursor when it reaches zero
+        let (visible, count, shown) = (Cell::new(true), Cell::new(0u32), Cell::new(0u32));
+        assert!(h.want_hidden(visible.get()), "the first capture hides while it is drawn");
+        count.set(count.get() + 1);
+        visible.set(false);
+        assert!(!h.want_hidden(visible.get()), "a second start must not hide twice");
+        assert_eq!((h.want, h.owned), (true, 1));
+        // the system draws it again and our count stays at 1: re-hide, now owed two shows
+        visible.set(true);
+        assert!(h.reassert(visible.get()));
+        count.set(count.get() + 1);
+        visible.set(false);
+        assert!(!h.reassert(visible.get()), "still hidden by us: nothing to redo");
+        assert_eq!((h.owned, count.get()), (2, 2));
+        // give back: show, re-check, show again; stop as soon as it is drawn (the second show reaches zero)
+        let shows = h.want_visible(
+            || visible.get(),
+            || {
+                count.set(count.get() - 1);
+                visible.set(count.get() == 0);
+                shown.set(shown.get() + 1);
+            },
+        );
+        assert_eq!((shows, shown.get(), count.get()), (2, 2, 0), "never a third show past zero");
+        assert_eq!((h.want, h.owned), (false, 0));
+    }
+
+    /// The count is one but we owe two (the system spent a hide): show once, see it drawn, stop. Showing twice
+    /// would leave the count at -1, and the next session's single hide would then do nothing — duplicate cursor.
+    #[test]
+    fn a_spent_hide_is_not_shown_twice() {
+        use std::cell::Cell;
+        let mut h = Hides { want: true, owned: 2 };
+        let (visible, count, shown) = (Cell::new(false), Cell::new(1u32), Cell::new(0u32));
+        let shows = h.want_visible(
+            || visible.get(),
+            || {
+                count.set(count.get() - 1);
+                visible.set(count.get() == 0);
+                shown.set(shown.get() + 1);
+            },
+        );
+        assert_eq!((shows, shown.get(), count.get(), visible.get()), (1, 1, 0, true));
+    }
+
+    /// An already hidden cursor (a video, a game) is not ours to hide, and showing it is not ours either.
+    #[test]
+    fn someone_elses_hide_is_left_alone() {
+        use std::cell::Cell;
+        let mut h = Hides::default();
+        let (visible, count, shown) = (Cell::new(false), Cell::new(1u32), Cell::new(0u32));
+        assert!(!h.want_hidden(visible.get()), "already invisible: no hide of ours");
+        assert_eq!(h.owned, 0);
+        let shows = h.want_visible(
+            || visible.get(),
+            || {
+                count.set(count.get() - 1);
+                visible.set(count.get() == 0);
+                shown.set(shown.get() + 1);
+            },
+        );
+        assert_eq!((shows, shown.get(), count.get()), (0, 0, 1), "not ours to give back");
     }
 }
