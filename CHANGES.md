@@ -180,3 +180,14 @@ night-and-amber palette (original artwork, no LOKA or anime assets).
 - `src/BezelPortal.tsx`: the blocked-reason pill on the edge now reads `--tk-ink`/`--tk-fg` at draw time
   (refreshed on an appearance change) with a hairline, so it stays legible over a light window instead of
   being a fixed dark pill.
+## S4 — Overlays, phone screens and docs
+
+- Moved the remaining hard-coded surfaces onto the Cakrawala tokens: toggles in `src/Sharing.tsx`, transfer and
+  outbox cards, clipboard rows, remote/terminal panels, the update sheet and the Android screens in
+  `src/Mobile.tsx`/`src/PhoneView.tsx` now use `bg-raised`, `bg-fg/…` tracks and hovers, `line` rings, 20 px
+  `card` / 16 px `node` radii, and the calm easing instead of the old spring.
+- Dropped the last mascot-era motion and wording: the update sheet no longer hops, and the phone simulator says
+  "past the edge" instead of LOKA's "glowing edge".
+- Docs: `docs/icon.png` (the file README links to) is now the Tenkai Lingkar app icon, copied from the
+  generated `src-tauri/icons/128x128@2x.png`, and the unreferenced LOKA screenshots and setup images were
+  removed (`docs/screenshots/*`, `docs/og.png`, `docs/android-setup.*`).

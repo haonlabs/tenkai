@@ -2,7 +2,7 @@
 
 <div align="center">
 
-<img src="docs/icon.png" width="96" alt="Ikon Tenkai: kursor berwajah di samping tepi layar yang menyala">
+<img src="docs/icon.png" width="96" alt="Ikon Tenkai: cincin Lingkar berwarna amber di atas langit malam">
 
 # Tenkai
 
