@@ -150,3 +150,19 @@ night-and-amber palette (original artwork, no LOKA or anime assets).
   mood still rides a status dot plus the one-word title: `happy` closes the boundary like the tray's active
   glyph, `waiting` pulses the cursor dot, `sad` fades to `--tk-faint`, `searching` spreads rings from the centre.
 
+
+## S1 — Home: three areas, a visible device panel, one connection check
+
+- Split `src/Home.tsx` into three labelled areas: **Devices** (device list, action panel, screen layout),
+  **Feel** (pointer preferences and the selected device's remote toggles) and **Sharing** (shared services,
+  clipboard history, transfers).
+- Every device tile now shows a one-word status (Paired, Waiting, Needs setup, Offline, Declined, …) with a
+  colour dot, so the state no longer depends on the mascot's expression.
+- Selecting a device opens a visible panel with **Control**, **Send files…**, **Take off screens**, **Wake up**
+  and **Unpair**; the same actions still work in the right-click menu.
+- The two diagnostic buttons became one **Check connection** that runs both the QUIC probes and the portal
+  walk, and lists only the checks that failed.
+- Add-by-IP is behind a "Not showing up?" disclosure under the device list.
+- The phone simulator link renders only in dev builds (`import.meta.env.DEV`).
+- Hard-coded `bg-white/…`, arbitrary radii and the old spring/scale motion in this file now use the Cakrawala
+  tokens and calm easing; wording drops LOKA phrasing ("glowing edge", "Looking around…").
