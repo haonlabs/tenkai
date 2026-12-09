@@ -119,11 +119,11 @@ pub fn legacy_data_dir(new_dir: &Path) -> PathBuf {
     new_dir.parent().map(|p| p.join(LEGACY_APP_ID)).unwrap_or_else(|| PathBuf::from(LEGACY_APP_ID))
 }
 
-/// Every folder the old identifier left behind on this platform. Derived from `new_dir` (not the
-/// environment) so a test's sandbox never points at the real profile.
-fn legacy_dirs(new_dir: &Path) -> Vec<PathBuf> {
-    let Some(base) = new_dir.parent() else { return vec![PathBuf::from(LEGACY_APP_ID)] };
-    let mut dirs = vec![base.join(LEGACY_APP_ID)];
+/// Disposable old folders: caches and WebView2 data. Nothing here holds the device identity, so
+/// they may be deleted even after a failed migration let the new folder create a fresh identity.
+fn legacy_cache_dirs(new_dir: &Path) -> Vec<PathBuf> {
+    let Some(base) = new_dir.parent() else { return Vec::new() };
+    let mut dirs = Vec::new();
     #[cfg(target_os = "macos")]
     if let Some(library) = base.parent() {
         dirs.push(library.join("Caches").join(LEGACY_APP_ID));
@@ -141,14 +141,15 @@ fn legacy_dirs(new_dir: &Path) -> Vec<PathBuf> {
 
 /// One-time, atomic copy of the old identifier's data folder when the new one does not exist yet
 /// (desktop and headless). The folder is copied into `<new>.migrating` (a stale one is dropped) and
-/// then renamed into place, so an interrupted copy never leaves a half-filled new folder. On success
-/// the old folders are deleted; they are kept when the new folder has no `identity.key` (nothing was
-/// carried over). Best effort and never panics; the returned lines go to the app journal once open.
+/// then renamed into place, so an interrupted copy never leaves a half-filled new folder. The old
+/// folders are deleted on a later launch, never in the run that just migrated: if the copy was
+/// only half-read, this run's fresh identity must not make the old (only) identity disposable.
+/// Best effort and never panics; the returned lines go to the app journal once it is open.
 pub fn migrate_data_dir(new_dir: &Path) -> Vec<String> {
     let mut log = Vec::new();
     let old = legacy_data_dir(new_dir);
     if new_dir.exists() {
-        // 0.9.10+ install: the new folder is in use, still clean up what the old identifier left.
+        // 0.9.10+ install, or a later launch after a migration: settle the old folders now.
         cleanup_legacy(new_dir, &mut log);
         return log;
     }
@@ -174,7 +175,6 @@ pub fn migrate_data_dir(new_dir: &Path) -> Vec<String> {
         return log;
     }
     log.push(format!("copied old data from {} to {}", old.display(), new_dir.display()));
-    cleanup_legacy(new_dir, &mut log);
     log
 }
 
@@ -185,24 +185,53 @@ fn staging_dir(new_dir: &Path) -> PathBuf {
     new_dir.with_file_name(name)
 }
 
-/// Deletes the old identifier's folders, only once the new folder holds the device identity.
+/// Deletes what the old identifier left behind, but only on a launch where the new folder already
+/// exists (never the run that just copied). The primary folder holds the pairing identity: delete it
+/// only when it has no identity, or its `identity.key` bytes equal the new folder's. Cache folders
+/// carry no identity and may always go.
 fn cleanup_legacy(new_dir: &Path, log: &mut Vec<String>) {
-    let dirs = legacy_dirs(new_dir);
-    if !new_dir.join("identity.key").is_file() {
-        // The old folder may be the only copy of the identity: keep it.
-        if let Some(dir) = dirs.iter().find(|d| d.exists()) {
-            log.push(format!("kept old data {}: {} has no identity.key", dir.display(), new_dir.display()));
+    let old = legacy_data_dir(new_dir);
+    let new_identity = new_dir.join("identity.key");
+    if old.exists() {
+        if same_path(&old, new_dir) {
+            log.push(format!("kept old data {}: it is the new data folder", old.display()));
+        } else if identity_is_disposable(&old, &new_identity) {
+            remove_dir(&old, log);
+        } else {
+            log.push(format!("kept old data {}: its identity.key differs from {}", old.display(), new_identity.display()));
         }
-        return;
     }
-    for dir in dirs {
-        if !dir.exists() {
-            continue;
+    for dir in legacy_cache_dirs(new_dir) {
+        if dir.exists() && !same_path(&dir, new_dir) {
+            remove_dir(&dir, log);
         }
-        match std::fs::remove_dir_all(&dir) {
-            Ok(()) => log.push(format!("removed old data folder {}", dir.display())),
-            Err(e) => log.push(format!("could not remove old data folder {}: {e}", dir.display())),
-        }
+    }
+}
+
+/// True when the old primary folder has no identity, or the same identity bytes as the new folder.
+fn identity_is_disposable(old_dir: &Path, new_identity: &Path) -> bool {
+    let old_identity = old_dir.join("identity.key");
+    if !old_identity.is_file() {
+        return true;
+    }
+    match (std::fs::read(&old_identity), std::fs::read(new_identity)) {
+        (Ok(old), Ok(new)) => old == new,
+        _ => false, // unreadable or missing new identity: the old folder may be the only copy
+    }
+}
+
+/// A path that resolves to the new folder (e.g. via a symlink) is never deleted.
+fn same_path(path: &Path, new_dir: &Path) -> bool {
+    match (path.canonicalize(), new_dir.canonicalize()) {
+        (Ok(path), Ok(new)) => path == new,
+        _ => false,
+    }
+}
+
+fn remove_dir(dir: &Path, log: &mut Vec<String>) {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => log.push(format!("removed old data folder {}", dir.display())),
+        Err(e) => log.push(format!("could not remove old data folder {}: {e}", dir.display())),
     }
 }
 
@@ -294,12 +323,20 @@ mod tests {
         assert_eq!(std::fs::read(new.join("settings.json")).unwrap(), b"old");
         assert_eq!(std::fs::read(new.join("identity.key")).unwrap(), b"key");
         assert!(new.join("logs/tenkai.log").exists(), "subfolders come along");
-        assert!(!old.exists(), "the old folder goes once the identity is in place: {log:?}");
+        assert!(old.exists(), "the run that migrated never deletes the old folder: {log:?}");
 
-        // A second start never overwrites what the new install has written.
+        // A second start never overwrites what the new install has written, and now the old
+        // folders (same identity bytes) can go.
         std::fs::write(new.join("settings.json"), b"new").unwrap();
-        migrate_data_dir(&new);
+        let log = migrate_data_dir(&new);
         assert_eq!(std::fs::read(new.join("settings.json")).unwrap(), b"new");
+        assert!(!old.exists(), "the old folder goes on a later launch: {log:?}");
+        #[cfg(target_os = "macos")]
+        {
+            let library = new.parent().unwrap().parent().unwrap();
+            assert!(!library.join("Caches").join(LEGACY_APP_ID).exists(), "old caches go");
+            assert!(!library.join("WebKit").join(LEGACY_APP_ID).exists(), "old WebKit data goes");
+        }
 
         std::fs::remove_dir_all(&root).ok();
     }
@@ -316,6 +353,50 @@ mod tests {
         let log = migrate_data_dir(&new);
         assert!(old.join("identity.key").exists(), "never delete the only identity: {log:?}");
         assert_eq!(std::fs::read(new.join("settings.json")).unwrap(), b"new");
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_different_identity_keeps_the_old_folder_but_not_its_caches() {
+        let (root, new) = sandbox();
+        let old = legacy_data_dir(&new);
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("identity.key"), b"only-copy").unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("identity.key"), b"fresh-identity").unwrap();
+        #[cfg(target_os = "macos")]
+        {
+            let library = new.parent().unwrap().parent().unwrap();
+            std::fs::create_dir_all(library.join("Caches").join(LEGACY_APP_ID)).unwrap();
+            std::fs::create_dir_all(library.join("WebKit").join(LEGACY_APP_ID)).unwrap();
+        }
+
+        let log = migrate_data_dir(&new);
+        assert_eq!(std::fs::read(old.join("identity.key")).unwrap(), b"only-copy", "the old identity is the only copy: {log:?}");
+        assert!(log.iter().any(|l| l.contains("identity.key differs")), "the reason is logged: {log:?}");
+        #[cfg(target_os = "macos")]
+        {
+            let library = new.parent().unwrap().parent().unwrap();
+            assert!(!library.join("Caches").join(LEGACY_APP_ID).exists(), "caches hold no identity");
+            assert!(!library.join("WebKit").join(LEGACY_APP_ID).exists(), "WebKit data holds no identity");
+        }
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_path_that_resolves_to_the_new_folder_is_never_deleted() {
+        let (root, new) = sandbox();
+        let old = legacy_data_dir(&new);
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("identity.key"), b"key").unwrap();
+        std::os::unix::fs::symlink(&new, &old).unwrap();
+
+        let log = migrate_data_dir(&new);
+        assert!(old.exists() && new.exists(), "a path resolving to the new folder is skipped: {log:?}");
+        assert!(log.iter().any(|l| l.contains("it is the new data folder")), "the skip is logged: {log:?}");
 
         std::fs::remove_dir_all(&root).ok();
     }
