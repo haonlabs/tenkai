@@ -287,6 +287,7 @@ fn system_is_quitting() -> bool {
 /// no other way to capture it). A normal left click opens the window, so this temporarily asks
 /// `tray-icon` to treat the click as a menu click.
 #[cfg(target_os = "macos")]
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
 pub fn open_menu() {
     TRAY.with(|slot| {
         let slot = slot.borrow();
@@ -307,6 +308,7 @@ pub fn open_menu() {
 }
 
 #[cfg(not(target_os = "macos"))]
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
 pub fn open_menu() {}
 
 #[cfg(test)]

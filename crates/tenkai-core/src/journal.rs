@@ -47,7 +47,9 @@ fn lock() -> std::sync::MutexGuard<'static, Option<Log>> {
 }
 
 pub fn write(line: &str) {
-    eprintln!("{line}");
+    // A release Windows build is a GUI app with no console: there stderr is an invalid handle and
+    // `eprintln!` would panic. Keep the console line where there is one, never fail on it.
+    let _ = writeln!(std::io::stderr(), "{line}");
     let line = format!("{} {line}\n", stamp(SystemTime::now()));
     let mut g = lock();
     let Some(log) = g.as_mut() else { return };

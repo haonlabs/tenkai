@@ -1,3 +1,10 @@
+// A release exe is a GUI app, so Windows never opens a console next to the window. Debug builds
+// keep the console for logs.
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 //! Tenkai on GPUI: the app shell with the real Core behind it. Pure Rust, no WebView.
 //!
 //! Builds `Core`, implements `Host`, drains Core's `Event` channel into `Entity<AppState>`, and
@@ -82,6 +89,8 @@ fn main() {
     // fails with "cannot open windows while headless", so there the default Windowed connects.
     #[cfg(target_os = "macos")]
     let app = app.with_windowing(WindowingRequest::Headless);
+    // Explicit on every OS: closing the last window (X / Alt+F4 on Windows) only hides it to the
+    // tray; the tray's Quit, or a system logout/restart/shutdown, is what ends the process.
     let app = app.with_quit_mode(QuitMode::Explicit).with_assets(());
 
     app.on_reopen(open_main_window);
@@ -578,7 +587,7 @@ fn open_main_window(cx: &mut App) {
                     let _ = handle.update(cx, |_, window, _| window.activate_window());
                 });
             }
-            Err(e) => eprintln!("main window failed: {e}"),
+            Err(e) => log::error!("main window failed: {e}"),
         }
     })
     .detach();
@@ -601,6 +610,7 @@ fn hide_main_window(cx: &mut App) {
 
 /// Close the main window the way the close light / Cmd+W does: just remove it. The event loop's
 /// [`sync_visibility_policy`] sees it gone and drops the Dock icon.
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
 fn close_main_window(cx: &mut App) {
     if let Some(handle) = MAIN.with(|m| *m.borrow()) {
         let _ = handle.update(cx, |_, window, _| window.remove_window());

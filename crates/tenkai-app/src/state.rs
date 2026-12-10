@@ -88,6 +88,7 @@ impl Route {
 
     /// A screen name from the shell's route hook (`TENKAI_ROUTE`), tolerant of case,
     /// spaces, dashes and underscores. Debug builds only; release builds ignore the hook.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     pub fn parse(name: &str) -> Option<Self> {
         let name = name
             .trim()

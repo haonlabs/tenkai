@@ -301,6 +301,7 @@ fn install(bytes: &[u8]) -> Result<(), String> {
     let setup =
         std::env::temp_dir().join(format!("tenkai-{}-setup.exe", env!("CARGO_PKG_VERSION")));
     std::fs::write(&setup, bytes).map_err(|e| format!("could not save the installer: {e}"))?;
+    // The NSIS setup is a GUI exe, so it shows no console of its own; no CREATE_NO_WINDOW needed.
     std::process::Command::new(&setup)
         .args(NSIS_ARGS)
         .spawn()

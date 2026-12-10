@@ -395,10 +395,15 @@ pub fn cancel(id: u64) {
 /// Open the file manager with `path` selected.
 pub fn reveal(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    let r = std::process::Command::new("explorer")
-        .arg("/select,")
-        .arg(path)
-        .spawn();
+    let r = {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("explorer")
+            .arg("/select,")
+            .arg(path)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+    };
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("open")
         .arg("-R")

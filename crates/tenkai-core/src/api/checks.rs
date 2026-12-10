@@ -605,7 +605,14 @@ impl Core {
             return Err("only https links".into());
         }
         #[cfg(target_os = "windows")]
-        let r = std::process::Command::new("explorer").arg(&url).spawn();
+        let r = {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            std::process::Command::new("explorer")
+                .arg(&url)
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+        };
         #[cfg(target_os = "macos")]
         let r = std::process::Command::new("open").arg(&url).spawn();
         r.map(drop).map_err(|e| e.to_string())
