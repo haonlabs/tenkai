@@ -31,11 +31,14 @@ pub mod update_prompt;
 // The palette A1 replaces with `theme.rs` (CSS `--tk-*` tokens). Kept here so the stubs look like
 // the app they stand in for and so no view invents a colour of its own.
 pub const SURFACE: u32 = 0x161c2b;
+#[allow(dead_code)] // the rows still being ported use these
 pub const RAISED: u32 = 0x1d2436;
 pub const TEXT: u32 = 0xe7ebf4;
 pub const MUTED: u32 = 0x8b93a7;
 pub const FAINT: u32 = 0x697189;
+#[allow(dead_code)]
 pub const OK: u32 = 0x6ee7a8;
+#[allow(dead_code)]
 pub const WARN: u32 = 0xf2b24f;
 pub const BORDER: u32 = 0xffffff14;
 
@@ -118,7 +121,7 @@ impl Render for Shell {
                             .bg(theme.ink)
                             .text_color(theme.fg)
                             .p_6()
-                            .child(page(route, &self.state, &theme, cx)),
+                            .child(page(route, &self.state, &theme, window, cx)),
                     ),
             )
             .child(
@@ -203,6 +206,7 @@ fn nav_item(
     let wash = theme.wash(0.06);
     let muted = theme.muted;
     let text = theme.fg;
+    let accent_text = theme.accent_text;
     div()
         .id(("nav", target as usize))
         .px_2()
@@ -210,7 +214,7 @@ fn nav_item(
         .rounded_md()
         .text_sm()
         .cursor_pointer()
-        .when(active, |d| d.bg(accent.alpha(0.16)).text_color(accent))
+        .when(active, |d| d.bg(accent.alpha(0.16)).text_color(accent_text))
         .when(!active, |d| d.text_color(muted).hover(move |s| s.bg(wash).text_color(text)))
         .child(label)
         .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
@@ -223,8 +227,15 @@ fn nav_item(
 
 /// Dispatch one page; adding a `Route` without a view is a compile error here.
 ///
-/// `&mut` so a screen can create a widget entity during its first paint (Home's add-by-IP field).
-fn page(route: Route, state: &Entity<AppState>, theme: &tenkai_app::theme::Theme, cx: &mut Context<Shell>) -> AnyElement {
+/// `&mut` so a screen can create a widget entity during its first paint (Home's add-by-IP field),
+/// and `window` for the screen's theme (dark or light).
+fn page(
+    route: Route,
+    state: &Entity<AppState>,
+    theme: &tenkai_app::theme::Theme,
+    window: &Window,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     match route {
         Route::Home => home::render(state, cx),
         Route::Devices => devices::render(state, cx),
@@ -232,7 +243,7 @@ fn page(route: Route, state: &Entity<AppState>, theme: &tenkai_app::theme::Theme
         Route::Mark => mark::render(state, theme, cx),
         Route::Pairing => pairing::render(state, cx),
         Route::Checks => checks::render(state, cx),
-        Route::Calibrate => calibrate::render(state, cx),
+        Route::Calibrate => calibrate::render(state, window, cx),
         Route::Portal => portal::render(state, theme, cx),
         Route::Transfers => transfers::render(state, cx),
         Route::Sharing => sharing::render(state, cx),
