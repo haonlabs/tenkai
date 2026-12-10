@@ -8,10 +8,9 @@ headings, so keep their format.
 - **Rewritten from the ground up on GPUI**: the interface is now drawn natively in Rust instead of
   Tauri 2 + React in a WebView. Same screens, tray, overlays, pairing, updates and terminal; no Node,
   npm, Vite or Tailwind in the build, and no WebView2 dependency on Windows.
-- **No WebView, no Node**: Tenkai is one native binary. There is no WebView2 runtime to install on
-  Windows, no browser engine inside the app, and no Node, npm, Vite or Tailwind in the build. (The
-  download is not smaller: the GPUI build bundles its font and the native libraries, so the app is
-  around 30 MB against 24 MB for 0.9.12.)
+- **No WebView, no Node**: Tenkai is one native binary, with no WebView2 runtime to install on
+  Windows and no browser engine inside the app. (It is not smaller: the app is around 30 MB against
+  24 MB for 0.9.12, because GPUI bundles its own font and the native libraries.)
 - **macOS and Windows only.** The Android app, the phone simulator, and the Linux desktop and
   `--headless` code are gone.
 - **Still works with your 0.9.x computers.** The network protocol and ports are unchanged (UDP 53318),
