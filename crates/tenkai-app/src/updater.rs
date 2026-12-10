@@ -193,11 +193,28 @@ fn download(
 }
 
 fn verify(bytes: &[u8], signature: &str) -> Result<(), String> {
-    let signature =
-        Signature::decode(signature).map_err(|e| format!("unreadable update signature: {e}"))?;
+    let signature = Signature::decode(&signature_text(signature))
+        .map_err(|e| format!("unreadable update signature: {e}"))?;
     public_key()?
         .verify(bytes, &signature, false)
         .map_err(|e| format!("the update is not signed by Tenkai: {e}"))
+}
+
+/// The release feed keeps Tauri's format: `signature` is the base64 text of the
+/// artifact's `.sig` file (a minisign signature file). A `.minisig` file on disk
+/// is that signature as plain text. Accept both, so one `latest.json` is valid
+/// for both the 0.9.x Tauri updater and this one.
+fn signature_text(signature: &str) -> String {
+    let signature = signature.trim();
+    if signature.starts_with("untrusted comment:") {
+        return signature.to_string();
+    }
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD
+        .decode(signature)
+        .ok()
+        .and_then(|decoded| String::from_utf8(decoded).ok())
+        .unwrap_or_else(|| signature.to_string())
 }
 
 #[cfg(target_os = "macos")]
@@ -373,6 +390,17 @@ mod tests {
         // The key from the old tauri.conf.json must stay usable here; a typo would only
         // show up as "every update is forged".
         assert!(public_key().is_ok());
+    }
+
+    #[test]
+    fn feed_signature_is_accepted_as_base64_or_plain_text() {
+        // The Tauri feed carries the base64 `.sig` file; a `.minisig` on disk is plain text.
+        // Both must reach `Signature::decode`, or every update is "unreadable".
+        let plain = "untrusted comment: test\nAAAA\n";
+        assert_eq!(signature_text(plain), plain.trim());
+        use base64::Engine as _;
+        let wrapped = base64::engine::general_purpose::STANDARD.encode(plain);
+        assert_eq!(signature_text(&wrapped), plain);
     }
 
     #[test]
