@@ -4,15 +4,11 @@
 //! Rule: views never poll Core. They read this snapshot and call a Core method for actions;
 //! Core tells them what changed through [`AppState::apply`].
 
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-    sync::Arc,
-    time::Instant,
-};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
 
 use gpui::{App, Entity};
 use tenkai_core::{
+    Core, Event,
     api::device::Device,
     network::{
         discovery::{Peer, STALE},
@@ -20,7 +16,6 @@ use tenkai_core::{
     },
     platform::{Edge, Rect},
     settings::{Look, Motion},
-    Core, Event,
 };
 
 /// The main window's page. One variant per screen in the plan, so a missing view is a compile error.
@@ -281,7 +276,11 @@ impl AppState {
             (s.settings.look, s.settings.sound, s.outbox.clone())
         };
         // a launch that was handed files (`--send`) opens on the Outbox, like the Tauri build
-        let route = if outbox.is_empty() { Route::Home } else { Route::Outbox };
+        let route = if outbox.is_empty() {
+            Route::Home
+        } else {
+            Route::Outbox
+        };
         Self {
             core,
             downloads,
@@ -322,7 +321,11 @@ impl AppState {
             }
             Event::Lock(locked) => self.locked = locked,
             Event::PortalEdge { window, edge } => self.overlay(&window).edge = Some(edge),
-            Event::Hover { window, y, proximity } => self.overlay(&window).hover = Some((y, proximity)),
+            Event::Hover {
+                window,
+                y,
+                proximity,
+            } => self.overlay(&window).hover = Some((y, proximity)),
             Event::Spatial { window, .. } => {
                 self.overlay(&window);
             }
@@ -340,7 +343,10 @@ impl AppState {
             Event::ClipHistory => self.clip_revision = self.clip_revision.wrapping_add(1),
             Event::AudioStopped { mic, device, error } => {
                 self.remote.audio_stopped(&device, mic, &error);
-                self.notice(format!("{} on {device} stopped: {error}", if mic { "Microphone" } else { "Sound" }))
+                self.notice(format!(
+                    "{} on {device} stopped: {error}",
+                    if mic { "Microphone" } else { "Sound" }
+                ))
             }
             Event::MirrorStopped { device, error } => {
                 self.remote.mirror_stopped(&device, &error);
@@ -352,7 +358,13 @@ impl AppState {
             }
             Event::PairRequest { id, peer, code } => {
                 self.prompts.retain(|p| p.id != id);
-                self.prompts.push(PairPrompt { id, alias: peer.info.alias, os: peer.info.os, addr: peer.addr.to_string(), code });
+                self.prompts.push(PairPrompt {
+                    id,
+                    alias: peer.info.alias,
+                    os: peer.info.os,
+                    addr: peer.addr.to_string(),
+                    code,
+                });
                 self.route = Route::Pairing;
             }
             Event::PairRequestClosed(id) => self.prompts.retain(|p| p.id != id),
@@ -366,7 +378,12 @@ impl AppState {
     pub fn sync(&mut self) {
         self.device = self.core.device(self.downloads.clone());
         // a code that finished pairing is no longer shown as waiting
-        let paired: Vec<String> = self.device.paired.iter().map(|p| p.fingerprint.clone()).collect();
+        let paired: Vec<String> = self
+            .device
+            .paired
+            .iter()
+            .map(|p| p.fingerprint.clone())
+            .collect();
         self.pair_codes.retain(|fp, _| !paired.contains(fp));
         let s = self.core.state.lock().unwrap();
         self.look = s.settings.look;
@@ -377,19 +394,29 @@ impl AppState {
     /// Replace the cached list with Core's current one. Core emits `Peer` only on an arrival or a
     /// change, so heartbeats (`seen`) are refreshed from `Core::peers()` on the display tick.
     pub fn refresh_peers(&mut self, peers: Vec<Peer>) {
-        self.peers = peers.into_iter().map(|peer| (peer.info.fingerprint.clone(), peer)).collect();
+        self.peers = peers
+            .into_iter()
+            .map(|peer| (peer.info.fingerprint.clone(), peer))
+            .collect();
     }
 
     /// Peers heard within `STALE`, newest name order.
     pub fn live_peers(&self) -> Vec<&Peer> {
-        let mut peers: Vec<&Peer> = self.peers.values().filter(|p| p.seen.elapsed() < STALE).collect();
+        let mut peers: Vec<&Peer> = self
+            .peers
+            .values()
+            .filter(|p| p.seen.elapsed() < STALE)
+            .collect();
         peers.sort_by_key(|p| p.info.alias.to_lowercase());
         peers
     }
 
     #[allow(dead_code)] // device rows and pairing prompts still use this
     pub fn is_paired(&self, fingerprint: &str) -> bool {
-        self.device.paired.iter().any(|p| p.fingerprint == fingerprint)
+        self.device
+            .paired
+            .iter()
+            .any(|p| p.fingerprint == fingerprint)
     }
 
     pub fn go(&mut self, route: Route) {
@@ -425,10 +452,24 @@ impl AppState {
 
     fn transfer(&mut self, event: TransferEvent) {
         match event {
-            TransferEvent::Progress { id, outgoing, name, done, total } => {
+            TransferEvent::Progress {
+                id,
+                outgoing,
+                name,
+                done,
+                total,
+            } => {
                 let row = self.row(id);
                 let start = row.start;
-                *row = TransferRow { id, outgoing, name, done, total, state: TransferState::Active, start };
+                *row = TransferRow {
+                    id,
+                    outgoing,
+                    name,
+                    done,
+                    total,
+                    state: TransferState::Active,
+                    start,
+                };
             }
             TransferEvent::Sent { id } => {
                 if let Some(row) = self.transfers.iter_mut().find(|r| r.id == id) {
@@ -440,13 +481,29 @@ impl AppState {
                     row.state = TransferState::Saved(path);
                 }
             }
-            TransferEvent::Failed { id, outgoing, name, error } => {
+            TransferEvent::Failed {
+                id,
+                outgoing,
+                name,
+                error,
+            } => {
                 let row = self.row(id);
                 let (done, total, start) = (row.done, row.total, row.start);
-                *row = TransferRow { id, outgoing, name, done, total, state: TransferState::Failed(error), start };
+                *row = TransferRow {
+                    id,
+                    outgoing,
+                    name,
+                    done,
+                    total,
+                    state: TransferState::Failed(error),
+                    start,
+                };
             }
             // clipboard payloads and drag manifests are for other pieces
-            TransferEvent::Text { .. } | TransferEvent::ClipImage { .. } | TransferEvent::ClipFiles { .. } | TransferEvent::Manifest { .. } => {}
+            TransferEvent::Text { .. }
+            | TransferEvent::ClipImage { .. }
+            | TransferEvent::ClipFiles { .. }
+            | TransferEvent::Manifest { .. } => {}
         }
     }
 
@@ -454,7 +511,15 @@ impl AppState {
         let at = match self.transfers.iter().position(|r| r.id == id) {
             Some(at) => at,
             None => {
-                self.transfers.push(TransferRow { id, outgoing: true, name: String::new(), done: 0, total: 0, state: TransferState::Active, start: Instant::now() });
+                self.transfers.push(TransferRow {
+                    id,
+                    outgoing: true,
+                    name: String::new(),
+                    done: 0,
+                    total: 0,
+                    state: TransferState::Active,
+                    start: Instant::now(),
+                });
                 // the Transfers screen is a short stack, as the React panel was
                 if self.transfers.len() > 4 {
                     self.transfers.remove(0);
@@ -482,14 +547,20 @@ impl AppState {
             },
             self.look.opacity,
             self.look.width,
-            if self.look.auto_hide { "auto-hide" } else { "always visible" },
+            if self.look.auto_hide {
+                "auto-hide"
+            } else {
+                "always visible"
+            },
         )
     }
 }
 
 /// One task drains Core's channel into the state entity; order is the order Core emitted it.
 pub fn spawn_event_drain(cx: &mut App, state: Entity<AppState>, core: &Arc<Core>) {
-    let Some(mut events) = core.take_events() else { return };
+    let Some(mut events) = core.take_events() else {
+        return;
+    };
     cx.spawn(async move |cx| {
         while let Some(event) = events.recv().await {
             state.update(cx, |state, cx| {
@@ -506,11 +577,10 @@ mod tests {
     use super::*;
     use std::{sync::Mutex, time::Instant};
     use tenkai_core::{
-        kvm,
+        Host, SharedState, State, kvm,
         network::{discovery::DeviceType, secure::Identity},
         platform::{Portal, Rect},
         settings::Settings,
-        Host, SharedState, State,
     };
     use tokio::sync::watch;
 
@@ -594,13 +664,34 @@ mod tests {
         let mut app = harness();
         app.apply(Event::Peer(peer("beta", Instant::now())));
         app.apply(Event::Peer(peer("alpha", Instant::now())));
-        assert_eq!(app.live_peers().iter().map(|p| p.info.alias.as_str()).collect::<Vec<_>>(), vec!["alpha", "beta"]);
+        assert_eq!(
+            app.live_peers()
+                .iter()
+                .map(|p| p.info.alias.as_str())
+                .collect::<Vec<_>>(),
+            vec!["alpha", "beta"]
+        );
 
-        app.apply(Event::Peer(peer("gone", Instant::now() - STALE - std::time::Duration::from_secs(1))));
-        assert_eq!(app.live_peers().len(), 2, "a peer silent past STALE disappears from the list");
+        app.apply(Event::Peer(peer(
+            "gone",
+            Instant::now() - STALE - std::time::Duration::from_secs(1),
+        )));
+        assert_eq!(
+            app.live_peers().len(),
+            2,
+            "a peer silent past STALE disappears from the list"
+        );
 
-        app.apply(Event::PairRequest { id: 7, peer: peer("alpha", Instant::now()), code: "123456".into() });
-        assert_eq!(app.route, Route::Pairing, "an incoming prompt brings the window to Pairing");
+        app.apply(Event::PairRequest {
+            id: 7,
+            peer: peer("alpha", Instant::now()),
+            code: "123456".into(),
+        });
+        assert_eq!(
+            app.route,
+            Route::Pairing,
+            "an incoming prompt brings the window to Pairing"
+        );
         assert_eq!(app.prompts.len(), 1);
         assert_eq!(app.prompts[0].code, "123456");
         app.apply(Event::PairRequestClosed(7));
@@ -610,13 +701,34 @@ mod tests {
     #[test]
     fn transfers_update_one_row_per_id() {
         let mut app = harness();
-        app.apply(Event::Transfer(TransferEvent::Progress { id: 1, outgoing: true, name: "a.bin".into(), done: 10, total: 100 }));
-        app.apply(Event::Transfer(TransferEvent::Progress { id: 1, outgoing: true, name: "a.bin".into(), done: 60, total: 100 }));
-        assert_eq!(app.transfers.len(), 1, "progress for the same transfer updates its row");
+        app.apply(Event::Transfer(TransferEvent::Progress {
+            id: 1,
+            outgoing: true,
+            name: "a.bin".into(),
+            done: 10,
+            total: 100,
+        }));
+        app.apply(Event::Transfer(TransferEvent::Progress {
+            id: 1,
+            outgoing: true,
+            name: "a.bin".into(),
+            done: 60,
+            total: 100,
+        }));
+        assert_eq!(
+            app.transfers.len(),
+            1,
+            "progress for the same transfer updates its row"
+        );
         assert_eq!(app.transfers[0].done, 60);
         app.apply(Event::Transfer(TransferEvent::Sent { id: 1 }));
         assert_eq!(app.transfers[0].state, TransferState::Sent);
-        app.apply(Event::Transfer(TransferEvent::Failed { id: 2, outgoing: false, name: "b.bin".into(), error: "no room".into() }));
+        app.apply(Event::Transfer(TransferEvent::Failed {
+            id: 2,
+            outgoing: false,
+            name: "b.bin".into(),
+            error: "no room".into(),
+        }));
         assert_eq!(app.transfers.len(), 2);
         assert!(matches!(app.transfers[1].state, TransferState::Failed(_)));
     }
@@ -629,24 +741,47 @@ mod tests {
         app.remote.mic = true;
         app.remote.mirror = true;
 
-        app.apply(Event::AudioStopped { mic: false, device: "fp-b".into(), error: "other".into() });
-        assert!(app.remote.sound, "a stop on another device leaves this panel alone");
+        app.apply(Event::AudioStopped {
+            mic: false,
+            device: "fp-b".into(),
+            error: "other".into(),
+        });
+        assert!(
+            app.remote.sound,
+            "a stop on another device leaves this panel alone"
+        );
 
-        app.apply(Event::AudioStopped { mic: true, device: "fp-a".into(), error: "link lost".into() });
+        app.apply(Event::AudioStopped {
+            mic: true,
+            device: "fp-a".into(),
+            error: "link lost".into(),
+        });
         assert!(!app.remote.mic, "the microphone switch follows the stop");
         assert!(app.remote.sound, "sound keeps playing");
         assert_eq!(app.remote.error.as_deref(), Some("link lost"));
 
         app.remote.error = None;
-        app.apply(Event::MirrorStopped { device: "fp-a".into(), error: "owner stopped sharing".into() });
+        app.apply(Event::MirrorStopped {
+            device: "fp-a".into(),
+            error: "owner stopped sharing".into(),
+        });
         assert!(!app.remote.mirror);
         assert_eq!(app.remote.error.as_deref(), Some("owner stopped sharing"));
 
         app.remote.select("fp-b");
-        assert!(!app.remote.sound && !app.remote.mic && !app.remote.mirror && app.remote.error.is_none(), "a new device starts clean");
+        assert!(
+            !app.remote.sound
+                && !app.remote.mic
+                && !app.remote.mirror
+                && app.remote.error.is_none(),
+            "a new device starts clean"
+        );
         app.remote.select("fp-b");
         app.remote.sound = true;
-        assert!(app.remote.sound, "picking the same device keeps the switches");
+        assert!(
+            app.remote.sound,
+            "picking the same device keeps the switches"
+        );
     }
 
     #[test]

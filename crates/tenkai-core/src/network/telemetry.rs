@@ -70,7 +70,12 @@ impl SpatialPacket {
         if !(0.0..=1.0).contains(&normalized_y) || !(0.0..=1.0).contains(&proximity) {
             return None;
         }
-        Some(Self { kind, normalized_y, proximity, payload })
+        Some(Self {
+            kind,
+            normalized_y,
+            proximity,
+            payload,
+        })
     }
 }
 
@@ -100,7 +105,12 @@ mod tests {
 
     #[test]
     fn roundtrip_and_layout() {
-        let p = SpatialPacket { kind: PacketType::Drop, normalized_y: 0.25, proximity: 1.0, payload: PayloadKind::Url };
+        let p = SpatialPacket {
+            kind: PacketType::Drop,
+            normalized_y: 0.25,
+            proximity: 1.0,
+            payload: PayloadKind::Url,
+        };
         let b = p.encode();
         assert_eq!(&b[..3], b"LK\x02");
         assert_eq!(b[11], 3);
@@ -109,7 +119,13 @@ mod tests {
 
     #[test]
     fn rejects_garbage() {
-        let mut b = SpatialPacket { kind: PacketType::Leave, normalized_y: 0.0, proximity: 0.0, payload: PayloadKind::None }.encode();
+        let mut b = SpatialPacket {
+            kind: PacketType::Leave,
+            normalized_y: 0.0,
+            proximity: 0.0,
+            payload: PayloadKind::None,
+        }
+        .encode();
         assert!(SpatialPacket::decode(&b[..11]).is_none());
         b[3..7].copy_from_slice(&f32::NAN.to_le_bytes());
         assert!(SpatialPacket::decode(&b).is_none());

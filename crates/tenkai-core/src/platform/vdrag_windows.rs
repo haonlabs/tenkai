@@ -22,14 +22,21 @@ use windows::{
     Win32::{
         Foundation::*,
         Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL},
-        System::{Com::*, Memory::*, Ole::*, SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS}, Threading::AttachThreadInput},
+        System::{
+            Com::*,
+            Memory::*,
+            Ole::*,
+            SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS},
+            Threading::AttachThreadInput,
+        },
         UI::Shell::*,
     },
 };
 use windows_sys::Win32::{
     System::Threading::GetCurrentThreadId,
     UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, GetCursorPos, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        CreateWindowExW, DestroyWindow, GetCursorPos, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST, WS_POPUP,
     },
 };
 
@@ -70,7 +77,11 @@ fn spawn_drag(source: Source, what: &'static str) -> Result<(), String> {
 /// the session that started it is gone.
 unsafe fn drag_on_thread(source: Source, what: &str, epoch: u64, belongs: bool) {
     let ole = OleInitialize(None).is_ok();
-    let hwnd = if ole { make_window() } else { std::ptr::null_mut() };
+    let hwnd = if ole {
+        make_window()
+    } else {
+        std::ptr::null_mut()
+    };
     if !ole || hwnd.is_null() {
         journal!("{what}: OLE/window setup failed");
         emergency_restore();
@@ -81,7 +92,8 @@ unsafe fn drag_on_thread(source: Source, what: &str, epoch: u64, belongs: bool) 
     // drag drops at once (or never moves). Attach for the length of the drag only: the main thread keeps
     // pumping its own (now shared) queue, so the tray and teardown stay alive, while DoDragDrop runs here.
     let press_thread = crate::platform::main_thread();
-    let attached = press_thread != 0 && AttachThreadInput(GetCurrentThreadId(), press_thread, true).as_bool();
+    let attached =
+        press_thread != 0 && AttachThreadInput(GetCurrentThreadId(), press_thread, true).as_bool();
     drag_started();
     journal!("{what}: started on its own thread");
     let data: IDataObject = match match source {
@@ -99,7 +111,13 @@ unsafe fn drag_on_thread(source: Source, what: &str, epoch: u64, belongs: bool) 
             return;
         }
     };
-    let source: IDropSource = DropSource { epoch, belongs, gone_since: Cell::new(None), started: Instant::now() }.into();
+    let source: IDropSource = DropSource {
+        epoch,
+        belongs,
+        gone_since: Cell::new(None),
+        started: Instant::now(),
+    }
+    .into();
     match SHDoDragDrop(Some(HWND(hwnd)), &data, &source, DROPEFFECT_COPY) {
         Ok(effect) => journal!("{what}: ended ({})", effect.0),
         Err(e) => journal!("{what}: {}", e.message()),
@@ -131,7 +149,7 @@ unsafe fn make_window() -> windows_sys::Win32::Foundation::HWND {
     let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
     let mut at = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
     GetCursorPos(&mut at);
-    let hwnd = CreateWindowExW(
+    CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
         class.as_ptr(),
         std::ptr::null(),
@@ -144,8 +162,7 @@ unsafe fn make_window() -> windows_sys::Win32::Foundation::HWND {
         std::ptr::null_mut(),
         std::ptr::null_mut(),
         std::ptr::null(),
-    );
-    hwnd
+    )
 }
 
 /// Cancels the drag once the session that started it is over (the button state alone may never reach a stuck
@@ -177,7 +194,9 @@ impl IDropSource_Impl for DropSource_Impl {
             };
             // the session that started this drag is over: let a drop already in flight finish, but never
             // outlive it by more than 2 s even if the button state never reaches OLE
-            if (up && since.elapsed() >= Duration::from_millis(150)) || since.elapsed() >= Duration::from_secs(2) {
+            if (up && since.elapsed() >= Duration::from_millis(150))
+                || since.elapsed() >= Duration::from_secs(2)
+            {
                 return DRAGDROP_S_CANCEL;
             }
         }
@@ -228,7 +247,9 @@ impl Files {
             }
             items.push((f.name.replace('/', "\\"), Some(f)));
         }
-        let cf = |name: windows::core::PCWSTR| unsafe { windows_sys::Win32::System::DataExchange::RegisterClipboardFormatW(name.0) as u16 };
+        let cf = |name: windows::core::PCWSTR| unsafe {
+            windows_sys::Win32::System::DataExchange::RegisterClipboardFormatW(name.0) as u16
+        };
         Ok(Self {
             batch,
             items,
@@ -244,7 +265,9 @@ impl Files {
     /// itself. Virtual descriptors turned a folder root into a 0-byte file and were refused by apps that only
     /// take real paths.
     fn complete(paths: Vec<PathBuf>) -> WinResult<Self> {
-        let cf = |name: windows::core::PCWSTR| unsafe { windows_sys::Win32::System::DataExchange::RegisterClipboardFormatW(name.0) as u16 };
+        let cf = |name: windows::core::PCWSTR| unsafe {
+            windows_sys::Win32::System::DataExchange::RegisterClipboardFormatW(name.0) as u16
+        };
         Ok(Self {
             batch: 0,
             items: Vec::new(),
@@ -270,7 +293,12 @@ impl Files {
             if p.is_null() {
                 return Err(E_OUTOFMEMORY.into());
             }
-            (p as *mut DROPFILES).write_unaligned(DROPFILES { pFiles: head as u32, pt: POINT { x: 0, y: 0 }, fNC: BOOL(0), fWide: BOOL(1) });
+            (p as *mut DROPFILES).write_unaligned(DROPFILES {
+                pFiles: head as u32,
+                pt: POINT { x: 0, y: 0 },
+                fNC: BOOL(0),
+                fWide: BOOL(1),
+            });
             std::ptr::copy_nonoverlapping(list.as_ptr(), p.add(head).cast::<u16>(), list.len());
             let _ = GlobalUnlock(h);
             Ok(h)
@@ -294,8 +322,13 @@ impl Files {
                 }
                 let size = file.as_ref().map_or(0, |f| f.size);
                 let d = FILEDESCRIPTORW {
-                    dwFlags: (FD_ATTRIBUTES.0 | FD_FILESIZE.0 | FD_PROGRESSUI.0 | FD_UNICODE.0) as u32,
-                    dwFileAttributes: if file.is_some() { FILE_ATTRIBUTE_NORMAL.0 } else { FILE_ATTRIBUTE_DIRECTORY.0 },
+                    dwFlags: (FD_ATTRIBUTES.0 | FD_FILESIZE.0 | FD_PROGRESSUI.0 | FD_UNICODE.0)
+                        as u32,
+                    dwFileAttributes: if file.is_some() {
+                        FILE_ATTRIBUTE_NORMAL.0
+                    } else {
+                        FILE_ATTRIBUTE_DIRECTORY.0
+                    },
                     nFileSizeHigh: (size >> 32) as u32,
                     nFileSizeLow: size as u32,
                     cFileName: cfilename,
@@ -313,7 +346,9 @@ impl Files {
 fn drop_list(paths: &[PathBuf]) -> Vec<u16> {
     let mut list = Vec::new();
     for path in paths {
-        list.extend(std::os::windows::ffi::OsStrExt::encode_wide(path.as_os_str()));
+        list.extend(std::os::windows::ffi::OsStrExt::encode_wide(
+            path.as_os_str(),
+        ));
         list.push(0);
     }
     list.push(0);
@@ -328,19 +363,36 @@ impl IDataObject_Impl for Files_Impl {
             if Files::is(f, CF_HDROP.0, TYMED_HGLOBAL) {
                 return Ok(STGMEDIUM {
                     tymed: TYMED_HGLOBAL.0 as u32,
-                    u: STGMEDIUM_0 { hGlobal: self.hdrop()? },
+                    u: STGMEDIUM_0 {
+                        hGlobal: self.hdrop()?,
+                    },
                     pUnkForRelease: ManuallyDrop::new(None),
                 });
             }
             return unsafe { self.inner.GetData(pformatetcin) };
         }
         if Files::is(f, self.descriptor, TYMED_HGLOBAL) {
-            return Ok(STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: self.descriptors()? }, pUnkForRelease: ManuallyDrop::new(None) });
+            return Ok(STGMEDIUM {
+                tymed: TYMED_HGLOBAL.0 as u32,
+                u: STGMEDIUM_0 {
+                    hGlobal: self.descriptors()?,
+                },
+                pUnkForRelease: ManuallyDrop::new(None),
+            });
         }
         if Files::is(f, self.contents, TYMED_ISTREAM) {
-            let file = usize::try_from(f.lindex).ok().and_then(|i| self.items.get(i)?.1.as_ref()).ok_or(DV_E_LINDEX)?;
+            let file = usize::try_from(f.lindex)
+                .ok()
+                .and_then(|i| self.items.get(i)?.1.as_ref())
+                .ok_or(DV_E_LINDEX)?;
             let stream: IStream = Stream(RefCell::new(Growing::new(self.batch, file))).into();
-            return Ok(STGMEDIUM { tymed: TYMED_ISTREAM.0 as u32, u: STGMEDIUM_0 { pstm: ManuallyDrop::new(Some(stream)) }, pUnkForRelease: ManuallyDrop::new(None) });
+            return Ok(STGMEDIUM {
+                tymed: TYMED_ISTREAM.0 as u32,
+                u: STGMEDIUM_0 {
+                    pstm: ManuallyDrop::new(Some(stream)),
+                },
+                pUnkForRelease: ManuallyDrop::new(None),
+            });
         }
         unsafe { self.inner.GetData(pformatetcin) }
     }
@@ -350,11 +402,16 @@ impl IDataObject_Impl for Files_Impl {
     }
 
     fn QueryGetData(&self, pformatetc: *const FORMATETC) -> HRESULT {
-        let Some(f) = (unsafe { pformatetc.as_ref() }) else { return E_INVALIDARG };
+        let Some(f) = (unsafe { pformatetc.as_ref() }) else {
+            return E_INVALIDARG;
+        };
         if self.paths.is_some() && Files::is(f, CF_HDROP.0, TYMED_HGLOBAL) {
             return S_OK;
         }
-        if self.paths.is_none() && (Files::is(f, self.descriptor, TYMED_HGLOBAL) || Files::is(f, self.contents, TYMED_ISTREAM)) {
+        if self.paths.is_none()
+            && (Files::is(f, self.descriptor, TYMED_HGLOBAL)
+                || Files::is(f, self.contents, TYMED_ISTREAM))
+        {
             S_OK
         } else {
             unsafe { self.inner.QueryGetData(pformatetc) }
@@ -368,7 +425,12 @@ impl IDataObject_Impl for Files_Impl {
         E_NOTIMPL
     }
 
-    fn SetData(&self, pformatetc: *const FORMATETC, pmedium: *const STGMEDIUM, frelease: BOOL) -> WinResult<()> {
+    fn SetData(
+        &self,
+        pformatetc: *const FORMATETC,
+        pmedium: *const STGMEDIUM,
+        frelease: BOOL,
+    ) -> WinResult<()> {
         unsafe { self.inner.SetData(pformatetc, pmedium, frelease.as_bool()) }
     }
 
@@ -376,11 +438,20 @@ impl IDataObject_Impl for Files_Impl {
         if dwdirection != DATADIR_GET.0 as u32 {
             return Err(E_NOTIMPL.into());
         }
-        let fmt = |cf, tymed: TYMED| FORMATETC { cfFormat: cf, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: tymed.0 as u32 };
+        let fmt = |cf, tymed: TYMED| FORMATETC {
+            cfFormat: cf,
+            ptd: std::ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: tymed.0 as u32,
+        };
         let formats = if self.paths.is_some() {
             vec![fmt(CF_HDROP.0, TYMED_HGLOBAL)]
         } else {
-            vec![fmt(self.descriptor, TYMED_HGLOBAL), fmt(self.contents, TYMED_ISTREAM)]
+            vec![
+                fmt(self.descriptor, TYMED_HGLOBAL),
+                fmt(self.contents, TYMED_ISTREAM),
+            ]
         };
         unsafe { SHCreateStdEnumFmtEtc(&formats) }
     }
@@ -428,7 +499,13 @@ struct Stream(RefCell<Growing>);
 fn pump() {
     // our own process handle is never signaled while we run: a pure timed wait
     let me = HANDLE(unsafe { windows_sys::Win32::System::Threading::GetCurrentProcess() });
-    let r = unsafe { CoWaitForMultipleHandles((COWAIT_DISPATCH_WINDOW_MESSAGES.0 | COWAIT_DISPATCH_CALLS.0) as u32, 15, &[me]) };
+    let r = unsafe {
+        CoWaitForMultipleHandles(
+            (COWAIT_DISPATCH_WINDOW_MESSAGES.0 | COWAIT_DISPATCH_CALLS.0) as u32,
+            15,
+            &[me],
+        )
+    };
     if r.is_err_and(|e| e.code() != RPC_S_CALLPENDING) {
         std::thread::sleep(std::time::Duration::from_millis(15)); // not a COM thread
     }
@@ -438,7 +515,9 @@ fn pump() {
 impl ISequentialStream_Impl for Stream_Impl {
     fn Read(&self, pv: *mut c_void, cb: u32, pcbread: *mut u32) -> HRESULT {
         // pumping inside a read can re-enter it
-        let Ok(mut g) = self.0.try_borrow_mut() else { return E_UNEXPECTED };
+        let Ok(mut g) = self.0.try_borrow_mut() else {
+            return E_UNEXPECTED;
+        };
         if pv.is_null() {
             return STG_E_INVALIDPOINTER;
         }
@@ -473,7 +552,12 @@ impl ISequentialStream_Impl for Stream_Impl {
 
 #[allow(non_snake_case)]
 impl IStream_Impl for Stream_Impl {
-    fn Seek(&self, dlibmove: i64, dworigin: STREAM_SEEK, plibnewposition: *mut u64) -> WinResult<()> {
+    fn Seek(
+        &self,
+        dlibmove: i64,
+        dworigin: STREAM_SEEK,
+        plibnewposition: *mut u64,
+    ) -> WinResult<()> {
         let mut g = self.0.try_borrow_mut().map_err(|_| E_UNEXPECTED)?;
         let from = match dworigin {
             STREAM_SEEK_SET => 0,
@@ -481,7 +565,9 @@ impl IStream_Impl for Stream_Impl {
             STREAM_SEEK_END => g.size,
             _ => return Err(STG_E_INVALIDFUNCTION.into()),
         };
-        g.pos = from.checked_add_signed(dlibmove).ok_or(STG_E_INVALIDFUNCTION)?;
+        g.pos = from
+            .checked_add_signed(dlibmove)
+            .ok_or(STG_E_INVALIDFUNCTION)?;
         if let Some(out) = unsafe { plibnewposition.as_mut() } {
             *out = g.pos;
         }
@@ -515,7 +601,11 @@ impl IStream_Impl for Stream_Impl {
     fn Stat(&self, pstatstg: *mut STATSTG, _: &STATFLAG) -> WinResult<()> {
         let out = unsafe { pstatstg.as_mut() }.ok_or(STG_E_INVALIDPOINTER)?;
         // no name even if asked: callers then use the file descriptor's
-        *out = STATSTG { r#type: STGTY_STREAM.0 as u32, cbSize: self.0.try_borrow().map_err(|_| E_UNEXPECTED)?.size, ..Default::default() };
+        *out = STATSTG {
+            r#type: STGTY_STREAM.0 as u32,
+            cbSize: self.0.try_borrow().map_err(|_| E_UNEXPECTED)?.size,
+            ..Default::default()
+        };
         Ok(())
     }
 
@@ -532,15 +622,28 @@ mod tests {
 
     fn read(s: &IStream, buf: &mut [u8]) -> (HRESULT, u32) {
         let mut n = 0u32;
-        let hr = unsafe { s.Read(buf.as_mut_ptr() as _, buf.len() as u32, Some(&mut n as *mut u32)) };
+        let hr = unsafe {
+            s.Read(
+                buf.as_mut_ptr() as _,
+                buf.len() as u32,
+                Some(&mut n as *mut u32),
+            )
+        };
         (hr, n)
     }
 
     #[test]
     fn complete_drag_keeps_folders_and_real_paths() {
-        let paths = vec![PathBuf::from(r"C:\recv\drag\Photos"), PathBuf::from(r"C:\recv\drag\a.txt")];
+        let paths = vec![
+            PathBuf::from(r"C:\recv\drag\Photos"),
+            PathBuf::from(r"C:\recv\drag\a.txt"),
+        ];
         let list = drop_list(&paths);
-        assert_eq!(list.iter().filter(|&&c| c == 0).count(), 3, "two paths and the list's final NUL");
+        assert_eq!(
+            list.iter().filter(|&&c| c == 0).count(),
+            3,
+            "two paths and the list's final NUL"
+        );
         let first: Vec<u16> = list.iter().copied().take_while(|&c| c != 0).collect();
         // a folder root must stay a real folder path, not become a 0-byte virtual file
         assert_eq!(String::from_utf16_lossy(&first), r"C:\recv\drag\Photos");
@@ -552,7 +655,11 @@ mod tests {
         let path = std::env::temp_dir().join(format!("tenkai-vdrag-{}", uuid::Uuid::new_v4()));
         let batch = uuid::Uuid::new_v4().as_u128() as u64;
         transfer::announce(batch);
-        let file = Promised { name: "a.bin".into(), path: path.clone(), size: 6 };
+        let file = Promised {
+            name: "a.bin".into(),
+            path: path.clone(),
+            size: 6,
+        };
         let stream: IStream = Stream(RefCell::new(Growing::new(batch, &file))).into();
 
         let writer = std::thread::spawn(move || {
@@ -564,16 +671,28 @@ mod tests {
         });
         let started = std::time::Instant::now();
         let mut buf = [0u8; 4];
-        assert_eq!(read(&stream, &mut buf), (S_OK, 4), "blocks until the whole buffer arrived");
+        assert_eq!(
+            read(&stream, &mut buf),
+            (S_OK, 4),
+            "blocks until the whole buffer arrived"
+        );
         assert_eq!(&buf, b"abcd");
         assert!(started.elapsed() >= std::time::Duration::from_millis(250));
-        assert_eq!(read(&stream, &mut buf), (S_FALSE, 2), "ends at the announced size");
+        assert_eq!(
+            read(&stream, &mut buf),
+            (S_FALSE, 2),
+            "ends at the announced size"
+        );
         assert_eq!(&buf[..2], b"ef");
         assert_eq!(read(&stream, &mut buf), (S_FALSE, 0));
         writer.join().unwrap();
 
         // a failed transfer turns a waiting read into an error
-        let gone = Promised { name: "b.bin".into(), path: path.with_extension("missing"), size: 1 };
+        let gone = Promised {
+            name: "b.bin".into(),
+            path: path.with_extension("missing"),
+            size: 1,
+        };
         let stream: IStream = Stream(RefCell::new(Growing::new(batch, &gone))).into();
         let failer = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(100));

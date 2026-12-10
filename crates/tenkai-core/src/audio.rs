@@ -45,7 +45,9 @@ const MAX_BEHIND_MS: usize = 300;
 pub async fn serve(s: Stream, mic: bool) -> io::Result<()> {
     let (tx, mut chunks) = mpsc::channel(QUEUE);
     let (etx, mut errors) = mpsc::unbounded_channel();
-    let (stream, rate, channels) = off_runtime(move || capture(mic, tx, etx)).await.map_err(io::Error::other)?;
+    let (stream, rate, channels) = off_runtime(move || capture(mic, tx, etx))
+        .await
+        .map_err(io::Error::other)?;
     let (mut rd, mut wr) = tokio::io::split(s);
     let mut header = MAGIC.to_vec();
     header.extend_from_slice(&rate.to_le_bytes());
@@ -71,20 +73,31 @@ pub async fn serve(s: Stream, mic: bool) -> io::Result<()> {
 
 /// Starts capture of the default input (`mic`) or loopback of the default output. Returns the stream,
 /// its rate and channels.
-fn capture(mic: bool, tx: mpsc::Sender<Vec<i16>>, etx: mpsc::UnboundedSender<String>) -> Result<(cpal::Stream, u32, u16), String> {
+fn capture(
+    mic: bool,
+    tx: mpsc::Sender<Vec<i16>>,
+    etx: mpsc::UnboundedSender<String>,
+) -> Result<(cpal::Stream, u32, u16), String> {
     let host = cpal::default_host();
     let err = |e| capture_error(mic, e);
     let (device, config) = if mic {
-        let d = host.default_input_device().ok_or("This computer has no microphone")?;
+        let d = host
+            .default_input_device()
+            .ok_or("This computer has no microphone")?;
         let c = d.default_input_config().map_err(err)?;
         (d, c)
     } else {
-        let d = host.default_output_device().ok_or("This computer has no sound output")?;
+        let d = host
+            .default_output_device()
+            .ok_or("This computer has no sound output")?;
         let c = d.default_output_config().map_err(err)?;
         (d, c)
     };
     if !(1..=8).contains(&config.channels()) {
-        return Err(format!("Can't share sound with {} channels", config.channels()));
+        return Err(format!(
+            "Can't share sound with {} channels",
+            config.channels()
+        ));
     }
     let c = config.config();
     let stream = match config.sample_format() {
@@ -136,17 +149,23 @@ fn capture_error(mic: bool, e: cpal::Error) -> String {
 }
 
 fn fatal(e: &cpal::Error) -> bool {
-    !matches!(e.kind(), cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied)
+    !matches!(
+        e.kind(),
+        cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied
+    )
 }
 
 /// cpal joins COM (single-threaded apartment) on the thread that builds a stream on Windows; keep that
 /// off the async runtime's threads. Also turns a setup panic into an error.
-async fn off_runtime<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+async fn off_runtime<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     let (tx, rx) = oneshot::channel();
     std::thread::spawn(move || {
         let _ = tx.send(f());
     });
-    rx.await.unwrap_or_else(|_| Err("Sound setup failed".into()))
+    rx.await
+        .unwrap_or_else(|_| Err("Sound setup failed".into()))
 }
 
 fn encode(samples: &[i16], channels: u16, out: &mut Vec<u8>) {
@@ -170,7 +189,12 @@ async fn read_header<R: AsyncRead + Unpin>(r: &mut R) -> io::Result<(u32, u16)> 
 }
 
 /// Reads one chunk into `samples`; `bytes` is a reused scratch buffer.
-async fn read_chunk<R: AsyncRead + Unpin>(r: &mut R, channels: u16, bytes: &mut Vec<u8>, samples: &mut Vec<i16>) -> io::Result<()> {
+async fn read_chunk<R: AsyncRead + Unpin>(
+    r: &mut R,
+    channels: u16,
+    bytes: &mut Vec<u8>,
+    samples: &mut Vec<i16>,
+) -> io::Result<()> {
     let frames = r.read_u16_le().await? as usize;
     if frames == 0 || frames > MAX_FRAMES {
         return Err(invalid("Bad sound chunk"));
@@ -178,7 +202,13 @@ async fn read_chunk<R: AsyncRead + Unpin>(r: &mut R, channels: u16, bytes: &mut 
     bytes.resize(frames * channels as usize * 2, 0);
     r.read_exact(bytes).await?;
     samples.clear();
-    samples.extend(bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)));
+    samples.extend(
+        bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| i16::from_le_bytes(*b)),
+    );
     Ok(())
 }
 
@@ -239,7 +269,11 @@ impl Convert {
             let t = (self.pos - i) as f32;
             let i = i as isize;
             for c in 0..oc {
-                let a = if i < 0 { self.prev[c] } else { self.mapped[i as usize * oc + c] };
+                let a = if i < 0 {
+                    self.prev[c]
+                } else {
+                    self.mapped[i as usize * oc + c]
+                };
                 let b = self.mapped[(i + 1) as usize * oc + c];
                 self.out.push(a + (b - a) * t);
             }
@@ -284,7 +318,11 @@ impl Jitter {
             self.primed = true;
         }
         for s in out {
-            let v = if self.primed { self.buf.pop_front() } else { None };
+            let v = if self.primed {
+                self.buf.pop_front()
+            } else {
+                None
+            };
             self.primed &= v.is_some();
             *s = T::from_sample_(v.unwrap_or(0.0));
         }
@@ -314,11 +352,14 @@ fn play(rate: u32, channels: u16, mic: bool) -> Result<Playback, String> {
     let host = cpal::default_host();
     let device = if mic {
         let mut all = host.output_devices().map_err(|e| e.to_string())?;
-        all.find(|d| d.description().is_ok_and(|n| n.name().contains(CABLE.0))).ok_or(CABLE.1)?
+        all.find(|d| d.description().is_ok_and(|n| n.name().contains(CABLE.0)))
+            .ok_or(CABLE.1)?
     } else {
-        host.default_output_device().ok_or("This computer has no sound output")?
+        host.default_output_device()
+            .ok_or("This computer has no sound output")?
     };
-    let usable = |f: SampleFormat| matches!(f, SampleFormat::F32 | SampleFormat::I16 | SampleFormat::I32);
+    let usable =
+        |f: SampleFormat| matches!(f, SampleFormat::F32 | SampleFormat::I16 | SampleFormat::I32);
     let config = match device.supported_output_configs().ok().and_then(|mut all| {
         all.find(|r| r.channels() == channels && r.contains_rate(rate) && usable(r.sample_format()))
             .map(|r| r.with_sample_rate(rate))
@@ -336,8 +377,15 @@ fn play(rate: u32, channels: u16, mic: bool) -> Result<Playback, String> {
         f => return Err(format!("Can't play sound in {f} format")),
     }
     .map_err(|e| format!("Can't play sound: {e}"))?;
-    stream.play().map_err(|e| format!("Can't play sound: {e}"))?;
-    Ok(Playback { stream, jitter, convert: Convert::new(channels, rate, c.channels, c.sample_rate), errors })
+    stream
+        .play()
+        .map_err(|e| format!("Can't play sound: {e}"))?;
+    Ok(Playback {
+        stream,
+        jitter,
+        convert: Convert::new(channels, rate, c.channels, c.sample_rate),
+        errors,
+    })
 }
 
 fn build_playback<T: SizedSample + FromSample<f32>>(
@@ -376,7 +424,12 @@ pub async fn set_mic(core: &Arc<Core>, fingerprint: String, on: bool) -> Result<
     listen(core, fingerprint, on, Service::Mic).await
 }
 
-async fn listen(core: &Arc<Core>, fingerprint: String, on: bool, service: Service) -> Result<(), String> {
+async fn listen(
+    core: &Arc<Core>,
+    fingerprint: String,
+    on: bool,
+    service: Service,
+) -> Result<(), String> {
     let mic = service == Service::Mic;
     let what = if mic { "microphone" } else { "sound" };
     let key = (service, fingerprint);
@@ -441,26 +494,44 @@ mod tests {
         a.write_all(&out).await.unwrap();
         assert_eq!(read_header(&mut b).await.unwrap(), (48_000, 2));
         let (mut bytes, mut samples) = (Vec::new(), Vec::new());
-        read_chunk(&mut b, 2, &mut bytes, &mut samples).await.unwrap();
+        read_chunk(&mut b, 2, &mut bytes, &mut samples)
+            .await
+            .unwrap();
         assert_eq!(samples, [1, -2, 3, i16::MIN]);
-        read_chunk(&mut b, 2, &mut bytes, &mut samples).await.unwrap();
+        read_chunk(&mut b, 2, &mut bytes, &mut samples)
+            .await
+            .unwrap();
         assert_eq!(samples, [i16::MAX, 0]);
 
-        for bad in [&b"LKSX\x80\xbb\x00\x00\x02"[..], b"LKSN\x80\xbb\x00\x00\x00", b"LKSN\x10\x00\x00\x00\x02"] {
+        for bad in [
+            &b"LKSX\x80\xbb\x00\x00\x02"[..],
+            b"LKSN\x80\xbb\x00\x00\x00",
+            b"LKSN\x10\x00\x00\x00\x02",
+        ] {
             assert!(read_header(&mut &bad[..]).await.is_err());
         }
         for frames in [0u16, MAX_FRAMES as u16 + 1] {
             let bad = frames.to_le_bytes();
-            assert!(read_chunk(&mut &bad[..], 2, &mut bytes, &mut samples).await.is_err());
+            assert!(read_chunk(&mut &bad[..], 2, &mut bytes, &mut samples)
+                .await
+                .is_err());
         }
-        assert!(read_chunk(&mut &[2u8, 0, 1, 0][..], 2, &mut bytes, &mut samples).await.is_err(), "truncated");
+        assert!(
+            read_chunk(&mut &[2u8, 0, 1, 0][..], 2, &mut bytes, &mut samples)
+                .await
+                .is_err(),
+            "truncated"
+        );
     }
 
     #[test]
     fn channel_mapping() {
         assert_eq!(Convert::new(2, 48_000, 1, 48_000).run(&[16384, 0]), [0.25]);
         assert_eq!(Convert::new(1, 48_000, 2, 48_000).run(&[16384]), [0.5, 0.5]);
-        assert_eq!(Convert::new(2, 48_000, 4, 48_000).run(&[16384, -16384]), [0.5, -0.5, 0.0, 0.0]);
+        assert_eq!(
+            Convert::new(2, 48_000, 4, 48_000).run(&[16384, -16384]),
+            [0.5, -0.5, 0.0, 0.0]
+        );
     }
 
     #[test]
@@ -470,10 +541,17 @@ mod tests {
         got.extend_from_slice(c.run(&[4000, 5000, 6000, 7000]));
         let want: Vec<f32> = (0..14).map(|i| i as f32 * 500.0 / 32768.0).collect();
         assert_eq!(got.len(), want.len());
-        assert!(got.iter().zip(&want).all(|(g, w)| (g - w).abs() < 1e-6), "{got:?}");
+        assert!(
+            got.iter().zip(&want).all(|(g, w)| (g - w).abs() < 1e-6),
+            "{got:?}"
+        );
 
         let mut down = Convert::new(2, 96_000, 2, 48_000);
-        assert_eq!(down.run(&[0, 0, 100, 100, 200, 200, 300, 300]).len(), 4, "2 frames from 4");
+        assert_eq!(
+            down.run(&[0, 0, 100, 100, 200, 200, 300, 300]).len(),
+            4,
+            "2 frames from 4"
+        );
     }
 
     #[test]

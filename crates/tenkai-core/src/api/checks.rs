@@ -2,14 +2,13 @@
 
 //! Connection checks, diagnostics, troubleshoot, firewall, lock screen, `open_url`.
 //!
-//! Moved out of `src-tauri/src/checks.rs` (piece C2d): the Tauri commands are one-line wrappers around
-//! these `Core` methods, so the React UI's command names and payloads stay exactly as they were.
+//! Moved out of the old Tauri app's `checks.rs` (piece C2d): those commands were one-line wrappers
+//! around these `Core` methods, so the GPUI move did not change behaviour.
 
 use crate::{
     api::session::{last_crossing, reset_last_crossing, PROBE},
     event::Event,
-    journal,
-    kvm,
+    journal, kvm,
     network::{
         discovery::{self, DeviceInfo},
         secure,
@@ -18,12 +17,7 @@ use crate::{
     state::{portal_label, DRIVING, PORTS},
     Core,
 };
-use std::{
-    collections::HashMap,
-    net::SocketAddr,
-    sync::atomic::Ordering,
-    time::Duration,
-};
+use std::{collections::HashMap, net::SocketAddr, sync::atomic::Ordering, time::Duration};
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Probe {
@@ -61,23 +55,55 @@ impl Core {
         };
         let tls = self.tls.clone();
         let rtt = |port: fn(&DeviceInfo) -> u16| {
-            let (tls, fp, to) = (tls.clone(), fingerprint.clone(), peer.as_ref().map(|p| SocketAddr::new(p.addr, port(&p.info))));
+            let (tls, fp, to) = (
+                tls.clone(),
+                fingerprint.clone(),
+                peer.as_ref()
+                    .map(|p| SocketAddr::new(p.addr, port(&p.info))),
+            );
             async move {
-                let to = to.ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "never heard on the network"))?;
-                tokio::time::timeout(Duration::from_secs(5), tls.rtt(to, &fp)).await.unwrap_or_else(|_| Err(std::io::ErrorKind::HostUnreachable.into()))
+                let to = to.ok_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::NotFound, "never heard on the network")
+                })?;
+                tokio::time::timeout(Duration::from_secs(5), tls.rtt(to, &fp))
+                    .await
+                    .unwrap_or_else(|_| Err(std::io::ErrorKind::HostUnreachable.into()))
             }
         };
         let (k, t) = tokio::join!(rtt(|i| i.kvm_port), rtt(|i| i.transfer_port));
         // another device answering says more than any network hint
-        let hint = [&k, &t].into_iter().find_map(|r| r.as_ref().err()).map(|e| {
-            if e.to_string() == secure::WRONG_DEVICE { kvm::explain(e, &alias, &os, "") } else { kvm::hint(std::env::consts::OS, &os, &alias, heard) }
-        });
+        let hint = [&k, &t]
+            .into_iter()
+            .find_map(|r| r.as_ref().err())
+            .map(|e| {
+                if e.to_string() == secure::WRONG_DEVICE {
+                    kvm::explain(e, &alias, &os, "")
+                } else {
+                    kvm::hint(std::env::consts::OS, &os, &alias, heard)
+                }
+            });
         let probe = |r: std::io::Result<Duration>| match r {
-            Ok(d) => Probe { ok: true, ms: Some(d.as_millis() as u32), error: None },
-            Err(e) if e.kind() == std::io::ErrorKind::HostUnreachable => Probe { ok: false, ms: None, error: Some("no answer".into()) },
-            Err(e) => Probe { ok: false, ms: None, error: Some(e.to_string()) },
+            Ok(d) => Probe {
+                ok: true,
+                ms: Some(d.as_millis() as u32),
+                error: None,
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::HostUnreachable => Probe {
+                ok: false,
+                ms: None,
+                error: Some("no answer".into()),
+            },
+            Err(e) => Probe {
+                ok: false,
+                ms: None,
+                error: Some(e.to_string()),
+            },
         };
-        Ok(Check { kvm: probe(k), transfer: probe(t), hint })
+        Ok(Check {
+            kvm: probe(k),
+            transfer: probe(t),
+            hint,
+        })
     }
 
     /// Plain-text report for support: this device, what it hears, its pairings, layout, screens, state right now
@@ -89,7 +115,15 @@ impl Core {
         // Window geometry is answered by the host's main thread. Read it before taking the state lock, so a slow or
         // hung main thread can never deadlock against a holder of that lock (the 2026-12-09 hang candidate).
         let geometry: HashMap<String, String> = {
-            let fps: Vec<String> = self.state.lock().unwrap().settings.portals.keys().cloned().collect();
+            let fps: Vec<String> = self
+                .state
+                .lock()
+                .unwrap()
+                .settings
+                .portals
+                .keys()
+                .cloned()
+                .collect();
             fps.into_iter()
                 .filter_map(|fp| {
                     let (x, y, w, h) = self.host.window_geometry(&portal_label(&fp))?;
@@ -100,27 +134,96 @@ impl Core {
         let s = self.state.lock().unwrap();
         let yes = |b: bool| if b { "yes" } else { "no" };
         let rect = |r: &Rect| format!("{},{} {}×{}", r.x, r.y, r.w, r.h);
-        let mut r = format!("Tenkai {} · {} {}\n", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH);
-        let _ = writeln!(r, "This device: {} ({}…), controllable: {}", me.alias, &me.fingerprint[..me.fingerprint.len().min(12)], yes(me.controllable));
-        let ips: Vec<String> = discovery::local_ipv4().iter().map(|ip| ip.to_string()).collect();
+        let mut r = format!(
+            "Tenkai {} · {} {}\n",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        );
+        let _ = writeln!(
+            r,
+            "This device: {} ({}…), controllable: {}",
+            me.alias,
+            &me.fingerprint[..me.fingerprint.len().min(12)],
+            yes(me.controllable)
+        );
+        let ips: Vec<String> = discovery::local_ipv4()
+            .iter()
+            .map(|ip| ip.to_string())
+            .collect();
         let _ = writeln!(r, "IPs: {}", ips.join(", "));
-        let _ = writeln!(r, "Ports (UDP): discovery {}, telemetry {}, transfer {}, kvm {}", discovery::PORT, PORTS.0, PORTS.1, PORTS.2);
+        let _ = writeln!(
+            r,
+            "Ports (UDP): discovery {}, telemetry {}, transfer {}, kvm {}",
+            discovery::PORT,
+            PORTS.0,
+            PORTS.1,
+            PORTS.2
+        );
         let _ = writeln!(r, "Heard on the network:");
         for p in s.peers.values() {
             let (i, paired) = (&p.info, s.settings.is_paired(&p.info.fingerprint));
             let heard = p.seen.elapsed().as_secs();
-            let _ = writeln!(r, "  {} · {} · {} · proto {} · controllable {} · {heard} s ago · {}", i.alias, i.os, p.addr, i.proto, yes(i.controllable), if paired { "paired" } else { "not paired" });
+            let _ = writeln!(
+                r,
+                "  {} · {} · {} · proto {} · controllable {} · {heard} s ago · {}",
+                i.alias,
+                i.os,
+                p.addr,
+                i.proto,
+                yes(i.controllable),
+                if paired { "paired" } else { "not paired" }
+            );
         }
-        let offline: Vec<&str> = s.settings.paired.iter().filter(|d| s.live_peers().all(|p| p.info.fingerprint != d.fingerprint)).map(|d| d.alias.as_str()).collect();
-        let _ = writeln!(r, "Paired, offline: {}", if offline.is_empty() { "none".to_string() } else { offline.join(", ") });
-        let _ = writeln!(r, "Screens: {}", screens.iter().map(rect).collect::<Vec<_>>().join(" | "));
+        let offline: Vec<&str> = s
+            .settings
+            .paired
+            .iter()
+            .filter(|d| s.live_peers().all(|p| p.info.fingerprint != d.fingerprint))
+            .map(|d| d.alias.as_str())
+            .collect();
+        let _ = writeln!(
+            r,
+            "Paired, offline: {}",
+            if offline.is_empty() {
+                "none".to_string()
+            } else {
+                offline.join(", ")
+            }
+        );
+        let _ = writeln!(
+            r,
+            "Screens: {}",
+            screens.iter().map(rect).collect::<Vec<_>>().join(" | ")
+        );
         let _ = writeln!(r, "Layout:");
         for (fp, p) in &s.settings.portals {
-            let window = geometry.get(fp).map_or_else(|| "none".into(), String::clone);
-            let _ = writeln!(r, "  {}: {:?} edge of {}, {:.2}–{:.2}, overlay window {window}", s.who(fp).0, p.edge, rect(&p.monitor), p.start, p.end);
+            let window = geometry
+                .get(fp)
+                .map_or_else(|| "none".into(), String::clone);
+            let _ = writeln!(
+                r,
+                "  {}: {:?} edge of {}, {:.2}–{:.2}, overlay window {window}",
+                s.who(fp).0,
+                p.edge,
+                rect(&p.monitor),
+                p.start,
+                p.end
+            );
         }
-        let driven = s.session.as_ref().map_or("no".into(), |(fp, _)| format!("by {} (session loop ran {} ms ago)", s.who(fp).0, kvm::beat_age().as_millis()));
-        let _ = writeln!(r, "Being driven: {driven} · driving another device: {} · cursor lock: {}", yes(DRIVING.load(Ordering::SeqCst)), yes(kvm::LOCKED.load(Ordering::SeqCst)));
+        let driven = s.session.as_ref().map_or("no".into(), |(fp, _)| {
+            format!(
+                "by {} (session loop ran {} ms ago)",
+                s.who(fp).0,
+                kvm::beat_age().as_millis()
+            )
+        });
+        let _ = writeln!(
+            r,
+            "Being driven: {driven} · driving another device: {} · cursor lock: {}",
+            yes(DRIVING.load(Ordering::SeqCst)),
+            yes(kvm::LOCKED.load(Ordering::SeqCst))
+        );
         if let Some(c) = self.engine.cursor() {
             let _ = writeln!(r, "Cursor: {:.0}, {:.0}", c.x, c.y);
         }
@@ -136,11 +239,19 @@ impl Core {
     pub async fn diagnostics(&self) -> String {
         let mut r = self.report();
         if let Ok(fw) = self.firewall_status().await {
-            r.insert_str(r.find("Log (UTC)").unwrap_or(r.len()), &format!("Windows Firewall: {fw}\n"));
+            r.insert_str(
+                r.find("Log (UTC)").unwrap_or(r.len()),
+                &format!("Windows Firewall: {fw}\n"),
+            );
         }
         let others: Vec<(String, String)> = {
             let s = self.state.lock().unwrap();
-            s.settings.paired.iter().filter(|d| s.live_peers().any(|p| p.info.fingerprint == d.fingerprint)).map(|d| (d.fingerprint.clone(), d.alias.clone())).collect()
+            s.settings
+                .paired
+                .iter()
+                .filter(|d| s.live_peers().any(|p| p.info.fingerprint == d.fingerprint))
+                .map(|d| (d.fingerprint.clone(), d.alias.clone()))
+                .collect()
         };
         for (fp, alias) in others {
             match self.peer_report(&fp).await {
@@ -155,13 +266,25 @@ impl Core {
     async fn peer_report(&self, fp: &str) -> Result<String, String> {
         use tokio::io::AsyncReadExt;
         let theirs = async {
-            let to = self.state.lock().unwrap().addr(fp, |i| i.kvm_port).ok_or("that device isn't paired or isn't on the network")?;
-            let s = kvm::open(&self.tls, to, fp, kvm::Service::Diagnostics).await.map_err(|e| self.explain(fp, &e))?;
+            let to = self
+                .state
+                .lock()
+                .unwrap()
+                .addr(fp, |i| i.kvm_port)
+                .ok_or("that device isn't paired or isn't on the network")?;
+            let s = kvm::open(&self.tls, to, fp, kvm::Service::Diagnostics)
+                .await
+                .map_err(|e| self.explain(fp, &e))?;
             let mut buf = Vec::new();
-            s.take(4 << 20).read_to_end(&mut buf).await.map_err(|e| e.to_string())?;
+            s.take(4 << 20)
+                .read_to_end(&mut buf)
+                .await
+                .map_err(|e| e.to_string())?;
             Ok(String::from_utf8_lossy(&buf).into_owned())
         };
-        tokio::time::timeout(Duration::from_secs(8), theirs).await.unwrap_or_else(|_| Err("no answer in 8 s".into()))
+        tokio::time::timeout(Duration::from_secs(8), theirs)
+            .await
+            .unwrap_or_else(|_| Err("no answer in 8 s".into()))
     }
 
     /// "Troubleshoot": every reason the cursor might not cross into `fingerprint`, putting right what can be
@@ -172,33 +295,83 @@ impl Core {
         let mut steps = Vec::new();
         let mut step = |title: &'static str, result: &'static str, detail: String| {
             journal!("troubleshoot: {title}: {result}, {detail}");
-            steps.push(Step { title, result, detail });
+            steps.push(Step {
+                title,
+                result,
+                detail,
+            });
             result != "failed"
         };
         let ((alias, os, heard), paired, peer, portal, delay) = {
             let s = self.state.lock().unwrap();
-            let peer = s.live_peers().find(|p| p.info.fingerprint == fp).map(|p| (p.info.clone(), p.addr));
-            (s.who(&fp), s.settings.is_paired(&fp), peer, s.settings.portals.get(&fp).copied(), s.settings.cursor.edge_delay_ms)
+            let peer = s
+                .live_peers()
+                .find(|p| p.info.fingerprint == fp)
+                .map(|p| (p.info.clone(), p.addr));
+            (
+                s.who(&fp),
+                s.settings.is_paired(&fp),
+                peer,
+                s.settings.portals.get(&fp).copied(),
+                s.settings.cursor.edge_delay_ms,
+            )
         };
         journal!("troubleshoot: {alias}");
         let ok = 'checks: {
-            if !step("Paired", if paired { "ok" } else { "failed" }, if paired { format!("{alias} is paired with this computer") } else { "pair with it first".into() }) {
+            if !step(
+                "Paired",
+                if paired { "ok" } else { "failed" },
+                if paired {
+                    format!("{alias} is paired with this computer")
+                } else {
+                    "pair with it first".into()
+                },
+            ) {
                 break 'checks false;
             }
             let Some((info, addr)) = peer else {
-                break 'checks step("On the network", "failed", format!("{alias} isn't heard on this network: {}", kvm::hint(std::env::consts::OS, &os, &alias, heard)));
+                break 'checks step(
+                    "On the network",
+                    "failed",
+                    format!(
+                        "{alias} isn't heard on this network: {}",
+                        kvm::hint(std::env::consts::OS, &os, &alias, heard)
+                    ),
+                );
             };
             step("On the network", "ok", format!("heard at {addr}"));
             if info.proto != kvm::PROTOCOL {
                 break 'checks step("Same Tenkai protocol", "failed", format!("{alias} runs a Tenkai that doesn't match this one: update both to the newest"));
             }
             if !info.controllable {
-                break 'checks step("Can be controlled", "failed", kvm::not_controllable(&alias, &os));
+                break 'checks step(
+                    "Can be controlled",
+                    "failed",
+                    kvm::not_controllable(&alias, &os),
+                );
             }
-            step("Can be controlled", "ok", format!("{alias} accepts mouse and keyboard"));
+            step(
+                "Can be controlled",
+                "ok",
+                format!("{alias} accepts mouse and keyboard"),
+            );
             match self.check_device(fp.clone()).await {
-                Ok(c) if c.kvm.ok => step("Connection", "ok", format!("answers in {} ms", c.kvm.ms.unwrap_or(0))),
-                Ok(c) => break 'checks step("Connection", "failed", format!("{} {}", c.kvm.error.unwrap_or_default(), c.hint.unwrap_or_default())),
+                Ok(c) if c.kvm.ok => step(
+                    "Connection",
+                    "ok",
+                    format!("answers in {} ms", c.kvm.ms.unwrap_or(0)),
+                ),
+                Ok(c) => {
+                    break 'checks step(
+                        "Connection",
+                        "failed",
+                        format!(
+                            "{} {}",
+                            c.kvm.error.unwrap_or_default(),
+                            c.hint.unwrap_or_default()
+                        ),
+                    )
+                }
                 Err(e) => break 'checks step("Connection", "failed", e),
             };
             match self.free_driven() {
@@ -207,7 +380,11 @@ impl Core {
             };
             if kvm::LOCKED.swap(false, Ordering::SeqCst) {
                 self.emit(Event::Lock(false));
-                step("Cursor lock", "fixed", "cursor lock was on (Scroll Lock / F14): turned it off".into());
+                step(
+                    "Cursor lock",
+                    "fixed",
+                    "cursor lock was on (Scroll Lock / F14): turned it off".into(),
+                );
             } else {
                 step("Cursor lock", "ok", "off".into());
             }
@@ -219,9 +396,20 @@ impl Core {
             }
             let _ = self.host.place_overlay(&portal_label(&fp), &portal);
             let m = portal.monitor;
-            step("Portal", "ok", format!("{:?} edge of the screen at {},{} ({}×{})", portal.edge, m.x, m.y, m.w, m.h));
+            step(
+                "Portal",
+                "ok",
+                format!(
+                    "{:?} edge of the screen at {},{} ({}×{})",
+                    portal.edge, m.x, m.y, m.w, m.h
+                ),
+            );
             if DRIVING.load(Ordering::SeqCst) {
-                break 'checks step("Crossing", "failed", "this computer is controlling a device right now: come back first".into());
+                break 'checks step(
+                    "Crossing",
+                    "failed",
+                    "this computer is controlling a device right now: come back first".into(),
+                );
             }
             // the real path: the tracker sees the cursor resting on the portal's edge pixel and crosses
             reset_last_crossing();
@@ -253,9 +441,14 @@ impl Core {
                     let left = until.saturating_duration_since(std::time::Instant::now());
                     match tokio::time::timeout(left, self.peer_report(&fp)).await {
                         Ok(Ok(t)) => {
-                            let line = |k: &str| t.lines().find_map(|l| l.strip_prefix(k)).map(str::to_string);
+                            let line = |k: &str| {
+                                t.lines()
+                                    .find_map(|l| l.strip_prefix(k))
+                                    .map(str::to_string)
+                            };
                             if line("Being driven: ").is_some_and(|d| d.starts_with("by ")) {
-                                confirmed = Some(Ok(line("Cursor: ").map_or(String::new(), |c| format!(", its cursor at {c}"))));
+                                confirmed = Some(Ok(line("Cursor: ")
+                                    .map_or(String::new(), |c| format!(", its cursor at {c}"))));
                             } else {
                                 tokio::time::sleep(Duration::from_millis(200)).await;
                             }
@@ -279,7 +472,9 @@ impl Core {
                     kvm::end_sessions();
                     reset_last_crossing();
                     let back_deadline = std::time::Instant::now() + Duration::from_secs(3);
-                    while DRIVING.load(Ordering::SeqCst) && std::time::Instant::now() < back_deadline {
+                    while DRIVING.load(Ordering::SeqCst)
+                        && std::time::Instant::now() < back_deadline
+                    {
                         tokio::time::sleep(Duration::from_millis(50)).await;
                     }
                     let back = if DRIVING.load(Ordering::SeqCst) {
@@ -287,7 +482,11 @@ impl Core {
                     } else {
                         match last_crossing() {
                             Some((e, _)) => step("Coming back", "failed", e),
-                            None => step("Coming back", "ok", "the cursor came back to this computer".into()),
+                            None => step(
+                                "Coming back",
+                                "ok",
+                                "the cursor came back to this computer".into(),
+                            ),
                         }
                     };
                     crossed && back
@@ -295,7 +494,14 @@ impl Core {
             };
             ok
         };
-        journal!("troubleshoot: {}", if ok { "everything works" } else { "stopped at a failure" });
+        journal!(
+            "troubleshoot: {}",
+            if ok {
+                "everything works"
+            } else {
+                "stopped at a failure"
+            }
+        );
         steps
     }
 
@@ -311,7 +517,11 @@ impl Core {
             // Start-Process throws when the UAC prompt is declined → exit 1
             let script = format!("$p = Start-Process cmd -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '{}'; exit $p.ExitCode", args.replace('\'', "''"));
             let out = self.powershell(script).await?;
-            return if out.status.success() { Ok(()) } else { Err("Windows Firewall was not changed".into()) };
+            return if out.status.success() {
+                Ok(())
+            } else {
+                Err("Windows Firewall was not changed".into())
+            };
         }
         #[allow(unreachable_code)]
         Err("Only needed on Windows".into())
@@ -344,7 +554,11 @@ impl Core {
             let target = crate::platform::lockscreen::installed_exe();
             if let Some(on) = on {
                 let q = |p: &std::path::Path| p.display().to_string().replace('\'', "''");
-                let (svc, exe, dir) = (crate::platform::lockscreen::SERVICE, q(&target), q(target.parent().unwrap()));
+                let (svc, exe, dir) = (
+                    crate::platform::lockscreen::SERVICE,
+                    q(&target),
+                    q(target.parent().unwrap()),
+                );
                 let script = if on {
                     let src = q(&std::env::current_exe().map_err(|e| e.to_string())?);
                     format!(
@@ -358,9 +572,22 @@ impl Core {
                 let b64 = base64::engine::general_purpose::STANDARD.encode(utf16);
                 // Start-Process throws when the UAC prompt is declined
                 self.powershell(format!("$p = Start-Process powershell -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-EncodedCommand','{b64}'; exit $p.ExitCode")).await?;
-                journal!("lock screen service {}: now {}", if on { "install" } else { "removal" }, if target.exists() { "installed" } else { "absent" });
+                journal!(
+                    "lock screen service {}: now {}",
+                    if on { "install" } else { "removal" },
+                    if target.exists() {
+                        "installed"
+                    } else {
+                        "absent"
+                    }
+                );
                 if target.exists() != on {
-                    return Err(if on { "Lock screen control was not turned on" } else { "Lock screen control was not turned off" }.into());
+                    return Err(if on {
+                        "Lock screen control was not turned on"
+                    } else {
+                        "Lock screen control was not turned off"
+                    }
+                    .into());
                 }
             }
             return Ok(target.exists());
@@ -389,7 +616,12 @@ impl Core {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         self.handle()
-            .spawn_blocking(move || std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).creation_flags(CREATE_NO_WINDOW).output())
+            .spawn_blocking(move || {
+                std::process::Command::new("powershell")
+                    .args(["-NoProfile", "-Command", &script])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+            })
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())
@@ -408,7 +640,11 @@ mod tests {
         settings::Settings,
         state::State,
     };
-    use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex}};
+    use std::{
+        collections::HashMap,
+        path::PathBuf,
+        sync::{Arc, Mutex},
+    };
     use tokio::sync::watch;
 
     /// Only what `report` and `check_device` touch; anything else is a test bug.
@@ -446,7 +682,20 @@ mod tests {
             outbox: Vec::<PathBuf>::new(),
         }));
         let tls = Arc::new(Tls::new(&Identity::generate()));
-        let me = DeviceInfo { alias: "test".into(), device_type: DeviceType::Desktop, os: "test".into(), fingerprint: tls.me.clone(), aspect_ratio: 1.0, telemetry_port: 1, transfer_port: 2, kvm_port: 3, proto: kvm::PROTOCOL, mac: None, controllable: true, text: true };
+        let me = DeviceInfo {
+            alias: "test".into(),
+            device_type: DeviceType::Desktop,
+            os: "test".into(),
+            fingerprint: tls.me.clone(),
+            aspect_ratio: 1.0,
+            telemetry_port: 1,
+            transfer_port: 2,
+            kvm_port: 3,
+            proto: kvm::PROTOCOL,
+            mac: None,
+            controllable: true,
+            text: true,
+        };
         let (me, _) = watch::channel(me);
         Arc::new(Core::new(Arc::new(TestHost), state, me, tls))
     }
@@ -454,7 +703,9 @@ mod tests {
     #[test]
     fn check_device_rejects_a_device_that_is_neither_paired_nor_nearby() {
         let core = harness();
-        let err = core.handle().block_on(async { core.check_device("unknown".into()).await.unwrap_err() });
+        let err = core
+            .handle()
+            .block_on(async { core.check_device("unknown".into()).await.unwrap_err() });
         assert_eq!(err, "that device isn't paired or nearby");
     }
 
@@ -471,6 +722,9 @@ mod tests {
     #[test]
     fn open_url_only_takes_https() {
         let core = harness();
-        assert_eq!(core.open_url("http://example.com".into()).unwrap_err(), "only https links");
+        assert_eq!(
+            core.open_url("http://example.com".into()).unwrap_err(),
+            "only https links"
+        );
     }
 }

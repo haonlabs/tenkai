@@ -29,7 +29,11 @@ pub fn set(on: bool) {
     if launch.is_enabled().unwrap_or(false) == on {
         return;
     }
-    let result = if on { launch.enable() } else { launch.disable() };
+    let result = if on {
+        launch.enable()
+    } else {
+        launch.disable()
+    };
     match result {
         Ok(()) => tenkai_core::journal!("start with computer: {on}"),
         Err(e) => tenkai_core::journal!("start with computer ({on}) failed: {e}"),
@@ -58,8 +62,16 @@ mod tests {
     #[test]
     fn the_login_item_matches_the_tauri_plugin() {
         let launch = super::launcher().expect("a launcher can be built");
-        assert_eq!(launch.get_app_name(), "Tenkai", "the LaunchAgent / Run value is named 'Tenkai'");
-        assert_eq!(launch.get_args(), ["--autostart"], "existing login items pass --autostart");
+        assert_eq!(
+            launch.get_app_name(),
+            "Tenkai",
+            "the LaunchAgent / Run value is named 'Tenkai'"
+        );
+        assert_eq!(
+            launch.get_args(),
+            ["--autostart"],
+            "existing login items pass --autostart"
+        );
         assert!(std::path::Path::new(launch.get_app_path()).is_absolute());
     }
 }

@@ -10,7 +10,8 @@
 
 use quinn::{
     crypto::rustls::{QuicClientConfig, QuicServerConfig},
-    ClientConfig, Connection, Endpoint, ReadError, RecvStream, SendStream, ServerConfig, StoppedError, TransportConfig, VarInt, WriteError,
+    ClientConfig, Connection, Endpoint, ReadError, RecvStream, SendStream, ServerConfig,
+    StoppedError, TransportConfig, VarInt, WriteError,
 };
 use ring::rand::SecureRandom;
 use rustls::{
@@ -57,12 +58,20 @@ pub struct Stream {
 
 impl Stream {
     fn new((send, recv): (SendStream, RecvStream)) -> Self {
-        Self { send, recv, acked: None }
+        Self {
+            send,
+            recv,
+            acked: None,
+        }
     }
 }
 
 impl AsyncRead for Stream {
-    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
         self.recv.poll_read_buf(cx, buf).map_err(|e| match e {
             ReadError::ConnectionLost(c) => c.into(), // idle timeout → TimedOut
             e => e.into(),
@@ -78,10 +87,16 @@ fn write_err(e: WriteError) -> io::Error {
 }
 
 impl AsyncWrite for Stream {
-    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
-        AsyncWrite::poll_write(Pin::new(&mut self.send), cx, buf).map_err(|e| match e.get_ref().and_then(|i| i.downcast_ref::<WriteError>()) {
-            Some(w) => write_err(w.clone()),
-            None => e,
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        AsyncWrite::poll_write(Pin::new(&mut self.send), cx, buf).map_err(|e| {
+            match e.get_ref().and_then(|i| i.downcast_ref::<WriteError>()) {
+                Some(w) => write_err(w.clone()),
+                None => e,
+            }
         })
     }
     fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -94,7 +109,11 @@ impl AsyncWrite for Stream {
             Box::pin(send.stopped())
         });
         // stopped by the peer (it read all it wanted) is done too
-        Poll::Ready(ready!(acked.as_mut().poll(cx)).map(|_| ()).map_err(|e| write_err(e.into())))
+        Poll::Ready(
+            ready!(acked.as_mut().poll(cx))
+                .map(|_| ())
+                .map_err(|e| write_err(e.into())),
+        )
     }
 }
 
@@ -112,11 +131,16 @@ impl Identity {
             // an identity saved by an older build may still be world-readable: tighten it now,
             // or those installs would keep the loose mode they were created with
             restrict(&key_path);
-            return Self { cert: cert.into(), key: key.into() };
+            return Self {
+                cert: cert.into(),
+                key: key.into(),
+            };
         }
         let id = Self::generate();
         let _ = std::fs::create_dir_all(dir);
-        if let Err(e) = std::fs::write(&cert_path, &id.cert).and_then(|()| std::fs::write(&key_path, id.key.secret_pkcs8_der())) {
+        if let Err(e) = std::fs::write(&cert_path, &id.cert)
+            .and_then(|()| std::fs::write(&key_path, id.key.secret_pkcs8_der()))
+        {
             journal!("saving identity failed: {e}");
         }
         restrict(&key_path);
@@ -124,8 +148,12 @@ impl Identity {
     }
 
     pub fn generate() -> Self {
-        let c = rcgen::generate_simple_self_signed(vec!["loka".into()]).expect("self-signed certificate");
-        Self { cert: c.cert.der().clone(), key: PrivatePkcs8KeyDer::from(c.key_pair.serialize_der()) }
+        let c = rcgen::generate_simple_self_signed(vec!["loka".into()])
+            .expect("self-signed certificate");
+        Self {
+            cert: c.cert.der().clone(),
+            key: PrivatePkcs8KeyDer::from(c.key_pair.serialize_der()),
+        }
     }
 
     pub fn fingerprint(&self) -> String {
@@ -135,7 +163,11 @@ impl Identity {
 
 /// Hex SHA-256 of a certificate.
 pub fn fingerprint(cert: &[u8]) -> String {
-    ring::digest::digest(&ring::digest::SHA256, cert).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+    ring::digest::digest(&ring::digest::SHA256, cert)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// Keep the private key readable by its owner only; the fingerprint is public, the key is the device.
@@ -152,9 +184,19 @@ fn restrict(path: &Path) {
 
 /// The code both screens show while `requester` pairs with `answerer`, from both fingerprints and both
 /// pairing nonces: "123 456".
-pub fn pairing_code(requester: &str, answerer: &str, n_requester: &[u8; 32], n_answerer: &[u8; 32]) -> String {
+pub fn pairing_code(
+    requester: &str,
+    answerer: &str,
+    n_requester: &[u8; 32],
+    n_answerer: &[u8; 32],
+) -> String {
     let mut c = ring::digest::Context::new(&ring::digest::SHA256);
-    for part in [requester.as_bytes(), answerer.as_bytes(), n_requester, n_answerer] {
+    for part in [
+        requester.as_bytes(),
+        answerer.as_bytes(),
+        n_requester,
+        n_answerer,
+    ] {
         c.update(part);
     }
     let n = u32::from_be_bytes(c.finish().as_ref()[..4].try_into().unwrap()) % 1_000_000;
@@ -164,13 +206,18 @@ pub fn pairing_code(requester: &str, answerer: &str, n_requester: &[u8; 32], n_a
 /// A fresh pairing nonce.
 pub fn nonce() -> [u8; 32] {
     let mut n = [0; 32];
-    ring::rand::SystemRandom::new().fill(&mut n).expect("system random");
+    ring::rand::SystemRandom::new()
+        .fill(&mut n)
+        .expect("system random");
     n
 }
 
 /// The requester's commitment to its nonce, sent before it sees the other side's.
 pub fn commit(nonce: &[u8; 32]) -> [u8; 32] {
-    ring::digest::digest(&ring::digest::SHA256, nonce).as_ref().try_into().unwrap()
+    ring::digest::digest(&ring::digest::SHA256, nonce)
+        .as_ref()
+        .try_into()
+        .unwrap()
 }
 
 /// Accepts any certificate during the handshake (signatures are still checked, so the peer proves it
@@ -179,13 +226,30 @@ pub fn commit(nonce: &[u8; 32]) -> [u8; 32] {
 struct ByFingerprint(Arc<CryptoProvider>);
 
 impl ServerCertVerifier for ByFingerprint {
-    fn verify_server_cert(&self, _: &CertificateDer, _: &[CertificateDer], _: &ServerName, _: &[u8], _: UnixTime) -> Result<ServerCertVerified, rustls::Error> {
+    fn verify_server_cert(
+        &self,
+        _: &CertificateDer,
+        _: &[CertificateDer],
+        _: &ServerName,
+        _: &[u8],
+        _: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
         Ok(ServerCertVerified::assertion())
     }
-    fn verify_tls12_signature(&self, m: &[u8], c: &CertificateDer, d: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+    fn verify_tls12_signature(
+        &self,
+        m: &[u8],
+        c: &CertificateDer,
+        d: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
         verify_tls12_signature(m, c, d, &self.0.signature_verification_algorithms)
     }
-    fn verify_tls13_signature(&self, m: &[u8], c: &CertificateDer, d: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+    fn verify_tls13_signature(
+        &self,
+        m: &[u8],
+        c: &CertificateDer,
+        d: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
         verify_tls13_signature(m, c, d, &self.0.signature_verification_algorithms)
     }
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
@@ -197,13 +261,28 @@ impl ClientCertVerifier for ByFingerprint {
     fn root_hint_subjects(&self) -> &[DistinguishedName] {
         &[]
     }
-    fn verify_client_cert(&self, _: &CertificateDer, _: &[CertificateDer], _: UnixTime) -> Result<ClientCertVerified, rustls::Error> {
+    fn verify_client_cert(
+        &self,
+        _: &CertificateDer,
+        _: &[CertificateDer],
+        _: UnixTime,
+    ) -> Result<ClientCertVerified, rustls::Error> {
         Ok(ClientCertVerified::assertion())
     }
-    fn verify_tls12_signature(&self, m: &[u8], c: &CertificateDer, d: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+    fn verify_tls12_signature(
+        &self,
+        m: &[u8],
+        c: &CertificateDer,
+        d: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
         verify_tls12_signature(m, c, d, &self.0.signature_verification_algorithms)
     }
-    fn verify_tls13_signature(&self, m: &[u8], c: &CertificateDer, d: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+    fn verify_tls13_signature(
+        &self,
+        m: &[u8],
+        c: &CertificateDer,
+        d: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
         verify_tls13_signature(m, c, d, &self.0.signature_verification_algorithms)
     }
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
@@ -224,8 +303,12 @@ pub struct Tls {
 
 /// Fingerprint of the certificate the other end of `c` proved it holds.
 fn peer_fp(c: &Connection) -> String {
-    let certs = c.peer_identity().and_then(|i| i.downcast::<Vec<CertificateDer<'static>>>().ok());
-    certs.and_then(|c| c.first().map(|c| fingerprint(c))).unwrap_or_default()
+    let certs = c
+        .peer_identity()
+        .and_then(|i| i.downcast::<Vec<CertificateDer<'static>>>().ok());
+    certs
+        .and_then(|c| c.first().map(|c| fingerprint(c)))
+        .unwrap_or_default()
 }
 
 impl Tls {
@@ -251,13 +334,25 @@ impl Tls {
         client.alpn_protocols = vec![ALPN.to_vec()];
         server.alpn_protocols = vec![ALPN.to_vec()];
         let mut transport = TransportConfig::default();
-        transport.keep_alive_interval(Some(KEEP_ALIVE)).max_idle_timeout(Some(IDLE.try_into().expect("idle timeout")));
+        transport
+            .keep_alive_interval(Some(KEEP_ALIVE))
+            .max_idle_timeout(Some(IDLE.try_into().expect("idle timeout")));
         let transport = Arc::new(transport);
-        let mut client = ClientConfig::new(Arc::new(QuicClientConfig::try_from(Arc::new(client)).expect("QUIC cipher suite")));
+        let mut client = ClientConfig::new(Arc::new(
+            QuicClientConfig::try_from(Arc::new(client)).expect("QUIC cipher suite"),
+        ));
         client.transport_config(transport.clone());
-        let mut server = ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(Arc::new(server)).expect("QUIC cipher suite")));
+        let mut server = ServerConfig::with_crypto(Arc::new(
+            QuicServerConfig::try_from(Arc::new(server)).expect("QUIC cipher suite"),
+        ));
         server.transport_config(transport);
-        Self { me: id.fingerprint(), client, server, endpoint: Mutex::new(None), links: Mutex::new(HashMap::new()) }
+        Self {
+            me: id.fingerprint(),
+            client,
+            server,
+            endpoint: Mutex::new(None),
+            links: Mutex::new(HashMap::new()),
+        }
     }
 
     fn endpoint(&self) -> io::Result<Endpoint> {
@@ -274,25 +369,46 @@ impl Tls {
     /// fingerprint. A handshake that never completes fails as `HostUnreachable` (the device was never
     /// reached), unlike `TimedOut` later (it went silent); the wrong device there fails with `WRONG_DEVICE`.
     async fn link(&self, to: SocketAddr, expect: Option<&str>) -> io::Result<(Connection, String)> {
-        let cached = self.links.lock().unwrap().get(&to).filter(|(c, fp)| c.close_reason().is_none() && expect.is_none_or(|e| e == fp)).cloned();
+        let cached = self
+            .links
+            .lock()
+            .unwrap()
+            .get(&to)
+            .filter(|(c, fp)| c.close_reason().is_none() && expect.is_none_or(|e| e == fp))
+            .cloned();
         if let Some(link) = cached {
             return Ok(link);
         }
         // a host that never answers fails the handshake after IDLE
         let unreachable = io::ErrorKind::HostUnreachable;
-        let conn = self.endpoint()?.connect(to, "loka").map_err(|e| io::Error::new(unreachable, e))?.await.map_err(|e| io::Error::new(unreachable, e))?;
+        let conn = self
+            .endpoint()?
+            .connect(to, "loka")
+            .map_err(|e| io::Error::new(unreachable, e))?
+            .await
+            .map_err(|e| io::Error::new(unreachable, e))?;
         let fp = peer_fp(&conn);
         if expect.is_some_and(|e| e != fp) {
             conn.close(0u32.into(), b"");
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, WRONG_DEVICE));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                WRONG_DEVICE,
+            ));
         }
-        self.links.lock().unwrap().insert(to, (conn.clone(), fp.clone()));
+        self.links
+            .lock()
+            .unwrap()
+            .insert(to, (conn.clone(), fp.clone()));
         Ok((conn, fp))
     }
 
     /// A new stream to `to`; with `expect`, only if the device there is that fingerprint (errors: `link`).
     /// The peer sees the stream once something is written on it.
-    pub async fn connect(&self, to: SocketAddr, expect: Option<&str>) -> io::Result<(Stream, String)> {
+    pub async fn connect(
+        &self,
+        to: SocketAddr,
+        expect: Option<&str>,
+    ) -> io::Result<(Stream, String)> {
         let (conn, fp) = self.link(to, expect).await?;
         Ok((Stream::new(conn.open_bi().await?), fp))
     }
@@ -314,7 +430,11 @@ impl Tls {
                     let Ok(conn) = incoming.await else { return };
                     let fp = peer_fp(&conn);
                     while let Ok(s) = conn.accept_bi().await {
-                        if tx.send((Stream::new(s), fp.clone(), conn.remote_address())).await.is_err() {
+                        if tx
+                            .send((Stream::new(s), fp.clone(), conn.remote_address()))
+                            .await
+                            .is_err()
+                        {
                             return;
                         }
                     }
@@ -330,7 +450,10 @@ pub struct Listener(mpsc::Receiver<(Stream, String, SocketAddr)>);
 impl Listener {
     /// The next stream a device opened: the stream, that device's fingerprint and its address.
     pub async fn accept(&mut self) -> io::Result<(Stream, String, SocketAddr)> {
-        self.0.recv().await.ok_or_else(|| io::Error::other("listener stopped"))
+        self.0
+            .recv()
+            .await
+            .ok_or_else(|| io::Error::other("listener stopped"))
     }
 }
 
@@ -341,7 +464,11 @@ mod tests {
 
     #[tokio::test]
     async fn both_ends_learn_who_the_other_is_and_impostors_are_refused() {
-        let (a, b, c) = (Tls::new(&Identity::generate()), Tls::new(&Identity::generate()), Tls::new(&Identity::generate()));
+        let (a, b, c) = (
+            Tls::new(&Identity::generate()),
+            Tls::new(&Identity::generate()),
+            Tls::new(&Identity::generate()),
+        );
         let port = 53387;
         let addr: SocketAddr = ([127, 0, 0, 1], port).into();
         let mut listener = b.listen(port).unwrap();
@@ -378,9 +505,23 @@ mod tests {
         assert_eq!(got.recv().await, Some(5));
 
         // b is paired as "the device at addr": a connection expecting c there fails
-        assert_eq!(a.connect(addr, Some(&c.me)).await.map(|_| ()).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            a.connect(addr, Some(&c.me))
+                .await
+                .map(|_| ())
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
         // nothing answers there: never reached, not "went silent"
-        assert_eq!(a.connect(([127, 0, 0, 1], 53376).into(), None).await.map(|_| ()).unwrap_err().kind(), io::ErrorKind::HostUnreachable);
+        assert_eq!(
+            a.connect(([127, 0, 0, 1], 53376).into(), None)
+                .await
+                .map(|_| ())
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::HostUnreachable
+        );
 
         // a sender that drops everything (its last connection handle too) right after shutdown loses nothing
         let big = vec![7u8; 3 << 20];
@@ -395,7 +536,10 @@ mod tests {
 
     #[test]
     fn pairing_code_needs_both_nonces_and_knows_who_asked() {
-        let (a, b) = (Identity::generate().fingerprint(), Identity::generate().fingerprint());
+        let (a, b) = (
+            Identity::generate().fingerprint(),
+            Identity::generate().fingerprint(),
+        );
         let (na, nb) = (nonce(), nonce());
         let code = pairing_code(&a, &b, &na, &nb);
         assert_eq!(code.len(), 7);

@@ -60,7 +60,11 @@ impl Shell {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         let terminal = cx.new(|cx| terminal::TerminalView::new(state.clone(), cx));
-        Self { state, terminal, observed_bounds: false }
+        Self {
+            state,
+            terminal,
+            observed_bounds: false,
+        }
     }
 }
 
@@ -72,7 +76,8 @@ impl Render for Shell {
         // The Windows caption glyphs follow the maximised state; repaint on resize.
         if !self.observed_bounds {
             self.observed_bounds = true;
-            cx.observe_window_bounds(window, |_, _, cx| cx.notify()).detach();
+            cx.observe_window_bounds(window, |_, _, cx| cx.notify())
+                .detach();
         }
         let route = state.route;
         let peers = state.live_peers().len();
@@ -91,15 +96,30 @@ impl Render for Shell {
             .bg(theme.ink)
             .text_color(theme.fg)
             .font_family(".SystemUIFont")
-            .on_action(cx.listener(|_this, _: &crate::HideMain, window, _cx| window.remove_window()))
-            .child(title_bar::render(&self.state, &theme, window.is_maximized(), cx))
+            .on_action(
+                cx.listener(|_this, _: &crate::HideMain, window, _cx| window.remove_window()),
+            )
+            .child(title_bar::render(
+                &self.state,
+                &theme,
+                window.is_maximized(),
+                cx,
+            ))
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .flex_1()
                     .min_h_0()
-                    .child(sidebar(&self.state, route, accent, &theme, peers, paired, cx))
+                    .child(sidebar(
+                        &self.state,
+                        route,
+                        accent,
+                        &theme,
+                        peers,
+                        paired,
+                        cx,
+                    ))
                     .child(
                         div()
                             .id("page")
@@ -124,11 +144,16 @@ impl Render for Shell {
                     .border_color(theme.line)
                     .text_xs()
                     .text_color(theme.faint)
-                    .child(format!("{peers} live · {paired} paired · {screens} screen(s)"))
+                    .child(format!(
+                        "{peers} live · {paired} paired · {screens} screen(s)"
+                    ))
                     .child(status),
             )
             // A pairing request covers the whole window, sidebar included, wherever the user is.
-            .when_some(pairing::prompt_modal(&self.state, &theme, cx), |shell, prompt| shell.child(prompt))
+            .when_some(
+                pairing::prompt_modal(&self.state, &theme, cx),
+                |shell, prompt| shell.child(prompt),
+            )
     }
 }
 
@@ -155,31 +180,170 @@ fn sidebar(
         .border_color(theme.line)
         .bg(theme.raised)
         .child(section_label(theme, "Nearby"))
-        .child(nav_item(state, Route::Home, route, format!("Home · {peers} live"), accent, theme, cx))
-        .child(nav_item(state, Route::Devices, route, "Devices".into(), accent, theme, cx))
-        .child(nav_item(state, Route::Pairing, route, "Pairing".into(), accent, theme, cx))
+        .child(nav_item(
+            state,
+            Route::Home,
+            route,
+            format!("Home · {peers} live"),
+            accent,
+            theme,
+            cx,
+        ))
+        .child(nav_item(
+            state,
+            Route::Devices,
+            route,
+            "Devices".into(),
+            accent,
+            theme,
+            cx,
+        ))
+        .child(nav_item(
+            state,
+            Route::Pairing,
+            route,
+            "Pairing".into(),
+            accent,
+            theme,
+            cx,
+        ))
         .child(section_label(theme, "This computer"))
-        .child(nav_item(state, Route::Checks, route, "Checks".into(), accent, theme, cx))
-        .child(nav_item(state, Route::Calibrate, route, "Calibrate".into(), accent, theme, cx))
-        .child(nav_item(state, Route::Mark, route, "Marks".into(), accent, theme, cx))
-        .child(nav_item(state, Route::Portal, route, "Portal".into(), accent, theme, cx))
+        .child(nav_item(
+            state,
+            Route::Checks,
+            route,
+            "Checks".into(),
+            accent,
+            theme,
+            cx,
+        ))
+        .child(nav_item(
+            state,
+            Route::Calibrate,
+            route,
+            "Calibrate".into(),
+            accent,
+            theme,
+            cx,
+        ))
+        .child(nav_item(
+            state,
+            Route::Mark,
+            route,
+            "Marks".into(),
+            accent,
+            theme,
+            cx,
+        ))
+        .child(nav_item(
+            state,
+            Route::Portal,
+            route,
+            "Portal".into(),
+            accent,
+            theme,
+            cx,
+        ))
         .child(section_label(theme, "Across the link"))
-        .child(nav_item(state, Route::Transfers, route, "Transfers".into(), accent, theme, cx))
-        .child(nav_item(state, Route::Remote, route, "Remote".into(), accent, theme, cx))
-        .child(nav_item(state, Route::Terminal, route, "Terminal".into(), accent, theme, cx))
-        .child(nav_item(state, Route::ClipHistory, route, "Clip history".into(), accent, theme, cx))
-        .child(nav_item(state, Route::Outbox, route, "Outbox".into(), accent, theme, cx))
+        .child(nav_item(
+            state,
+            Route::Transfers,
+            route,
+            "Transfers".into(),
+            accent,
+            theme,
+            cx,
+        ))
+        .child(nav_item(
+            state,
+            Route::Remote,
+            route,
+            "Remote".into(),
+            accent,
+            theme,
+            cx,
+        ))
+        .child(nav_item(
+            state,
+            Route::Terminal,
+            route,
+            "Terminal".into(),
+            accent,
+            theme,
+            cx,
+        ))
+        .child(nav_item(
+            state,
+            Route::ClipHistory,
+            route,
+            "Clip history".into(),
+            accent,
+            theme,
+            cx,
+        ))
+        .child(nav_item(
+            state,
+            Route::Outbox,
+            route,
+            "Outbox".into(),
+            accent,
+            theme,
+            cx,
+        ))
         .child(section_label(theme, "This app"))
-        .child(nav_item(state, Route::Sharing, route, "Sharing".into(), accent, theme, cx))
-        .child(nav_item(state, Route::Pointer, route, "Pointer".into(), accent, theme, cx))
-        .child(nav_item(state, Route::About, route, "About".into(), accent, theme, cx))
-        .child(nav_item(state, Route::UpdatePrompt, route, "Update".into(), accent, theme, cx))
+        .child(nav_item(
+            state,
+            Route::Sharing,
+            route,
+            "Sharing".into(),
+            accent,
+            theme,
+            cx,
+        ))
+        .child(nav_item(
+            state,
+            Route::Pointer,
+            route,
+            "Pointer".into(),
+            accent,
+            theme,
+            cx,
+        ))
+        .child(nav_item(
+            state,
+            Route::About,
+            route,
+            "About".into(),
+            accent,
+            theme,
+            cx,
+        ))
+        .child(nav_item(
+            state,
+            Route::UpdatePrompt,
+            route,
+            "Update".into(),
+            accent,
+            theme,
+            cx,
+        ))
         .child(div().flex_1())
-        .child(div().text_xs().text_color(theme.faint).child(format!("{paired} paired · GPUI shell A2")))
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.faint)
+                .child(format!("{paired} paired · GPUI shell A2")),
+        )
 }
 
 fn section_label(theme: &tenkai_app::theme::Theme, text: &'static str) -> Div {
-    div().px_2().pt_3().pb_1().text_xs().text_color(theme.faint).child(text)
+    div()
+        .px_2()
+        .pt_3()
+        .pb_1()
+        .text_xs()
+        .text_color(theme.faint)
+        .child(text)
 }
 
 fn nav_item(
@@ -205,7 +369,10 @@ fn nav_item(
         .text_sm()
         .cursor_pointer()
         .when(active, |d| d.bg(accent.alpha(0.16)).text_color(accent_text))
-        .when(!active, |d| d.text_color(muted).hover(move |s| s.bg(wash).text_color(text)))
+        .when(!active, |d| {
+            d.text_color(muted)
+                .hover(move |s| s.bg(wash).text_color(text))
+        })
         .child(label)
         .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
             entity.update(cx, |state, cx| {
@@ -286,7 +453,13 @@ pub fn page_heading(route: Route, note: &str, theme: &tenkai_app::theme::Theme) 
 
 /// A plain card shell. Callers set the surface and border from the theme.
 pub fn card() -> Div {
-    div().flex().flex_col().gap_3().p_4().rounded_xl().border_1()
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_4()
+        .rounded_xl()
+        .border_1()
 }
 
 /// A button that goes to `route`. Shared by Home and the panels.
@@ -303,7 +476,9 @@ pub fn link(
     let wash = theme.wash(0.06);
     let hover = theme.wash(0.12);
     div()
-        .id(ElementId::Name(format!("link-{}-{label}", route as usize).into()))
+        .id(ElementId::Name(
+            format!("link-{}-{label}", route as usize).into(),
+        ))
         .px_3()
         .py_1p5()
         .rounded_md()

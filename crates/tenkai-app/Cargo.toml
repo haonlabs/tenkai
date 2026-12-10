@@ -31,7 +31,7 @@ outDir = "../../target/release/bundle"
 binaries = [{ path = "Tenkai", main = true }]
 beforePackagingCommand = "cargo build -p tenkai-app --release"
 # A .icns is copied as-is on macOS; the .ico is the Windows installer icon.
-icons = ["../../src-tauri/icons/icon.icns", "../../src-tauri/icons/icon.ico"]
+icons = ["assets/icons/icon.icns", "assets/icons/icon.ico"]
 # ../.. is resolved to the workspace root. On macOS these land in
 # Tenkai.app/Contents/Resources, on Windows next to Tenkai.exe.
 resources = ["../../NOTICE", "../../THIRD-PARTY-LICENSES.html"]

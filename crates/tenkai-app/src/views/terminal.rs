@@ -960,11 +960,14 @@ impl Render for TerminalView {
         if self.model.is_none() && self.status == Status::Picker {
             let target = {
                 let state = self.state.read(cx);
-                state
-                    .remote
-                    .device
-                    .as_deref()
-                    .and_then(|fp| state.device.paired.iter().find(|p| p.fingerprint == fp).cloned())
+                state.remote.device.as_deref().and_then(|fp| {
+                    state
+                        .device
+                        .paired
+                        .iter()
+                        .find(|p| p.fingerprint == fp)
+                        .cloned()
+                })
             };
             if let Some(device) = target {
                 self.begin_remote(device, window, cx);

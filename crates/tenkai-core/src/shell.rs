@@ -32,9 +32,17 @@ fn other(e: impl std::fmt::Display) -> io::Error {
 async fn read_size(r: &mut (impl AsyncRead + Unpin)) -> io::Result<PtySize> {
     let (cols, rows) = (r.read_u16_le().await?, r.read_u16_le().await?);
     if cols == 0 || rows == 0 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "empty terminal size"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "empty terminal size",
+        ));
     }
-    Ok(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+    Ok(PtySize {
+        rows,
+        cols,
+        pixel_width: 0,
+        pixel_height: 0,
+    })
 }
 
 /// Runs one shell for an authenticated, permitted peer until either side ends.
@@ -42,7 +50,10 @@ pub async fn serve(s: Stream) -> io::Result<()> {
     let (mut rd, mut wr) = tokio::io::split(s);
     let size = read_size(&mut rd).await?;
     let pair = native_pty_system().openpty(size).map_err(other)?;
-    let mut child = pair.slave.spawn_command(CommandBuilder::new_default_prog()).map_err(other)?;
+    let mut child = pair
+        .slave
+        .spawn_command(CommandBuilder::new_default_prog())
+        .map_err(other)?;
     drop(pair.slave);
     let mut killer = child.clone_killer();
     let mut reader = pair.master.try_clone_reader().map_err(other)?;
@@ -87,7 +98,11 @@ pub async fn serve(s: Stream) -> io::Result<()> {
     r
 }
 
-async fn input(rd: &mut (impl AsyncRead + Unpin), to_pty: &mpsc::Sender<Vec<u8>>, master: &Master) -> io::Result<()> {
+async fn input(
+    rd: &mut (impl AsyncRead + Unpin),
+    to_pty: &mpsc::Sender<Vec<u8>>,
+    master: &Master,
+) -> io::Result<()> {
     loop {
         match rd.read_u8().await? {
             DATA => {
@@ -103,7 +118,12 @@ async fn input(rd: &mut (impl AsyncRead + Unpin), to_pty: &mpsc::Sender<Vec<u8>>
                     m.resize(size).map_err(other)?;
                 }
             }
-            _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "unknown terminal frame")),
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unknown terminal frame",
+                ))
+            }
         }
     }
 }
@@ -118,11 +138,18 @@ fn size_bytes(cols: u16, rows: u16) -> [u8; 4] {
 }
 
 /// Opens a shell on paired device `fingerprint`. Raw output arrives on the returned receiver; an empty
-/// chunk means the session ended. The caller forwards it to its UI (Tauri: the React terminal's Channel).
-pub async fn open(core: &Arc<Core>, fingerprint: String, cols: u16, rows: u16) -> Result<(u64, mpsc::UnboundedReceiver<Vec<u8>>), String> {
+/// chunk means the session ended. The caller forwards it to its UI (the GPUI terminal view).
+pub async fn open(
+    core: &Arc<Core>,
+    fingerprint: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(u64, mpsc::UnboundedReceiver<Vec<u8>>), String> {
     let s = core.open_service(&fingerprint, kvm::Service::Shell).await?;
     let (mut rd, mut wr) = tokio::io::split(s);
-    wr.write_all(&size_bytes(cols, rows)).await.map_err(|e| e.to_string())?;
+    wr.write_all(&size_bytes(cols, rows))
+        .await
+        .map_err(|e| e.to_string())?;
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     SESSIONS.lock().unwrap().insert(id, tx);
@@ -159,7 +186,12 @@ fn push(id: u64, frames: impl IntoIterator<Item = Vec<u8>>) {
 
 /// Keyboard input from the UI.
 pub fn write(id: u64, data: String) {
-    push(id, data.as_bytes().chunks(u16::MAX as usize).map(|c| [&[DATA][..], &(c.len() as u16).to_le_bytes(), c].concat()));
+    push(
+        id,
+        data.as_bytes()
+            .chunks(u16::MAX as usize)
+            .map(|c| [&[DATA][..], &(c.len() as u16).to_le_bytes(), c].concat()),
+    );
 }
 
 /// The UI's viewport changed.
@@ -183,7 +215,11 @@ mod tests {
         let mut buf = [0u8; 4096];
         while !String::from_utf8_lossy(seen).contains(marker) {
             let n = s.read(&mut buf).await.unwrap();
-            assert!(n > 0, "stream ended before {marker:?}: {}", String::from_utf8_lossy(seen));
+            assert!(
+                n > 0,
+                "stream ended before {marker:?}: {}",
+                String::from_utf8_lossy(seen)
+            );
             seen.extend_from_slice(&buf[..n]);
         }
     }
@@ -194,7 +230,10 @@ mod tests {
 
     #[tokio::test]
     async fn remote_shell_runs_commands_and_ends_when_the_shell_exits() {
-        let (srv, cli) = (Tls::new(&Identity::generate()), Tls::new(&Identity::generate()));
+        let (srv, cli) = (
+            Tls::new(&Identity::generate()),
+            Tls::new(&Identity::generate()),
+        );
         let expect = srv.me.clone();
         let port = 53383;
         let addr = ([127, 0, 0, 1], port).into();
@@ -211,15 +250,33 @@ mod tests {
         // ConPTY asks for the cursor position first and waits; xterm.js answers that by itself
         #[cfg(windows)]
         {
-            timeout(Duration::from_secs(20), read_until(&mut s, &mut seen, "\x1b[6n")).await.expect("cursor query");
+            timeout(
+                Duration::from_secs(20),
+                read_until(&mut s, &mut seen, "\x1b[6n"),
+            )
+            .await
+            .expect("cursor query");
             s.write_all(&data("\x1b[1;1R")).await.unwrap();
         }
-        s.write_all(&[data(cmd), [&[RESIZE][..], &size_bytes(120, 40)].concat()].concat()).await.unwrap();
-        let got = timeout(Duration::from_secs(20), read_until(&mut s, &mut seen, marker)).await;
-        assert!(got.is_ok(), "marker never came back: {:?}", String::from_utf8_lossy(&seen));
+        s.write_all(&[data(cmd), [&[RESIZE][..], &size_bytes(120, 40)].concat()].concat())
+            .await
+            .unwrap();
+        let got = timeout(
+            Duration::from_secs(20),
+            read_until(&mut s, &mut seen, marker),
+        )
+        .await;
+        assert!(
+            got.is_ok(),
+            "marker never came back: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
 
         s.write_all(&data("exit\r")).await.unwrap();
-        timeout(Duration::from_secs(20), s.read_to_end(&mut seen)).await.expect("stream ends after exit").unwrap();
+        timeout(Duration::from_secs(20), s.read_to_end(&mut seen))
+            .await
+            .expect("stream ends after exit")
+            .unwrap();
         server.await.unwrap().unwrap();
     }
 }

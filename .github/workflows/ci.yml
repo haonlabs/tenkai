@@ -1,8 +1,7 @@
 name: CI
 
-# During the Tauri → GPUI transition this builds and tests the whole workspace
-# (tenkai-core, the GPUI app and the still-shipping Tauri app) on macOS and
-# Windows, then keeps producing the existing unsigned Tauri installers.
+# Builds and tests the whole Rust workspace (tenkai-core and the GPUI app) on
+# macOS and Windows. No npm, no Tauri: the app is pure Rust.
 on:
   push:
     branches: [main]
@@ -23,72 +22,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: . -> target
-      # src-tauri is still a workspace member and its build reads ../dist.
-      - run: npm ci
-      - run: npm run build
-      # The tree is not rustfmt-clean yet (tenkai-core, src-tauri and A2's
-      # view stubs). A strict format gate would rewrite files the parallel
-      # view pieces are still editing, so it waits for the switch-over.
-      - run: cargo clippy -p tenkai-app --all-targets --no-deps -- -D warnings
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo build -p tenkai-app --release
-
-  macos:
-    name: macOS arm64 (.dmg)
-    # Installers are only needed on main pushes; pull requests run the workspace job.
-    if: github.event_name != 'pull_request'
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: . -> target
-      - run: npm ci
-      - run: npm run tauri build -- --target aarch64-apple-darwin --bundles dmg --config '{"bundle":{"createUpdaterArtifacts":false}}'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tenkai-macos-arm64
-          path: target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
-          if-no-files-found: error
-
-  windows:
-    name: Windows x64 (.msi + .exe)
-    if: github.event_name != 'pull_request'
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: . -> target
-      - run: npm ci
-      - run: npm run build
-      - run: npm run tauri build -- --target x86_64-pc-windows-msvc --bundles msi,nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tenkai-windows-x64
-          path: |
-            target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
-            target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
-          if-no-files-found: error

@@ -3,6 +3,36 @@
 What changed in each released version of Tenkai, newest first. The release workflow reads the version
 headings, so keep their format.
 
+## 0.10.0 — Native app, no more WebView
+
+- **Rewritten from the ground up on GPUI**: the interface is now drawn natively in Rust instead of
+  Tauri 2 + React in a WebView. Same screens, tray, overlays, pairing, updates and terminal; no Node,
+  npm, Vite or Tailwind in the build, and no WebView2 dependency on Windows.
+- **Smaller and faster**: the installer and app are smaller, startup is quicker, and windows resize
+  without a WebView in the middle.
+- **macOS and Windows only.** The Android app, the phone simulator, and the Linux desktop and
+  `--headless` code are gone.
+- **Still works with your 0.9.x computers.** The network protocol and ports are unchanged (UDP 53318),
+  so a 0.10.0 computer pairs with and crosses to a 0.9.x one. A new protocol comes later, in the
+  Phase 5 clean-room release.
+- **Windows: the MSI is gone.** Releases ship the NSIS `Tenkai_<version>_x64-setup.exe` only, from the
+  same install folder and uninstall entry as before, so 0.9.x installs update into it.
+- **One-time preference reset**: the accent colour and the click sound go back to their defaults,
+  because the old WebView kept them in browser storage. Pairings, portals, the device identity and
+  every other setting carry over untouched.
+- **Dock and close still hide to the menu bar.** Closing the window, `Cmd+W`, `Cmd+Q` or the Dock's
+  Quit keeps sharing running in the menu bar; only Quit in the menu-bar menu exits. Logout, restart
+  and shutdown are never intercepted.
+- **One-time WebView cleanup**: the folders the old app's WebView left behind
+  (`~/Library/WebKit/id.haonlabs.tenkai`, `~/Library/Caches/id.haonlabs.tenkai`,
+  `%LOCALAPPDATA%\id.haonlabs.tenkai\EBWebView`) are removed on the first launch. The settings and
+  data folder itself is never touched.
+
+**macOS:** open `Tenkai_0.10.0_aarch64.dmg` and drag Tenkai to Applications. The app is unsigned:
+first launch, right-click → **Open** (or System Settings → Privacy & Security → **Open Anyway**).
+Allow Accessibility and Local Network. **Windows:** run `Tenkai_0.10.0_x64-setup.exe`;
+SmartScreen → **More info → Run anyway**.
+
 ## 0.9.12 — Mac cursor stays hidden while driving another computer
 
 - **Fix**: while a Mac drove another computer, its own cursor could come back (two cursors, clicks still went

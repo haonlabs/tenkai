@@ -15,12 +15,18 @@ use crate::{kvm, network::secure::Stream, Core};
 /// Owner: WebDAV for `root` on this one stream until the viewer hangs up.
 pub async fn serve(s: Stream, root: PathBuf) -> io::Result<()> {
     // dav-server maps request paths below `root` and refuses `..` past it
-    let dav = DavHandler::builder().filesystem(LocalFs::new(root, false, false, false)).locksystem(MemLs::new()).build_handler();
+    let dav = DavHandler::builder()
+        .filesystem(LocalFs::new(root, false, false, false))
+        .locksystem(MemLs::new())
+        .build_handler();
     let svc = service_fn(move |req| {
         let dav = dav.clone();
         async move { Ok::<_, Infallible>(dav.handle(req).await) }
     });
-    http1::Builder::new().serve_connection(TokioIo::new(s), svc).await.map_err(io::Error::other)
+    http1::Builder::new()
+        .serve_connection(TokioIo::new(s), svc)
+        .await
+        .map_err(io::Error::other)
 }
 
 /// Local proxy port per device fingerprint.
@@ -36,7 +42,9 @@ pub async fn open(core: &Arc<Core>, fingerprint: String) -> Result<String, Strin
         match proxies.iter().find(|(fp, _)| *fp == fingerprint) {
             Some(&(_, port)) => port,
             None => {
-                let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| format!("Couldn't open the shared folder: {e}"))?;
+                let listener = TcpListener::bind("127.0.0.1:0")
+                    .await
+                    .map_err(|e| format!("Couldn't open the shared folder: {e}"))?;
                 let port = listener.local_addr().map_err(|e| e.to_string())?.port();
                 core.spawn(proxy(core.clone(), listener, fingerprint.clone()));
                 proxies.push((fingerprint, port));
@@ -69,7 +77,11 @@ async fn mount(port: u16) -> Result<String, String> {
     // shortcut: WebClient refuses files over 50 MB (FileSizeLimitInBytes), raising it needs admin registry edits.
     let unc = format!(r"\\127.0.0.1@{port}\DavWWWRoot");
     // explorer's exit code means nothing, so only a failure to start counts
-    std::process::Command::new("explorer").arg(&unc).creation_flags(CREATE_NO_WINDOW).spawn().map_err(|e| format!("Couldn't open Explorer: {e}"))?;
+    std::process::Command::new("explorer")
+        .arg(&unc)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Couldn't open Explorer: {e}"))?;
     Ok(unc)
 }
 
@@ -77,12 +89,18 @@ async fn mount(port: u16) -> Result<String, String> {
 async fn mount(port: u16) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         let script = format!("POSIX path of (mount volume \"http://127.0.0.1:{port}/\")");
-        let out = std::process::Command::new("osascript").args(["-e", &script]).output().map_err(|e| e.to_string())?;
+        let out = std::process::Command::new("osascript")
+            .args(["-e", &script])
+            .output()
+            .map_err(|e| e.to_string())?;
         if !out.status.success() {
             return Err("macOS couldn't connect to the shared folder".to_string());
         }
         let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        std::process::Command::new("open").arg(&path).status().map_err(|e| e.to_string())?;
+        std::process::Command::new("open")
+            .arg(&path)
+            .status()
+            .map_err(|e| e.to_string())?;
         Ok(path)
     })
     .await
@@ -103,13 +121,19 @@ mod tests {
     /// One raw HTTP/1.1 request over a fresh pinned pair of devices (the owner on UDP `port`); the
     /// whole response.
     async fn request(port: u16, root: PathBuf, raw: Vec<u8>) -> Vec<u8> {
-        let (owner, viewer) = (Tls::new(&Identity::generate()), Tls::new(&Identity::generate()));
+        let (owner, viewer) = (
+            Tls::new(&Identity::generate()),
+            Tls::new(&Identity::generate()),
+        );
         let mut listener = owner.listen(port).unwrap();
         tokio::spawn(async move {
             let (s, _, _) = listener.accept().await.unwrap();
             let _ = serve(s, root).await;
         });
-        let (mut s, _) = viewer.connect(([127, 0, 0, 1], port).into(), Some(&owner.me)).await.unwrap();
+        let (mut s, _) = viewer
+            .connect(([127, 0, 0, 1], port).into(), Some(&owner.me))
+            .await
+            .unwrap();
         s.write_all(&raw).await.unwrap();
         let mut out = Vec::new();
         let mut buf = [0u8; 4096];
@@ -127,17 +151,38 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let body = b"hello \x00\xff shared folder";
 
-        let mut put = format!("PUT /note.bin HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: {}\r\n\r\n", body.len()).into_bytes();
+        let mut put = format!(
+            "PUT /note.bin HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
         put.extend_from_slice(body);
         let res = request(53382, root.clone(), put).await;
-        assert!(res.starts_with(b"HTTP/1.1 201"), "{}", String::from_utf8_lossy(&res));
+        assert!(
+            res.starts_with(b"HTTP/1.1 201"),
+            "{}",
+            String::from_utf8_lossy(&res)
+        );
         assert_eq!(std::fs::read(root.join("note.bin")).unwrap(), body);
 
-        let res = request(53381, root.clone(), b"GET /note.bin HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".to_vec()).await;
-        assert!(res.starts_with(b"HTTP/1.1 200") && res.ends_with(body), "{}", String::from_utf8_lossy(&res));
+        let res = request(
+            53381,
+            root.clone(),
+            b"GET /note.bin HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".to_vec(),
+        )
+        .await;
+        assert!(
+            res.starts_with(b"HTTP/1.1 200") && res.ends_with(body),
+            "{}",
+            String::from_utf8_lossy(&res)
+        );
 
         let res = request(53380, root.clone(), b"PUT /../escaped HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 3\r\n\r\nbad".to_vec()).await;
-        assert!(!base.join("escaped").exists(), "wrote outside the shared folder: {}", String::from_utf8_lossy(&res));
+        assert!(
+            !base.join("escaped").exists(),
+            "wrote outside the shared folder: {}",
+            String::from_utf8_lossy(&res)
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }

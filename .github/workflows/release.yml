@@ -20,189 +20,13 @@ jobs:
     # Signing only ever happens for a v* tag, never a branch dispatched by hand.
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-      - name: Tag matches every manifest version
-        shell: bash
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          [[ "$TAG" == v* ]] || { echo "Run this workflow on a v* tag, not $TAG"; exit 1; }
-          VERSION="${TAG#v}"
-          CONF=$(jq -r '.version' src-tauri/tauri.conf.json)
-          CARGO=$(awk -F'"' '/^version = /{print $2; exit}' src-tauri/Cargo.toml)
-          PKG=$(jq -r '.version' package.json)
-          for pair in "tauri.conf.json=$CONF" "Cargo.toml=$CARGO" "package.json=$PKG"; do
-            name=${pair%%=*}; got=${pair#*=}
-            [[ "$got" == "$VERSION" ]] || { echo "$name has version $got, tag is $VERSION"; exit 1; }
-          done
-          echo "Version $VERSION matches tauri.conf.json, Cargo.toml and package.json." >> "$GITHUB_STEP_SUMMARY"
-
-  macos:
-    name: macOS arm64
-    needs: version
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: macos-latest
-    # Signing secrets live in the `release` environment, which only tags v* may use.
-    environment: release
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version: 22
-          cache: npm
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          targets: aarch64-apple-darwin
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: . -> target
-      - run: npm ci
-      - run: npm run tauri build -- --target aarch64-apple-darwin --bundles app,dmg
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: macos-arm64
-          if-no-files-found: error
-          path: |
-            target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
-            target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz
-            target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
-
-  windows:
-    name: Windows x64
-    needs: version
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: windows-latest
-    environment: release
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version: 22
-          cache: npm
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: . -> target
-      - run: npm ci
-      - run: npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis,msi
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: windows-x64
-          if-no-files-found: error
-          path: |
-            target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
-            target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe.sig
-            target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
-
-  release:
-    name: Publish release
-    needs: [version, macos, windows]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    # Only this job writes to the repository (release + assets).
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          path: artifacts
-      - name: Create draft, upload assets, publish
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          [[ "$TAG" == v* ]] || { echo "Run this workflow on a v* tag, not $TAG"; exit 1; }
-          VERSION="${TAG#v}"
-
-          APP=$(find artifacts -name '*.app.tar.gz' | head -1)
-          APP_SIG=$(find artifacts -name '*.app.tar.gz.sig' | head -1)
-          EXE=$(find artifacts -name '*setup.exe' | head -1)
-          EXE_SIG=$(find artifacts -name '*setup.exe.sig' | head -1)
-          for f in "$APP" "$APP_SIG" "$EXE" "$EXE_SIG"; do
-            [[ -s "$f" ]] || { echo "Missing updater artifact (app=$APP sig=$APP_SIG exe=$EXE exesig=$EXE_SIG)"; exit 1; }
-          done
-
-          # Release notes: the version's section in CHANGES.md, heading removed.
-          awk -v ver="$VERSION" 'index($0, "## " ver " ") == 1 { f=1; next } f && /^## / { exit } f' CHANGES.md > notes.md
-          [[ -s notes.md ]] || { echo "No 0.9.x section in CHANGES.md for $VERSION"; exit 1; }
-
-          URL="https://github.com/haonlabs/tenkai/releases/download/$TAG"
-          jq -n \
-            --arg version "$VERSION" \
-            --arg notes "$(cat notes.md)" \
-            --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --arg app_sig "$(cat "$APP_SIG")" \
-            --arg app_url "$URL/$(basename "$APP")" \
-            --arg exe_sig "$(cat "$EXE_SIG")" \
-            --arg exe_url "$URL/$(basename "$EXE")" \
-            '{version: $version, notes: $notes, pub_date: $pub_date,
-              platforms: {
-                "darwin-aarch64": {signature: $app_sig, url: $app_url},
-                "windows-x86_64": {signature: $exe_sig, url: $exe_url}
-              }}' > latest.json
-
-          # Checksums of everything about to be published.
-          sha256sum "$APP" "$APP_SIG" "$EXE" "$EXE_SIG" \
-            $(find artifacts -name '*.msi') $(find artifacts -name '*.dmg') latest.json \
-            | sed 's#  .*/#  #' > SHA256SUMS.txt
-
-          # Draft first: nothing is public until every asset is uploaded.
-          gh release create "$TAG" \
-            --repo haonlabs/tenkai \
-            --draft \
-            --title "Tenkai $VERSION" \
-            --notes-file notes.md
-
-          gh release upload "$TAG" --repo haonlabs/tenkai \
-            "$APP" "$APP_SIG" \
-            "$EXE" "$EXE_SIG" \
-            $(find artifacts -name '*.msi') \
-            $(find artifacts -name '*.dmg') \
-            latest.json SHA256SUMS.txt
-
-          # Publish last.
-          gh release edit "$TAG" --repo haonlabs/tenkai --draft=false --latest
-
-      - name: Summary
-        run: |
-          echo "Release: https://github.com/haonlabs/tenkai/releases/tag/${{ github.ref_name }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "latest.json: https://github.com/haonlabs/tenkai/releases/latest/download/latest.json" >> "$GITHUB_STEP_SUMMARY"
-
-  # ---------------------------------------------------------------------------
-  # GPUI release path (R2). Off until X2 sets the GPUI_RELEASE repository
-  # variable, so today's v0.9.x tags never build or publish this. Once X2 flips
-  # it, these jobs replace the Tauri jobs above.
-  # ---------------------------------------------------------------------------
-  gpui-version:
-    name: GPUI — check version
-    if: vars.GPUI_RELEASE == 'true'
-    runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - name: Tag matches the workspace Cargo.toml
+      - name: Tag matches the workspace version
         id: version
         shell: bash
         env:
@@ -211,7 +35,7 @@ jobs:
           set -euo pipefail
           [[ "$TAG" == v* ]] || { echo "Run this workflow on a v* tag, not $TAG"; exit 1; }
           VERSION="${TAG#v}"
-          WORKSPACE=$(awk '/^\[workspace.package\]/{f=1;next} f&&/^\[/{exit} f&&/^version/{gsub(/"/,"",$2); print $2; exit}' Cargo.toml)
+          WORKSPACE=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' Cargo.toml | head -1)
           [[ -n "$WORKSPACE" ]] || { echo "No [workspace.package] version in Cargo.toml"; exit 1; }
           [[ "$WORKSPACE" == "$VERSION" ]] || { echo "Cargo.toml has version $WORKSPACE, tag is $VERSION"; exit 1; }
           NOTES=$(awk -v ver="$VERSION" 'index($0, "## " ver " ") == 1 { f=1; next } f && /^## / { exit } f' CHANGES.md)
@@ -219,11 +43,12 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Version $VERSION comes from the workspace Cargo.toml." >> "$GITHUB_STEP_SUMMARY"
 
-  gpui-macos:
-    name: GPUI — macOS arm64
-    needs: gpui-version
-    if: vars.GPUI_RELEASE == 'true'
+  macos:
+    name: macOS arm64
+    needs: version
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-latest
+    # Signing secrets live in the `release` environment, which only tags v* may use.
     environment: release
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -248,7 +73,7 @@ jobs:
       - name: Check the bundle
         shell: bash
         env:
-          VERSION: ${{ needs.gpui-version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
           APP=target/release/bundle/Tenkai.app
@@ -259,21 +84,22 @@ jobs:
           grep -q 'Signature=adhoc' codesign.txt
           test -f "$APP/Contents/Resources/NOTICE"
           test -f "$APP/Contents/Resources/THIRD-PARTY-LICENSES.html"
+          test -s "target/release/bundle/Tenkai_${VERSION}_aarch64.dmg"
           test -s target/release/bundle/Tenkai.app.tar.gz
           test -s target/release/bundle/Tenkai.app.tar.gz.sig
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: gpui-macos-arm64
+          name: macos-arm64
           if-no-files-found: error
           path: |
             target/release/bundle/*.dmg
             target/release/bundle/Tenkai.app.tar.gz
             target/release/bundle/Tenkai.app.tar.gz.sig
 
-  gpui-windows:
-    name: GPUI — Windows x64
-    needs: gpui-version
-    if: vars.GPUI_RELEASE == 'true'
+  windows:
+    name: Windows x64
+    needs: version
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     environment: release
     steps:
@@ -286,6 +112,7 @@ jobs:
           workspaces: . -> target
       - name: Install cargo-packager
         run: cargo install cargo-packager --version 0.11.8 --locked
+      # NSIS .exe only, as decided for 0.10.0; cargo-packager's Windows default.
       - name: Package
         env:
           CARGO_BUILD_TARGET: x86_64-pc-windows-msvc
@@ -295,24 +122,27 @@ jobs:
       - name: Check the installer
         shell: bash
         env:
-          VERSION: ${{ needs.gpui-version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
           test -s "target/release/bundle/Tenkai_${VERSION}_x64-setup.exe"
           test -s "target/release/bundle/Tenkai_${VERSION}_x64-setup.exe.sig"
+          # 0.10.0 drops the MSI; fail loudly if the packager ever produces one again.
+          ! find target/release/bundle -name '*.msi' | grep -q .
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: gpui-windows-x64
+          name: windows-x64
           if-no-files-found: error
           path: |
             target/release/bundle/*-setup.exe
             target/release/bundle/*-setup.exe.sig
 
-  gpui-release:
-    name: GPUI — publish release
-    needs: [gpui-version, gpui-macos, gpui-windows]
-    if: vars.GPUI_RELEASE == 'true'
+  release:
+    name: Publish release
+    needs: [version, macos, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    # Only this job writes to the repository (release + assets).
     permissions:
       contents: write
     steps:
@@ -327,9 +157,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.gpui-version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
+          [[ "$TAG" == v* ]] || { echo "Run this workflow on a v* tag, not $TAG"; exit 1; }
+
           APP=$(find artifacts -name 'Tenkai.app.tar.gz' | head -1)
           APP_SIG=$(find artifacts -name 'Tenkai.app.tar.gz.sig' | head -1)
           EXE=$(find artifacts -name '*-setup.exe' | head -1)
@@ -357,10 +189,12 @@ jobs:
                 "windows-x86_64": {signature: $exe_sig, url: $exe_url}
               }}' > latest.json
 
+          # Checksums of everything about to be published.
           sha256sum "$APP" "$APP_SIG" "$EXE" "$EXE_SIG" \
             $(find artifacts -name '*.dmg') latest.json \
             | sed 's#  .*/#  #' > SHA256SUMS.txt
 
+          # Draft first: nothing is public until every asset is uploaded.
           gh release create "$TAG" \
             --repo haonlabs/tenkai \
             --draft \
@@ -373,6 +207,7 @@ jobs:
             $(find artifacts -name '*.dmg') \
             latest.json SHA256SUMS.txt
 
+          # Publish last.
           gh release edit "$TAG" --repo haonlabs/tenkai --draft=false --latest
 
       - name: Summary

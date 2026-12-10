@@ -12,9 +12,9 @@ use gpui::*;
 use tenkai_app::fonts;
 use tenkai_app::theme::{self, Theme};
 use tenkai_app::ui::{Button, Section, Toggle};
-use tenkai_core::{settings::PairedDevice, Core};
+use tenkai_core::{Core, settings::PairedDevice};
 
-use super::{link, page_heading, Shell};
+use super::{Shell, link, page_heading};
 use crate::state::{AppState, Route};
 
 /// One Core call the panel can make.
@@ -63,7 +63,12 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
 
     // With more than one pairing, pick the device the panel acts on.
     if s.device.paired.len() > 1 {
-        page = page.child(device_picker(&s.device.paired, target.as_deref(), state, &theme));
+        page = page.child(device_picker(
+            &s.device.paired,
+            target.as_deref(),
+            state,
+            &theme,
+        ));
     }
 
     let alias = chosen.map_or_else(|| "that device".to_string(), |p| p.alias.clone());
@@ -83,7 +88,11 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
     };
     // the virtual cable that turns a played sound into a microphone for call apps
     let (cable, cable_device, cable_url) = if mac {
-        ("BlackHole", "BlackHole 2ch", "https://existential.audio/blackhole/")
+        (
+            "BlackHole",
+            "BlackHole 2ch",
+            "https://existential.audio/blackhole/",
+        )
     } else {
         ("VB-CABLE", "CABLE Output", "https://vb-audio.com/Cable/")
     };
@@ -101,7 +110,9 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
                 }
             });
         if action == Action::Mic {
-            toggle = toggle.hint(format!("In your call app, pick “{cable_device}” as the microphone"));
+            toggle = toggle.hint(format!(
+                "In your call app, pick “{cable_device}” as the microphone"
+            ));
         }
         toggles = toggles.child(toggle.render(&theme));
     }
@@ -117,7 +128,14 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
                 .disabled(panel.busy || device.is_none())
                 .on_click(move |_, _window, cx| {
                     if let Some(device) = device.clone() {
-                        perform(Action::Share, true, device, entity.clone(), core.clone(), cx);
+                        perform(
+                            Action::Share,
+                            true,
+                            device,
+                            entity.clone(),
+                            core.clone(),
+                            cx,
+                        );
                     }
                 })
                 .render(&theme),
@@ -146,7 +164,9 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
 
     let error = same_device.then(|| panel.error.clone()).flatten();
     let mut section = Section::new(format!("From {alias}"))
-        .subtitle(format!("Works when {alias} shares it (Tenkai there → This computer shares)."))
+        .subtitle(format!(
+            "Works when {alias} shares it (Tenkai there → This computer shares)."
+        ))
         .child(toggles)
         .child(actions);
     if let Some(error) = error {

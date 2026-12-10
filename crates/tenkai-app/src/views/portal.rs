@@ -68,44 +68,47 @@ pub fn render(state: &Entity<AppState>, theme: &Theme, cx: &Context<Shell>) -> A
             HealthState::Ready | HealthState::Offline => theme.muted,
             HealthState::Setup | HealthState::Update => theme.danger,
         };
-        list = list.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .rounded(px(12.))
-                .bg(theme.wash(0.04))
-                .px_3()
-                .py_2()
-                .child(div().size(px(8.)).rounded_full().bg(theme.accent))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .font_family(fonts::BODY)
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.fg)
-                                .child(alias),
-                        )
-                        .child(div().text_size(px(11.5)).text_color(theme.muted).child(format!(
-                            "{:?} edge · reaches {:.0} px into the screen",
-                            portal.edge, portal.reach
-                        ))),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(status_color)
-                        .child(health.label),
-                ),
-        );
+        list =
+            list.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .rounded(px(12.))
+                    .bg(theme.wash(0.04))
+                    .px_3()
+                    .py_2()
+                    .child(div().size(px(8.)).rounded_full().bg(theme.accent))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .font_family(fonts::BODY)
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.fg)
+                                    .child(alias),
+                            )
+                            .child(div().text_size(px(11.5)).text_color(theme.muted).child(
+                                format!(
+                                    "{:?} edge · reaches {:.0} px into the screen",
+                                    portal.edge, portal.reach
+                                ),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(status_color)
+                            .child(health.label),
+                    ),
+            );
     }
 
     let doors = Section::new("Doorways")
@@ -167,7 +170,11 @@ pub fn render(state: &Entity<AppState>, theme: &Theme, cx: &Context<Shell>) -> A
         .into_any_element()
 }
 
-fn calibrate_link(state: &Entity<AppState>, theme: &Theme, cx: &Context<Shell>) -> impl IntoElement {
+fn calibrate_link(
+    state: &Entity<AppState>,
+    theme: &Theme,
+    cx: &Context<Shell>,
+) -> impl IntoElement {
     let entity = state.clone();
     let hover = theme.wash(0.12);
     div()
@@ -1071,7 +1078,10 @@ mod tests {
     fn a_missing_peer_is_offline_and_keeps_its_faded_doorway() {
         let health = doorway_health(&test_state(), Some("nobody"));
         assert_eq!(health.state, HealthState::Offline);
-        assert!(health.reason.is_none(), "offline fades the glow instead of explaining it");
+        assert!(
+            health.reason.is_none(),
+            "offline fades the glow instead of explaining it"
+        );
     }
 
     #[test]

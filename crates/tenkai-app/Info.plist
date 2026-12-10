@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Extra Info.plist keys for the .app, merged over the generated plist by
-     cargo-packager. Same meanings as src-tauri/Info.plist. -->
+     cargo-packager. Same meanings as the old Tauri build's Info.plist. -->
 <plist version="1.0">
 <dict>
   <key>NSLocalNetworkUsageDescription</key>

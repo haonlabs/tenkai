@@ -8,8 +8,8 @@
 use std::cell::RefCell;
 
 use global_hotkey::{
-    hotkey::{Code, HotKey, Modifiers},
     GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
+    hotkey::{Code, HotKey, Modifiers},
 };
 
 thread_local! {
@@ -20,7 +20,10 @@ thread_local! {
 pub fn install() -> Result<(), String> {
     let manager = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
     manager
-        .register(HotKey::new(Some(Modifiers::ALT | Modifiers::CONTROL), Code::KeyV))
+        .register(HotKey::new(
+            Some(Modifiers::ALT | Modifiers::CONTROL),
+            Code::KeyV,
+        ))
         .map_err(|e| e.to_string())?;
     MANAGER.with(|m| m.borrow_mut().replace(manager));
     Ok(())

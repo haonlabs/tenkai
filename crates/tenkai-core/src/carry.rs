@@ -106,18 +106,29 @@ impl Carry {
 
 /// Start a native drag of `files` (drag `batch`, still arriving) under the cursor.
 #[cfg(any(target_os = "windows", target_os = "macos"))]
-pub fn stream_drag(window: &dyn platform::OverlayWindow, batch: u64, files: Vec<Promised>) -> Result<(), String> {
+pub fn stream_drag(
+    window: &dyn platform::OverlayWindow,
+    batch: u64,
+    files: Vec<Promised>,
+) -> Result<(), String> {
     platform::drag_start(window, batch, files)
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-pub fn stream_drag(_: &dyn platform::OverlayWindow, _: u64, _: Vec<Promised>) -> Result<(), String> {
+pub fn stream_drag(
+    _: &dyn platform::OverlayWindow,
+    _: u64,
+    _: Vec<Promised>,
+) -> Result<(), String> {
     Err("streamed drags need Windows or macOS".into())
 }
 
 /// Start a native drag of complete files in `files`.
 #[cfg(target_os = "windows")]
-pub fn start_files(window: &dyn platform::OverlayWindow, files: Vec<PathBuf>) -> Result<(), String> {
+pub fn start_files(
+    window: &dyn platform::OverlayWindow,
+    files: Vec<PathBuf>,
+) -> Result<(), String> {
     platform::drag_start_files(window, files)
 }
 
@@ -128,13 +139,23 @@ mod tests {
     #[test]
     fn drag_starts_whichever_comes_last_and_saves_after_an_early_release() {
         let f = || vec![PathBuf::from("a.txt")];
-        let m = || vec![Promised { name: "a.txt".into(), path: PathBuf::from("a.txt"), size: 1 }];
+        let m = || {
+            vec![Promised {
+                name: "a.txt".into(),
+                path: PathBuf::from("a.txt"),
+                size: 1,
+            }]
+        };
         let mut c = Carry::default();
         // manifest first, then the held cursor: the drag starts before any file arrived
         assert_eq!(c.manifest(1, m(), false), Step::Wait);
         assert_eq!(c.held(1), Step::Stream(1, m()));
         assert!(!c.waiting());
-        assert_eq!(c.files(1, f(), true), Step::Wait, "a streamed drag is already running");
+        assert_eq!(
+            c.files(1, f(), true),
+            Step::Wait,
+            "a streamed drag is already running"
+        );
         // held cursor first, then the manifest with the button still down
         assert_eq!(c.held(2), Step::Wait);
         assert!(c.waiting());
@@ -155,5 +176,4 @@ mod tests {
         assert_eq!(c.files(5, f(), true), Step::Start(f()));
         assert!(c.0.is_empty());
     }
-
 }

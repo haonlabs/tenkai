@@ -1,8 +1,8 @@
 // Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 //! Everything the app logic tells the UI, in one channel with no UI toolkit in it.
 //!
-//! The host drains it once and fans it out to its own windows (Tauri's `app.emit` names today, GPUI's
-//! `Entity<AppState>` later). Pieces C2b–C2d add their variants here as those domains move into `Core`.
+//! The host drains it once and fans it out to its own windows (GPUI's `Entity<AppState>`). Pieces
+//! C2b–C2d added their variants here as those domains moved into `Core`.
 
 use crate::{
     carry::Step,
@@ -27,9 +27,16 @@ pub enum Event {
     /// overlay `window` draws a portal leaving on `edge`
     PortalEdge { window: String, edge: Edge },
     /// the cursor is `proximity` of the way into overlay `window` at `y`
-    Hover { window: String, y: f32, proximity: f32 },
+    Hover {
+        window: String,
+        y: f32,
+        proximity: f32,
+    },
     /// glow/drop effects for overlay `window`
-    Spatial { window: String, packet: SpatialPacket },
+    Spatial {
+        window: String,
+        packet: SpatialPacket,
+    },
     /// a native notification the user should see
     Notify { title: String, body: String },
     /// file transfer progress or result
@@ -41,7 +48,11 @@ pub enum Event {
     /// the clipboard history changed (React's `clip-history`)
     ClipHistory,
     /// playing another device's sound (`mic`: its microphone) stopped on its own
-    AudioStopped { mic: bool, device: String, error: String },
+    AudioStopped {
+        mic: bool,
+        device: String,
+        error: String,
+    },
     /// mirroring another device's notifications stopped on its own
     MirrorStopped { device: String, error: String },
     /// host-internal: start a native drag from overlay `window`

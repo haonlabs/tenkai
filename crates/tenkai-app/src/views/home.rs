@@ -8,7 +8,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, Context, Div, Entity, FontWeight, Window, div, px};
 
 use super::devices::{self, Snapshot, palette};
-use super::{add_host, Shell};
+use super::{Shell, add_host};
 use tenkai_app::fonts;
 use tenkai_app::theme::Theme;
 use tenkai_app::ui::Button;
@@ -55,7 +55,13 @@ pub fn render(state: &Entity<AppState>, cx: &mut Context<Shell>) -> AnyElement {
                 .flex_row()
                 .flex_wrap()
                 .gap_2()
-                .child(panel_link("sharing-link", "Sharing", Route::Sharing, state, &theme))
+                .child(panel_link(
+                    "sharing-link",
+                    "Sharing",
+                    Route::Sharing,
+                    state,
+                    &theme,
+                ))
                 .child(panel_link(
                     "clip-history-link",
                     "Clip history",
@@ -70,7 +76,13 @@ pub fn render(state: &Entity<AppState>, cx: &mut Context<Shell>) -> AnyElement {
                     state,
                     &theme,
                 ))
-                .child(panel_link("outbox-link", "Outbox", Route::Outbox, state, &theme)),
+                .child(panel_link(
+                    "outbox-link",
+                    "Outbox",
+                    Route::Outbox,
+                    state,
+                    &theme,
+                )),
         )
         .render(&theme),
     );
@@ -87,14 +99,62 @@ pub fn render(state: &Entity<AppState>, cx: &mut Context<Shell>) -> AnyElement {
                 .flex_row()
                 .flex_wrap()
                 .gap_2()
-                .child(panel_link("calibrate-link", "Calibrate", Route::Calibrate, state, &theme))
-                .child(panel_link("checks-link", "Checks", Route::Checks, state, &theme))
-                .child(panel_link("marks-link", "Marks", Route::Mark, state, &theme))
-                .child(panel_link("pointer-link", "Pointer", Route::Pointer, state, &theme))
-                .child(panel_link("remote-link", "Remote", Route::Remote, state, &theme))
-                .child(panel_link("pairing-link", "Pairing", Route::Pairing, state, &theme))
-                .child(panel_link("portal-link", "Portal", Route::Portal, state, &theme))
-                .child(panel_link("terminal-link", "Terminal", Route::Terminal, state, &theme)),
+                .child(panel_link(
+                    "calibrate-link",
+                    "Calibrate",
+                    Route::Calibrate,
+                    state,
+                    &theme,
+                ))
+                .child(panel_link(
+                    "checks-link",
+                    "Checks",
+                    Route::Checks,
+                    state,
+                    &theme,
+                ))
+                .child(panel_link(
+                    "marks-link",
+                    "Marks",
+                    Route::Mark,
+                    state,
+                    &theme,
+                ))
+                .child(panel_link(
+                    "pointer-link",
+                    "Pointer",
+                    Route::Pointer,
+                    state,
+                    &theme,
+                ))
+                .child(panel_link(
+                    "remote-link",
+                    "Remote",
+                    Route::Remote,
+                    state,
+                    &theme,
+                ))
+                .child(panel_link(
+                    "pairing-link",
+                    "Pairing",
+                    Route::Pairing,
+                    state,
+                    &theme,
+                ))
+                .child(panel_link(
+                    "portal-link",
+                    "Portal",
+                    Route::Portal,
+                    state,
+                    &theme,
+                ))
+                .child(panel_link(
+                    "terminal-link",
+                    "Terminal",
+                    Route::Terminal,
+                    state,
+                    &theme,
+                )),
         )
         .render(&theme),
     );

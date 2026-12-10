@@ -22,24 +22,39 @@ use std::{
 use windows_sys::{
     core::PWSTR,
     Win32::{
-        Foundation::{CloseHandle, GetLastError, LocalFree, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0},
+        Foundation::{
+            CloseHandle, GetLastError, LocalFree, ERROR_PIPE_CONNECTED, HANDLE,
+            INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+        },
         Security::{
-            Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1, SE_KERNEL_OBJECT},
-            DuplicateTokenEx, IsWellKnownSid, SecurityIdentification, SetTokenInformation, TokenPrimary, TokenSessionId, WinLocalSystemSid,
-            OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_ALL_ACCESS,
+            Authorization::{
+                ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
+                SDDL_REVISION_1, SE_KERNEL_OBJECT,
+            },
+            DuplicateTokenEx, IsWellKnownSid, SecurityIdentification, SetTokenInformation,
+            TokenPrimary, TokenSessionId, WinLocalSystemSid, OWNER_SECURITY_INFORMATION,
+            PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_ALL_ACCESS,
         },
         Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND},
         System::{
-            Pipes::{ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientSessionId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT},
-            RemoteDesktop::{ProcessIdToSessionId, WTSFreeMemory, WTSGetActiveConsoleSessionId, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW},
+            Pipes::{
+                ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientSessionId,
+                PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+            },
+            RemoteDesktop::{
+                ProcessIdToSessionId, WTSFreeMemory, WTSGetActiveConsoleSessionId,
+                WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW,
+            },
             Services::{
-                RegisterServiceCtrlHandlerExW, SetServiceStatus, StartServiceCtrlDispatcherW, SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP,
-                SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_STOP, SERVICE_RUNNING, SERVICE_STATUS, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW,
-                SERVICE_WIN32_OWN_PROCESS,
+                RegisterServiceCtrlHandlerExW, SetServiceStatus, StartServiceCtrlDispatcherW,
+                SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_CONTROL_SHUTDOWN,
+                SERVICE_CONTROL_STOP, SERVICE_RUNNING, SERVICE_STATUS, SERVICE_STOPPED,
+                SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
             },
             Threading::{
-                CreateProcessAsUserW, GetCurrentProcess, GetCurrentProcessId, OpenProcessToken, TerminateProcess, WaitForSingleObject,
-                CREATE_NO_WINDOW, PROCESS_INFORMATION, STARTUPINFOW,
+                CreateProcessAsUserW, GetCurrentProcess, GetCurrentProcessId, OpenProcessToken,
+                TerminateProcess, WaitForSingleObject, CREATE_NO_WINDOW, PROCESS_INFORMATION,
+                STARTUPINFOW,
             },
         },
         UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_KEYBOARD, INPUT_MOUSE},
@@ -54,7 +69,9 @@ fn wide(s: &str) -> Vec<u16> {
 
 /// Where About installs the service's exe (writable by administrators only).
 pub fn installed_exe() -> PathBuf {
-    PathBuf::from(std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into())).join("Tenkai Secure Input").join("tenkai.exe")
+    PathBuf::from(std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into()))
+        .join("Tenkai Secure Input")
+        .join("tenkai.exe")
 }
 
 fn own_session() -> u32 {
@@ -70,7 +87,9 @@ fn pipe_name(session: u32) -> String {
 fn locked(session: u32) -> bool {
     unsafe {
         let (mut buf, mut len) = (null_mut(), 0);
-        if WTSQuerySessionInformationW(null_mut(), session, WTSSessionInfoEx, &mut buf, &mut len) == 0 {
+        if WTSQuerySessionInformationW(null_mut(), session, WTSSessionInfoEx, &mut buf, &mut len)
+            == 0
+        {
             return false;
         }
         let info = &*(buf as *const WTSINFOEXW);
@@ -88,16 +107,31 @@ static PIPE: Mutex<Option<File>> = Mutex::new(None);
 /// name first and read what's typed (the password).
 fn connect(pipe: &mut Option<File>) -> Option<&mut File> {
     if pipe.is_none() {
-        let f = std::fs::OpenOptions::new().write(true).open(pipe_name(own_session())).ok()?;
+        let f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(pipe_name(own_session()))
+            .ok()?;
         let system = unsafe {
             let (mut owner, mut sd): (PSID, PSECURITY_DESCRIPTOR) = (null_mut(), null_mut());
-            let ok = GetSecurityInfo(f.as_raw_handle() as HANDLE, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &mut owner, null_mut(), null_mut(), null_mut(), &mut sd) == 0
+            let ok = GetSecurityInfo(
+                f.as_raw_handle() as HANDLE,
+                SE_KERNEL_OBJECT,
+                OWNER_SECURITY_INFORMATION,
+                &mut owner,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                &mut sd,
+            ) == 0
                 && IsWellKnownSid(owner, WinLocalSystemSid) != 0;
             LocalFree(sd);
             ok
         };
         if !system {
-            journal!("lock screen: pipe {} not owned by SYSTEM, ignored", pipe_name(own_session()));
+            journal!(
+                "lock screen: pipe {} not owned by SYSTEM, ignored",
+                pipe_name(own_session())
+            );
             return None;
         }
         *pipe = Some(f);
@@ -113,8 +147,12 @@ pub fn available() -> bool {
 /// Hands one input to the helper; false when it isn't there.
 pub fn send(input: &INPUT) -> bool {
     let mut pipe = PIPE.lock().unwrap();
-    let Some(f) = connect(&mut pipe) else { return false };
-    let bytes = unsafe { std::slice::from_raw_parts((input as *const INPUT).cast::<u8>(), size_of::<INPUT>()) };
+    let Some(f) = connect(&mut pipe) else {
+        return false;
+    };
+    let bytes = unsafe {
+        std::slice::from_raw_parts((input as *const INPUT).cast::<u8>(), size_of::<INPUT>())
+    };
     if f.write_all(bytes).is_ok() {
         return true;
     }
@@ -135,8 +173,17 @@ pub fn helper() {
     loop {
         let pipe = unsafe {
             let mut sd: PSECURITY_DESCRIPTOR = null_mut();
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, null_mut());
-            let sa = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd, bInheritHandle: 0 };
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut sd,
+                null_mut(),
+            );
+            let sa = SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: sd,
+                bInheritHandle: 0,
+            };
             let pipe = CreateNamedPipeW(
                 name.as_ptr(),
                 PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
@@ -155,7 +202,10 @@ pub fn helper() {
             continue;
         }
         let mut client = 0;
-        let ok = unsafe { (ConnectNamedPipe(pipe, null_mut()) != 0 || GetLastError() == ERROR_PIPE_CONNECTED) && GetNamedPipeClientSessionId(pipe, &mut client) != 0 };
+        let ok = unsafe {
+            (ConnectNamedPipe(pipe, null_mut()) != 0 || GetLastError() == ERROR_PIPE_CONNECTED)
+                && GetNamedPipeClientSessionId(pipe, &mut client) != 0
+        };
         let mut f = unsafe { File::from_raw_handle(pipe as _) };
         if !ok || client != session {
             continue;
@@ -180,13 +230,24 @@ static STOP: AtomicBool = AtomicBool::new(false);
 pub fn service() {
     let mut name = wide(SERVICE);
     let table = [
-        SERVICE_TABLE_ENTRYW { lpServiceName: name.as_mut_ptr(), lpServiceProc: Some(service_main) },
-        SERVICE_TABLE_ENTRYW { lpServiceName: null_mut(), lpServiceProc: None },
+        SERVICE_TABLE_ENTRYW {
+            lpServiceName: name.as_mut_ptr(),
+            lpServiceProc: Some(service_main),
+        },
+        SERVICE_TABLE_ENTRYW {
+            lpServiceName: null_mut(),
+            lpServiceProc: None,
+        },
     ];
     unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) };
 }
 
-unsafe extern "system" fn control(ctrl: u32, _: u32, _: *mut core::ffi::c_void, _: *mut core::ffi::c_void) -> u32 {
+unsafe extern "system" fn control(
+    ctrl: u32,
+    _: u32,
+    _: *mut core::ffi::c_void,
+    _: *mut core::ffi::c_void,
+) -> u32 {
     if ctrl == SERVICE_CONTROL_STOP || ctrl == SERVICE_CONTROL_SHUTDOWN {
         STOP.store(true, Ordering::SeqCst);
     }
@@ -200,7 +261,11 @@ unsafe extern "system" fn service_main(_: u32, _: *mut PWSTR) {
         let mut st: SERVICE_STATUS = zeroed();
         st.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
         st.dwCurrentState = state;
-        st.dwControlsAccepted = if state == SERVICE_RUNNING { SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN } else { 0 };
+        st.dwControlsAccepted = if state == SERVICE_RUNNING {
+            SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN
+        } else {
+            0
+        };
         SetServiceStatus(handle, &st);
     };
     report(SERVICE_RUNNING);
@@ -237,7 +302,14 @@ unsafe fn launch(session: u32) -> Option<HANDLE> {
     if OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mut token) == 0 {
         return None;
     }
-    let ok = DuplicateTokenEx(token, TOKEN_ALL_ACCESS, null(), SecurityIdentification, TokenPrimary, &mut dup) != 0;
+    let ok = DuplicateTokenEx(
+        token,
+        TOKEN_ALL_ACCESS,
+        null(),
+        SecurityIdentification,
+        TokenPrimary,
+        &mut dup,
+    ) != 0;
     CloseHandle(token);
     if !ok {
         return None;
@@ -249,7 +321,19 @@ unsafe fn launch(session: u32) -> Option<HANDLE> {
     si.lpDesktop = desktop.as_mut_ptr();
     let mut pi: PROCESS_INFORMATION = zeroed();
     let ok = SetTokenInformation(dup, TokenSessionId, (&session as *const u32).cast(), 4) != 0
-        && CreateProcessAsUserW(dup, null(), cmd.as_mut_ptr(), null(), null(), 0, CREATE_NO_WINDOW, null(), null(), &si, &mut pi) != 0;
+        && CreateProcessAsUserW(
+            dup,
+            null(),
+            cmd.as_mut_ptr(),
+            null(),
+            null(),
+            0,
+            CREATE_NO_WINDOW,
+            null(),
+            null(),
+            &si,
+            &mut pi,
+        ) != 0;
     CloseHandle(dup);
     if !ok {
         return None;

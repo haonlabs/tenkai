@@ -23,7 +23,13 @@ pub struct Growing {
 
 impl Growing {
     pub fn new(batch: u64, file: &Promised) -> Self {
-        Self { batch, path: file.path.clone(), size: file.size, pos: 0, file: None }
+        Self {
+            batch,
+            path: file.path.clone(),
+            size: file.size,
+            pos: 0,
+            file: None,
+        }
     }
 
     /// Bytes at `pos` into `buf` (0 at the end), or `None` while the next ones are still on their way.
@@ -56,9 +62,15 @@ impl Growing {
             }
         }
         match batch {
-            None => Some(Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the file arrived shorter than announced"))),
+            None => Some(Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "the file arrived shorter than announced",
+            ))),
             Some((_, true)) => Some(Err(io::Error::other("the transfer failed"))),
-            Some((last, _)) if last.elapsed() > STALL => Some(Err(io::Error::new(io::ErrorKind::TimedOut, "the sender stopped"))),
+            Some((last, _)) if last.elapsed() > STALL => Some(Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the sender stopped",
+            ))),
             Some(_) => None,
         }
     }
@@ -84,7 +96,14 @@ mod tests {
         let path = std::env::temp_dir().join(format!("tenkai-growing-{}", uuid::Uuid::new_v4()));
         let batch = uuid::Uuid::new_v4().as_u128() as u64;
         transfer::announce(batch);
-        let mut g = Growing::new(batch, &Promised { name: "g".into(), path: path.clone(), size: 4 });
+        let mut g = Growing::new(
+            batch,
+            &Promised {
+                name: "g".into(),
+                path: path.clone(),
+                size: 4,
+            },
+        );
         let mut buf = [0u8; 8];
         assert!(g.try_read(&mut buf).is_none(), "not created yet");
         std::fs::write(&path, b"ab").unwrap();

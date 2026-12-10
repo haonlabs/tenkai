@@ -34,7 +34,11 @@ pub static PROBE: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 
 /// The last failed crossing, as (reason, how long ago).
 pub fn last_crossing() -> Option<(String, Duration)> {
-    LAST_CROSSING.lock().unwrap().as_ref().map(|(e, at)| (e.clone(), at.elapsed()))
+    LAST_CROSSING
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|(e, at)| (e.clone(), at.elapsed()))
 }
 
 /// Forget the last failed crossing, so troubleshoot's own attempt only reports its own failure.
@@ -46,11 +50,17 @@ pub(crate) fn reset_last_crossing() {
 /// The same reason again within 30 s stays quiet (the cursor keeps pushing the edge).
 pub(crate) fn crossing_failed(core: &Core, error: String) {
     let mut last = LAST_CROSSING.lock().unwrap();
-    if last.as_ref().is_some_and(|(e, at)| *e == error && at.elapsed() < Duration::from_secs(30)) {
+    if last
+        .as_ref()
+        .is_some_and(|(e, at)| *e == error && at.elapsed() < Duration::from_secs(30))
+    {
         return;
     }
     journal!("couldn't cross: {error}");
-    core.emit(Event::Notify { title: "Tenkai couldn't move over".into(), body: error.clone() });
+    core.emit(Event::Notify {
+        title: "Tenkai couldn't move over".into(),
+        body: error.clone(),
+    });
     *last = Some((error, std::time::Instant::now()));
 }
 
@@ -78,7 +88,14 @@ impl Core {
                 }
             }
         }
-        let portal = self.state.lock().unwrap().settings.portals.get(&fingerprint).copied();
+        let portal = self
+            .state
+            .lock()
+            .unwrap()
+            .settings
+            .portals
+            .get(&fingerprint)
+            .copied();
         let portal = portal.ok_or("place that device next to a screen first")?;
         self.start_session(portal_label(&fingerprint), fingerprint, portal, 0.5, None)
     }
@@ -95,7 +112,12 @@ impl Core {
         }
         let portals: Vec<(String, Portal)> = {
             let s = self.state.lock().unwrap();
-            s.settings.portals.iter().filter(|(fp, _)| s.settings.is_paired(fp)).map(|(f, p)| (f.clone(), *p)).collect()
+            s.settings
+                .portals
+                .iter()
+                .filter(|(fp, _)| s.settings.is_paired(fp))
+                .map(|(f, p)| (f.clone(), *p))
+                .collect()
         };
         for (fp, p) in portals {
             let label = portal_label(&fp);
@@ -116,15 +138,22 @@ impl Core {
         let core = self.clone();
         self.spawn(async move {
             let (st, e) = (core.state.clone(), core.engine.clone());
-            let allow = move |fp: &str| match (st.lock().unwrap().settings.is_paired(fp), e.can_inject()) {
-                (false, _) => Err(kvm::Refusal::NotPaired),
-                (_, false) => Err(kvm::Refusal::NoInput),
-                // a lock screen or UAC prompt has the input: the driver stays home and is told why
-                _ if platform::secure_desktop() && !platform::secure_input() => Err(kvm::Refusal::Secure),
-                _ => Ok(()),
-            };
+            let allow =
+                move |fp: &str| match (st.lock().unwrap().settings.is_paired(fp), e.can_inject()) {
+                    (false, _) => Err(kvm::Refusal::NotPaired),
+                    (_, false) => Err(kvm::Refusal::NoInput),
+                    // a lock screen or UAC prompt has the input: the driver stays home and is told why
+                    _ if platform::secure_desktop() && !platform::secure_input() => {
+                        Err(kvm::Refusal::Secure)
+                    }
+                    _ => Ok(()),
+                };
             let c = core.clone();
-            core.spawn(watch_controllable(core.engine.clone(), core.me.clone(), move || c.emit(Event::Device)));
+            core.spawn(watch_controllable(
+                core.engine.clone(),
+                core.me.clone(),
+                move || c.emit(Event::Device),
+            ));
             // the other device moved this one to its `edge` of its screens: it goes on the opposite edge here;
             // or it unpaired: forget it here too
             let c = core.clone();
@@ -141,9 +170,12 @@ impl Core {
                 async move { core.ask_pair(&fp, code).await }
             };
             let c = core.clone();
-            let allow_service = move |service: kvm::Service, fp: &str| remote::allow_service(&c.state, service, fp);
+            let allow_service =
+                move |service: kvm::Service, fp: &str| remote::allow_service(&c.state, service, fp);
             let c = core.clone();
-            let on_service = move |service: kvm::Service, _fp: String, stream: secure::Stream| remote::on_service(&c, service, stream);
+            let on_service = move |service: kvm::Service, _fp: String, stream: secure::Stream| {
+                remote::on_service(&c, service, stream)
+            };
             let c = core.clone();
             let make = move |fp: &str, edge: Edge| {
                 let screens = c.host.screens();
@@ -151,11 +183,20 @@ impl Core {
                     return None;
                 }
                 // the whole entry edge leads back to the driver: files dragged there and dropped go to it (reach = Calibrate's REACH)
-                let band = Portal { edge, monitor: kvm::bounds(&screens), start: 0.0, end: 1.0, reach: 120.0 };
+                let band = Portal {
+                    edge,
+                    monitor: kvm::bounds(&screens),
+                    start: 0.0,
+                    end: 1.0,
+                    reach: 120.0,
+                };
                 let placed = {
                     let mut s = c.state.lock().unwrap();
                     s.session = Some((fp.to_string(), band));
-                    journal!("driven by {}, entering at the {edge:?} edge of {screens:?}", s.who(fp).0);
+                    journal!(
+                        "driven by {}, entering at the {edge:?} edge of {screens:?}",
+                        s.who(fp).0
+                    );
                     s.settings.portals.contains_key(fp)
                 };
                 // no way to the driver yet: it goes on the entry edge, editable in the layout
@@ -163,29 +204,63 @@ impl Core {
                     c.mirror_portal(fp, Some(edge));
                 }
                 c.host.refresh_tray();
-                c.emit(Event::PortalEdge { window: BAND.into(), edge });
+                c.emit(Event::PortalEdge {
+                    window: BAND.into(),
+                    edge,
+                });
                 if let Err(e) = c.host.place_overlay(BAND, &band) {
                     journal!("overlay: {e}");
                 }
                 c.engine.show_cursor(true);
-                Some(EngineSink { core: c.clone(), engine: c.engine.clone(), screens, state: c.state.clone(), host: c.host.clone() })
+                Some(EngineSink {
+                    core: c.clone(),
+                    engine: c.engine.clone(),
+                    screens,
+                    state: c.state.clone(),
+                    host: c.host.clone(),
+                })
             };
-            if let Err(e) = kvm::serve(core.tls.clone(), PORTS.2, allow, ask, allow_service, on_service, on_place, make).await {
+            if let Err(e) = kvm::serve(
+                core.tls.clone(),
+                PORTS.2,
+                allow,
+                ask,
+                allow_service,
+                on_service,
+                on_place,
+                make,
+            )
+            .await
+            {
                 journal!("kvm receiver stopped: {e}");
             }
         });
     }
 
-    fn start_session(self: &Arc<Self>, label: String, fp: String, portal: Portal, y: f32, drag: Option<u64>) -> Result<(), String> {
+    fn start_session(
+        self: &Arc<Self>,
+        label: String,
+        fp: String,
+        portal: Portal,
+        y: f32,
+        drag: Option<u64>,
+    ) -> Result<(), String> {
         let (to, transfer_to, prefs, peer) = {
             let s = self.state.lock().unwrap();
-            let to = s.addr(&fp, |i| i.kvm_port).ok_or("that device isn't on the network")?;
+            let to = s
+                .addr(&fp, |i| i.kvm_port)
+                .ok_or("that device isn't on the network")?;
             let peer = s.peers.get(&fp);
             // it says it can't be driven (phone not set up, Linux without input access): don't even try
             if let Some(p) = peer.filter(|p| !p.info.controllable) {
                 return Err(kvm::not_controllable(&p.info.alias, &p.info.os));
             }
-            (to, s.addr(&fp, |i| i.transfer_port), s.settings.cursor, peer.map(|p| (p.info.os.clone(), p.info.text)))
+            (
+                to,
+                s.addr(&fp, |i| i.transfer_port),
+                s.settings.cursor,
+                peer.map(|p| (p.info.os.clone(), p.info.text)),
+            )
         };
         if DRIVING.swap(true, Ordering::SeqCst) {
             return Err("already controlling another device".into());
@@ -196,7 +271,12 @@ impl Core {
         let (os, text) = peer.unwrap_or_default();
         // an Android keymap is US only: characters go as text in this keyboard's layout; computers map keys themselves
         let layout = platform::key_text().filter(|_| os == "android");
-        let mut tune = kvm::Tune::new(prefs.speed, prefs.scroll_speed, prefs.swap_ctrl_cmd && (os == "macos") != cfg!(target_os = "macos")).text(text, layout);
+        let mut tune = kvm::Tune::new(
+            prefs.speed,
+            prefs.scroll_speed,
+            prefs.swap_ctrl_cmd && (os == "macos") != cfg!(target_os = "macos"),
+        )
+        .text(text, layout);
         tune.dwell = prefs.edge_delay_ms.min(u16::MAX.into()) as u16;
         tune.smooth = prefs.smooth_scroll;
         let core = self.clone();
@@ -244,12 +324,18 @@ impl Core {
 
 /// Keeps `controllable` in what discovery announces current: a granted input permission can be taken away
 /// while Tenkai runs. `on_change` runs when it flips.
-async fn watch_controllable(engine: Arc<dyn SpatialPlatformEngine>, me: watch::Sender<DeviceInfo>, on_change: impl Fn() + Send) {
+async fn watch_controllable(
+    engine: Arc<dyn SpatialPlatformEngine>,
+    me: watch::Sender<DeviceInfo>,
+    on_change: impl Fn() + Send,
+) {
     let mut tick = tokio::time::interval(Duration::from_secs(2));
     loop {
         tick.tick().await;
         let e = engine.clone();
-        let now = tokio::task::spawn_blocking(move || e.can_inject()).await.unwrap_or(false);
+        let now = tokio::task::spawn_blocking(move || e.can_inject())
+            .await
+            .unwrap_or(false);
         if me.send_if_modified(|i| std::mem::replace(&mut i.controllable, now) != now) {
             journal!("controllable: {now}");
             on_change();
@@ -277,7 +363,10 @@ impl Drop for EngineSink {
         crate::platform::end_session_drag_cleanup();
         #[cfg(target_os = "macos")]
         if !crate::platform::cursor_visible() {
-            journal!("session over: cursor still hidden, re-showing it: {}", crate::platform::ensure_cursor_visible());
+            journal!(
+                "session over: cursor still hidden, re-showing it: {}",
+                crate::platform::ensure_cursor_visible()
+            );
         }
         let to = {
             let mut s = self.state.lock().unwrap();
@@ -312,7 +401,13 @@ impl kvm::Sink for EngineSink {
         if let Injected::MoveTo { x, y } = e {
             *PLACED.lock().unwrap() = (x, y);
         }
-        if matches!(e, Injected::Button { button: 1, down: false }) {
+        if matches!(
+            e,
+            Injected::Button {
+                button: 1,
+                down: false
+            }
+        ) {
             DRIVER_UPS.fetch_add(1, Ordering::SeqCst);
         }
         self.engine.inject(e);
@@ -329,11 +424,21 @@ impl kvm::Sink for EngineSink {
     fn hop(&self, x: f64, y: f64) -> Option<kvm::Hop> {
         let s = self.state.lock().unwrap();
         let driver = s.session.as_ref().map(|(fp, _)| fp.as_str());
-        s.settings.portals.iter().filter(|(fp, _)| Some(fp.as_str()) != driver).find_map(|(fp, portal)| {
-            let (along, p) = portal.sample(x, y)?;
-            let to = s.addr(fp, |i| i.kvm_port).filter(|_| p >= 1.0)?;
-            Some(kvm::Hop { to, fp: fp.clone(), portal: *portal, y: along, text: s.peers.get(fp).is_some_and(|p| p.info.text) })
-        })
+        s.settings
+            .portals
+            .iter()
+            .filter(|(fp, _)| Some(fp.as_str()) != driver)
+            .find_map(|(fp, portal)| {
+                let (along, p) = portal.sample(x, y)?;
+                let to = s.addr(fp, |i| i.kvm_port).filter(|_| p >= 1.0)?;
+                Some(kvm::Hop {
+                    to,
+                    fp: fp.clone(),
+                    portal: *portal,
+                    y: along,
+                    text: s.peers.get(fp).is_some_and(|p| p.info.text),
+                })
+            })
     }
 }
 
@@ -349,7 +454,9 @@ struct Door {
 
 /// 60 Hz loop: cursor → portal samples → click-through toggle, local glow event, UDP telemetry, crossings.
 async fn track(core: Arc<Core>) {
-    let Ok(sock) = telemetry::sender().await else { return };
+    let Ok(sock) = telemetry::sender().await else {
+        return;
+    };
     let mut tick = tokio::time::interval(Duration::from_micros(16_667));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // overlay currently catching input; overlay + device whose glow is lit
@@ -363,7 +470,8 @@ async fn track(core: Arc<Core>) {
     let mut stuck = None::<(String, &str)>;
     // when a session last started or ended either way (cooldown), the button last tick, whether it went down
     // inside a portal (a click there, not a drag coming in), the lock screen seen while in a session
-    let (mut changed, mut was_busy, mut was_down, mut pressed_inside, mut secure) = (std::time::Instant::now(), false, false, false, false);
+    let (mut changed, mut was_busy, mut was_down, mut pressed_inside, mut secure) =
+        (std::time::Instant::now(), false, false, false, false);
     let mut ticks = 0u32;
     loop {
         tick.tick().await;
@@ -371,13 +479,23 @@ async fn track(core: Arc<Core>) {
             let s = core.state.lock().unwrap();
             let doors: Vec<Door> = match &s.session {
                 // being driven: only the way back, never on to a third device
-                Some((fp, band)) => vec![Door { label: BAND.into(), fp: fp.clone(), portal: *band, band: true }],
+                Some((fp, band)) => vec![Door {
+                    label: BAND.into(),
+                    fp: fp.clone(),
+                    portal: *band,
+                    band: true,
+                }],
                 None => s
                     .settings
                     .portals
                     .iter()
                     .filter(|(fp, _)| s.settings.is_paired(fp))
-                    .map(|(fp, p)| Door { label: portal_label(fp), fp: fp.clone(), portal: *p, band: false })
+                    .map(|(fp, p)| Door {
+                        label: portal_label(fp),
+                        fp: fp.clone(),
+                        portal: *p,
+                        band: false,
+                    })
                     .collect(),
             };
             (doors, s.settings.cursor)
@@ -402,7 +520,10 @@ async fn track(core: Arc<Core>) {
                 if !secure {
                     journal!("lock screen or administrator prompt up: ending sessions");
                     if driving {
-                        core.emit(Event::Notify { title: "Tenkai".into(), body: "Back here for the lock screen or administrator prompt".into() });
+                        core.emit(Event::Notify {
+                            title: "Tenkai".into(),
+                            body: "Back here for the lock screen or administrator prompt".into(),
+                        });
                     }
                 }
                 kvm::end_sessions();
@@ -422,8 +543,14 @@ async fn track(core: Arc<Core>) {
             shown_lock = locked;
             core.emit(Event::Lock(locked));
         }
-        let probe = PROBE.lock().unwrap().map(|(x, y)| CursorSample { x, y, button_down: false });
-        let Some(c) = probe.or_else(|| core.engine.cursor()) else { continue };
+        let probe = PROBE.lock().unwrap().map(|(x, y)| CursorSample {
+            x,
+            y,
+            button_down: false,
+        });
+        let Some(c) = probe.or_else(|| core.engine.cursor()) else {
+            continue;
+        };
         if driving {
             continue;
         }
@@ -434,7 +561,9 @@ async fn track(core: Arc<Core>) {
                 s.carry.released();
             }
         }
-        let hit = doors.iter().find_map(|d| d.portal.sample(c.x, c.y).map(|(y, p)| (d, y, p)));
+        let hit = doors
+            .iter()
+            .find_map(|d| d.portal.sample(c.x, c.y).map(|(y, p)| (d, y, p)));
         if c.button_down && !was_down {
             pressed_inside = hit.is_some();
         }
@@ -460,7 +589,11 @@ async fn track(core: Arc<Core>) {
                     let s = core.state.lock().unwrap();
                     (s.who(fp).0, s.session.is_some())
                 };
-                let beat = if driven { format!(" (session loop ran {} ms ago)", kvm::beat_age().as_millis()) } else { String::new() };
+                let beat = if driven {
+                    format!(" (session loop ran {} ms ago)", kvm::beat_age().as_millis())
+                } else {
+                    String::new()
+                };
                 journal!("cursor at {alias}'s edge, {reason}{beat}");
             }
             stuck = why;
@@ -469,7 +602,11 @@ async fn track(core: Arc<Core>) {
             // a file drag pushed against the edge goes over with the cursor, or back with it (band)
             let mut drag = None;
             if c.button_down && core.state.lock().unwrap().hover.is_some() {
-                let to = core.state.lock().unwrap().addr(&door.fp, |i| i.transfer_port);
+                let to = core
+                    .state
+                    .lock()
+                    .unwrap()
+                    .addr(&door.fp, |i| i.transfer_port);
                 if let Some(to) = to {
                     drag = core.hand_off_drag(to, door.fp.clone());
                     if let (Some(batch), true) = (drag, door.band) {
@@ -496,9 +633,18 @@ async fn track(core: Arc<Core>) {
                 let since = *resting.get_or_insert_with(std::time::Instant::now);
                 // no new crossing right after one either way: the end of a push doesn't bounce straight back
                 let settled = changed.elapsed() >= kvm::COOLDOWN;
-                if drag.is_some() || (settled && since.elapsed() >= Duration::from_millis(prefs.edge_delay_ms.into())) {
+                if drag.is_some()
+                    || (settled
+                        && since.elapsed() >= Duration::from_millis(prefs.edge_delay_ms.into()))
+                {
                     resting = None;
-                    if let Err(e) = core.start_session(door.label.clone(), door.fp.clone(), door.portal, y, drag) {
+                    if let Err(e) = core.start_session(
+                        door.label.clone(),
+                        door.fp.clone(),
+                        door.portal,
+                        y,
+                        drag,
+                    ) {
                         if !DRIVING.load(Ordering::SeqCst) {
                             crossing_failed(&core, e);
                         }
@@ -512,10 +658,21 @@ async fn track(core: Arc<Core>) {
         // near a portal, button or not: its overlay may be hidden until then (glow auto-hide); local only
         let near = hit.map(|(d, y, p)| (d.label.clone(), y, p));
         if let Some((label, y, p)) = &near {
-            core.emit(Event::Hover { window: label.clone(), y: *y, proximity: *p });
+            core.emit(Event::Hover {
+                window: label.clone(),
+                y: *y,
+                proximity: *p,
+            });
         }
-        if let Some(gone) = hovering.take().filter(|l| near.as_ref().is_none_or(|(n, ..)| n != l)) {
-            core.emit(Event::Hover { window: gone, y: 0.5, proximity: 0.0 });
+        if let Some(gone) = hovering
+            .take()
+            .filter(|l| near.as_ref().is_none_or(|(n, ..)| n != l))
+        {
+            core.emit(Event::Hover {
+                window: gone,
+                y: 0.5,
+                proximity: 0.0,
+            });
         }
         hovering = near.map(|(l, ..)| l);
         // only a drag (button held, pressed outside) inside a portal may make its overlay catch input: a click
@@ -533,23 +690,45 @@ async fn track(core: Arc<Core>) {
         let (packet, lit) = match catching {
             Some((d, y, p)) => {
                 core.state.lock().unwrap().last_y = y;
-                (SpatialPacket { kind: PacketType::Proximity, normalized_y: y, proximity: p, payload: PayloadKind::None }, Some((d.label.clone(), d.fp.clone(), d.band)))
+                (
+                    SpatialPacket {
+                        kind: PacketType::Proximity,
+                        normalized_y: y,
+                        proximity: p,
+                        payload: PayloadKind::None,
+                    },
+                    Some((d.label.clone(), d.fp.clone(), d.band)),
+                )
             }
             None => match streaming.take() {
                 Some((label, fp)) => (
-                    SpatialPacket { kind: PacketType::Leave, normalized_y: core.state.lock().unwrap().last_y, proximity: 0.0, payload: PayloadKind::None },
+                    SpatialPacket {
+                        kind: PacketType::Leave,
+                        normalized_y: core.state.lock().unwrap().last_y,
+                        proximity: 0.0,
+                        payload: PayloadKind::None,
+                    },
                     Some((label, fp, true)), // `true`: no telemetry needed past this Leave's own send below
                 ),
                 None => continue,
             },
         };
-        let Some((label, fp, band)) = lit else { continue };
+        let Some((label, fp, band)) = lit else {
+            continue;
+        };
         if packet.kind == PacketType::Proximity {
             streaming = Some((label.clone(), fp.clone()));
         }
-        core.emit(Event::Spatial { window: label, packet });
+        core.emit(Event::Spatial {
+            window: label,
+            packet,
+        });
         // the device behind a portal glows too; a band's driver has no glow for it
-        let to = if band && packet.kind == PacketType::Proximity { None } else { core.state.lock().unwrap().addr(&fp, |i| i.telemetry_port) };
+        let to = if band && packet.kind == PacketType::Proximity {
+            None
+        } else {
+            core.state.lock().unwrap().addr(&fp, |i| i.telemetry_port)
+        };
         if let Some(to) = to {
             telemetry::send(&sock, to, &packet).await;
         }

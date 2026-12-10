@@ -9,7 +9,10 @@
 
 use crate::{
     network::secure::{self, Stream, Tls},
-    platform::{clipboard_text, edge_point, set_clipboard_text, Captured, Edge, Gesture, Injected, InputEvent, KeyText, Portal, Rect, SpatialPlatformEngine, Typed, LOCK_SCAN},
+    platform::{
+        clipboard_text, edge_point, set_clipboard_text, Captured, Edge, Gesture, Injected,
+        InputEvent, KeyText, Portal, Rect, SpatialPlatformEngine, Typed, LOCK_SCAN,
+    },
 };
 use std::{
     future::Future,
@@ -64,10 +67,16 @@ static LAST_SHARED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(Non
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Msg {
     /// Sender's portal edge and position along it; `dwell` = its edge delay in ms (the way back and on wait as long).
-    Enter { edge: Edge, y: f32, dwell: u16 },
+    Enter {
+        edge: Edge,
+        y: f32,
+        dwell: u16,
+    },
     Input(InputEvent),
     /// Receiver → sender: cursor left through the entry edge at `y` (fraction along that edge).
-    Return { y: f32 },
+    Return {
+        y: f32,
+    },
     Leave,
     /// Ask the other device's user to pair with this one; followed by SHA-256 of the asker's nonce.
     PairRequest,
@@ -77,14 +86,20 @@ pub enum Msg {
     PairReveal,
     PairResponse(PairAnswer),
     /// Clipboard text follows: `len` bytes of UTF-8.
-    Clipboard { len: u32 },
+    Clipboard {
+        len: u32,
+    },
     /// Driven → driver: session turned down, so the driver can say why instead of "closed".
     Refuse(Refusal),
     /// Driver → driven: cursor lock on/off; while on, the way back is not watched.
-    Lock { on: bool },
+    Lock {
+        on: bool,
+    },
     /// A file drag crosses with the cursor: its files come as transfer batch `batch` and become a
     /// native drag on the other side. Driver → driven right after Enter; back right before Return.
-    Drag { batch: u64 },
+    Drag {
+        batch: u64,
+    },
     /// First frame of a connection for one of the device's services; it answers one byte (1 = shared)
     /// and from then on the stream belongs to that service.
     Open(Service),
@@ -96,7 +111,9 @@ pub enum Msg {
     Unpair,
     /// Driver → driven: type this text at the cursor (`len` bytes of UTF-8 follow), whatever the keyboard
     /// layout; only to peers announcing `text`.
-    Text { len: u32 },
+    Text {
+        len: u32,
+    },
 }
 
 /// What a paired device changed about the two of them (`serve`'s `on_place`).
@@ -120,7 +137,16 @@ pub enum Service {
 
 impl Service {
     fn from_u8(b: u8) -> Option<Self> {
-        [Service::Shell, Service::Files, Service::Sound, Service::Notifications, Service::Mic, Service::Diagnostics].into_iter().find(|s| *s as u8 == b)
+        [
+            Service::Shell,
+            Service::Files,
+            Service::Sound,
+            Service::Notifications,
+            Service::Mic,
+            Service::Diagnostics,
+        ]
+        .into_iter()
+        .find(|s| *s as u8 == b)
     }
 
     fn not_shared(self) -> &'static str {
@@ -226,7 +252,9 @@ fn edge_byte(e: Edge) -> u8 {
 }
 
 fn byte_edge(b: u8) -> Option<Edge> {
-    [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom].into_iter().find(|e| edge_byte(*e) == b)
+    [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom]
+        .into_iter()
+        .find(|e| edge_byte(*e) == b)
 }
 
 impl Msg {
@@ -288,21 +316,50 @@ impl Msg {
 
     pub fn decode(b: &[u8; FRAME]) -> Option<Msg> {
         let i32_at = |at: usize| i32::from_le_bytes(b[at..at + 4].try_into().unwrap());
-        let f32_at = |at: usize| Some(f32::from_le_bytes(b[at..at + 4].try_into().unwrap())).filter(|v| (0.0..=1.0).contains(v));
+        let f32_at = |at: usize| {
+            Some(f32::from_le_bytes(b[at..at + 4].try_into().unwrap()))
+                .filter(|v| (0.0..=1.0).contains(v))
+        };
         Some(match b[0] {
             // dwell: 0 from drivers before 0.9.6 (the frame's spare bytes)
-            1 => Msg::Enter { edge: byte_edge(b[1])?, y: f32_at(2)?, dwell: u16::from_le_bytes([b[6], b[7]]) },
-            2 => Msg::Input(InputEvent::Move { dx: i32_at(1), dy: i32_at(5) }),
-            3 if (1..=5).contains(&b[1]) => Msg::Input(InputEvent::Button { button: b[1], down: b[2] != 0 }),
-            4 => Msg::Input(InputEvent::Wheel { dx: i32_at(1), dy: i32_at(5) }),
-            5 => Msg::Input(InputEvent::Key { scan: u16::from_le_bytes([b[1], b[2]]), down: b[3] != 0 }),
+            1 => Msg::Enter {
+                edge: byte_edge(b[1])?,
+                y: f32_at(2)?,
+                dwell: u16::from_le_bytes([b[6], b[7]]),
+            },
+            2 => Msg::Input(InputEvent::Move {
+                dx: i32_at(1),
+                dy: i32_at(5),
+            }),
+            3 if (1..=5).contains(&b[1]) => Msg::Input(InputEvent::Button {
+                button: b[1],
+                down: b[2] != 0,
+            }),
+            4 => Msg::Input(InputEvent::Wheel {
+                dx: i32_at(1),
+                dy: i32_at(5),
+            }),
+            5 => Msg::Input(InputEvent::Key {
+                scan: u16::from_le_bytes([b[1], b[2]]),
+                down: b[3] != 0,
+            }),
             6 => Msg::Return { y: f32_at(1)? },
             7 => Msg::Leave,
             8 => Msg::PairRequest,
             9 => Msg::PairResponse(
-                [PairAnswer::Declined, PairAnswer::Accepted, PairAnswer::NoAnswer, PairAnswer::Unknown].into_iter().find(|a| *a as u8 == b[1])?,
+                [
+                    PairAnswer::Declined,
+                    PairAnswer::Accepted,
+                    PairAnswer::NoAnswer,
+                    PairAnswer::Unknown,
+                ]
+                .into_iter()
+                .find(|a| *a as u8 == b[1])?,
             ),
-            10 => Msg::Clipboard { len: Some(u32::from_le_bytes(b[1..5].try_into().unwrap())).filter(|l| *l <= MAX_CLIPBOARD)? },
+            10 => Msg::Clipboard {
+                len: Some(u32::from_le_bytes(b[1..5].try_into().unwrap()))
+                    .filter(|l| *l <= MAX_CLIPBOARD)?,
+            },
             11 => Msg::Refuse(match b[1] {
                 1 => Refusal::NotPaired,
                 2 => Refusal::NoScreen,
@@ -311,15 +368,22 @@ impl Msg {
                 _ => return None,
             }),
             12 => Msg::Lock { on: b[1] != 0 },
-            13 => Msg::Drag { batch: u64::from_le_bytes(b[1..9].try_into().unwrap()) },
-            14 => Msg::Input(InputEvent::Gesture { gesture: Gesture::from_u8(b[1])? }),
+            13 => Msg::Drag {
+                batch: u64::from_le_bytes(b[1..9].try_into().unwrap()),
+            },
+            14 => Msg::Input(InputEvent::Gesture {
+                gesture: Gesture::from_u8(b[1])?,
+            }),
             15 => Msg::Open(Service::from_u8(b[1])?),
             16 => Msg::PairNonce,
             17 => Msg::PairReveal,
             18 if b[1] == 255 => Msg::Place(None),
             18 => Msg::Place(Some(byte_edge(b[1])?)),
             19 => Msg::Unpair,
-            20 => Msg::Text { len: Some(u32::from_le_bytes(b[1..5].try_into().unwrap())).filter(|l| *l <= MAX_TEXT)? },
+            20 => Msg::Text {
+                len: Some(u32::from_le_bytes(b[1..5].try_into().unwrap()))
+                    .filter(|l| *l <= MAX_TEXT)?,
+            },
             _ => return None,
         })
     }
@@ -348,14 +412,24 @@ impl Frames {
             }
         }
         self.filled = 0;
-        Msg::decode(&self.buf).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad kvm frame"))
+        Msg::decode(&self.buf)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad kvm frame"))
     }
 }
 
 /// Send `text` as a Clipboard frame; nothing for an empty or oversized clipboard.
-async fn write_clipboard(w: &mut (impl AsyncWrite + Unpin), text: Option<String>) -> io::Result<()> {
-    let Some(text) = text.filter(|t| t.len() <= MAX_CLIPBOARD as usize) else { return Ok(()) };
-    let mut frame = Msg::Clipboard { len: text.len() as u32 }.encode().to_vec();
+async fn write_clipboard(
+    w: &mut (impl AsyncWrite + Unpin),
+    text: Option<String>,
+) -> io::Result<()> {
+    let Some(text) = text.filter(|t| t.len() <= MAX_CLIPBOARD as usize) else {
+        return Ok(());
+    };
+    let mut frame = Msg::Clipboard {
+        len: text.len() as u32,
+    }
+    .encode()
+    .to_vec();
     frame.extend_from_slice(text.as_bytes());
     w.write_all(&frame).await?;
     w.flush().await
@@ -427,9 +501,20 @@ pub static DRAG_OUT: AtomicU64 = AtomicU64::new(0);
 pub fn bounds(screens: &[Rect]) -> Rect {
     let x = screens.iter().map(|s| s.x).fold(f64::INFINITY, f64::min);
     let y = screens.iter().map(|s| s.y).fold(f64::INFINITY, f64::min);
-    let r = screens.iter().map(|s| s.x + s.w).fold(f64::NEG_INFINITY, f64::max);
-    let b = screens.iter().map(|s| s.y + s.h).fold(f64::NEG_INFINITY, f64::max);
-    Rect { x, y, w: r - x, h: b - y }
+    let r = screens
+        .iter()
+        .map(|s| s.x + s.w)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let b = screens
+        .iter()
+        .map(|s| s.y + s.h)
+        .fold(f64::NEG_INFINITY, f64::max);
+    Rect {
+        x,
+        y,
+        w: r - x,
+        h: b - y,
+    }
 }
 
 /// The pixel on some screen closest to `(x, y)`: the cursor never sits in the gaps between monitors.
@@ -437,7 +522,10 @@ pub(crate) fn nearest(screens: &[Rect], x: f64, y: f64) -> (f64, f64) {
     screens
         .iter()
         .map(|s| (x.clamp(s.x, s.x + s.w - 1.0), y.clamp(s.y, s.y + s.h - 1.0)))
-        .min_by(|a, b| ((a.0 - x).powi(2) + (a.1 - y).powi(2)).total_cmp(&((b.0 - x).powi(2) + (b.1 - y).powi(2))))
+        .min_by(|a, b| {
+            ((a.0 - x).powi(2) + (a.1 - y).powi(2))
+                .total_cmp(&((b.0 - x).powi(2) + (b.1 - y).powi(2)))
+        })
         .unwrap_or((x, y))
 }
 
@@ -448,7 +536,20 @@ impl Receiver {
         let area = bounds(&screens);
         let (x, y) = edge_point(area, edge, y as f64, ENTER_INSET);
         let (x, y) = nearest(&screens, x, y);
-        let me = Self { screens, area, edge, x, y, buttons: 0, keys: Vec::new(), locked: false, drag_out: None, arrived: Instant::now(), pushing: None, dwell: Duration::ZERO };
+        let me = Self {
+            screens,
+            area,
+            edge,
+            x,
+            y,
+            buttons: 0,
+            keys: Vec::new(),
+            locked: false,
+            drag_out: None,
+            arrived: Instant::now(),
+            pushing: None,
+            dwell: Duration::ZERO,
+        };
         (me, Injected::MoveTo { x, y })
     }
 
@@ -479,7 +580,11 @@ impl Receiver {
                 (self.x, self.y) = nearest(&self.screens, nx, ny);
                 // never hand back mid-drag (the button-up would land on the wrong machine) unless the drag
                 // itself goes along, and never while locked
-                if crossed && (self.buttons == 0 || self.drag_out.is_some()) && !self.locked && self.settled(now) {
+                if crossed
+                    && (self.buttons == 0 || self.drag_out.is_some())
+                    && !self.locked
+                    && self.settled(now)
+                {
                     let since = *self.pushing.get_or_insert(now);
                     if now.saturating_duration_since(since) >= self.dwell {
                         return Applied::Return(self.along());
@@ -487,11 +592,18 @@ impl Receiver {
                 } else {
                     self.pushing = None;
                 }
-                Applied::Inject(Injected::MoveTo { x: self.x, y: self.y })
+                Applied::Inject(Injected::MoveTo {
+                    x: self.x,
+                    y: self.y,
+                })
             }
             InputEvent::Button { button, down } => {
                 let bit = 1 << (button - 1);
-                if down { self.buttons |= bit } else { self.buttons &= !bit }
+                if down {
+                    self.buttons |= bit
+                } else {
+                    self.buttons &= !bit
+                }
                 Applied::Inject(Injected::Button { button, down })
             }
             InputEvent::Wheel { dx, dy } => Applied::Inject(Injected::Wheel { dx, dy }),
@@ -502,7 +614,9 @@ impl Receiver {
                 }
                 Applied::Inject(Injected::Key { scan, down })
             }
-            InputEvent::Gesture { gesture } => Applied::Many(gesture_keys(gesture, cfg!(target_os = "macos"))),
+            InputEvent::Gesture { gesture } => {
+                Applied::Many(gesture_keys(gesture, cfg!(target_os = "macos")))
+            }
         }
     }
 
@@ -520,7 +634,10 @@ impl Receiver {
     fn place(&mut self, x: f64, y: f64) -> Injected {
         (self.x, self.y) = nearest(&self.screens, x, y);
         self.arrived = Instant::now();
-        Injected::MoveTo { x: self.x, y: self.y }
+        Injected::MoveTo {
+            x: self.x,
+            y: self.y,
+        }
     }
 
     /// Past the cooldown since the cursor came in.
@@ -536,10 +653,18 @@ impl Receiver {
 
     /// Key/button ups for everything still held, so nothing sticks when the session ends.
     pub fn release_all(&mut self) -> Vec<Injected> {
-        let mut out: Vec<Injected> = self.keys.drain(..).rev().map(|scan| Injected::Key { scan, down: false }).collect();
+        let mut out: Vec<Injected> = self
+            .keys
+            .drain(..)
+            .rev()
+            .map(|scan| Injected::Key { scan, down: false })
+            .collect();
         for b in 1..=5u8 {
             if self.buttons & (1 << (b - 1)) != 0 {
-                out.push(Injected::Button { button: b, down: false });
+                out.push(Injected::Button {
+                    button: b,
+                    down: false,
+                });
             }
         }
         self.buttons = 0;
@@ -552,24 +677,52 @@ pub fn gesture_keys(g: Gesture, mac: bool) -> Vec<Injected> {
     const CTRL: u16 = 0x1D;
     const WIN: u16 = 0xE05B; // ⌘ on a Mac
     let chord = |mods: &[u16], key: u16| {
-        let mut v: Vec<Injected> = mods.iter().map(|&scan| Injected::Key { scan, down: true }).collect();
-        v.extend([Injected::Key { scan: key, down: true }, Injected::Key { scan: key, down: false }]);
-        v.extend(mods.iter().rev().map(|&scan| Injected::Key { scan, down: false }));
+        let mut v: Vec<Injected> = mods
+            .iter()
+            .map(|&scan| Injected::Key { scan, down: true })
+            .collect();
+        v.extend([
+            Injected::Key {
+                scan: key,
+                down: true,
+            },
+            Injected::Key {
+                scan: key,
+                down: false,
+            },
+        ]);
+        v.extend(
+            mods.iter()
+                .rev()
+                .map(|&scan| Injected::Key { scan, down: false }),
+        );
         v
     };
-    let ctrl_wheel = |dy| vec![Injected::Key { scan: CTRL, down: true }, Injected::Wheel { dx: 0, dy }, Injected::Key { scan: CTRL, down: false }];
+    let ctrl_wheel = |dy| {
+        vec![
+            Injected::Key {
+                scan: CTRL,
+                down: true,
+            },
+            Injected::Wheel { dx: 0, dy },
+            Injected::Key {
+                scan: CTRL,
+                down: false,
+            },
+        ]
+    };
     match (g, mac) {
         (Gesture::SpaceLeft, true) => chord(&[CTRL], 0xE04B),
         (Gesture::SpaceRight, true) => chord(&[CTRL], 0xE04D),
         (Gesture::Overview, true) => chord(&[CTRL], 0xE048),
         (Gesture::AppWindows, true) => chord(&[CTRL], 0xE050),
         (Gesture::ShowDesktop, true) => chord(&[], 0x57), // F11
-        (Gesture::ZoomIn, true) => chord(&[WIN], 0x0D), // ⌘=
-        (Gesture::ZoomOut, true) => chord(&[WIN], 0x0C), // ⌘-
+        (Gesture::ZoomIn, true) => chord(&[WIN], 0x0D),   // ⌘=
+        (Gesture::ZoomOut, true) => chord(&[WIN], 0x0C),  // ⌘-
         (Gesture::SpaceLeft, false) => chord(&[WIN, CTRL], 0xE04B),
         (Gesture::SpaceRight, false) => chord(&[WIN, CTRL], 0xE04D),
         (Gesture::Overview | Gesture::AppWindows, false) => chord(&[WIN], 0x0F), // Task View
-        (Gesture::ShowDesktop, false) => chord(&[WIN], 0x20), // Win+D
+        (Gesture::ShowDesktop, false) => chord(&[WIN], 0x20),                    // Win+D
         (Gesture::ZoomIn, false) => ctrl_wheel(120),
         (Gesture::ZoomOut, false) => ctrl_wheel(-120),
     }
@@ -638,7 +791,10 @@ impl Tune {
     /// `text`: the peer takes Text frames; `layout`: then key-downs that type a character on this
     /// keyboard's layout go as text.
     pub fn text(self, text: bool, layout: Option<KeyText>) -> Self {
-        Self { layout: layout.filter(|_| text), ..self }
+        Self {
+            layout: layout.filter(|_| text),
+            ..self
+        }
     }
 
     /// With a `layout`: what key event `e` types. A key-down that is a character on the driver's layout
@@ -646,20 +802,30 @@ impl Tune {
     /// on Windows), modifiers and keys that aren't characters stay `Key`.
     pub fn typed(&mut self, e: &InputEvent) -> Typed {
         const MODIFIERS: [u16; 9] = [0x2A, 0x36, 0x1D, 0xE01D, 0x38, 0xE038, 0xE05B, 0xE05C, 0x3A];
-        let (Some(layout), &InputEvent::Key { scan, down }) = (self.layout, e) else { return Typed::Key };
+        let (Some(layout), &InputEvent::Key { scan, down }) = (self.layout, e) else {
+            return Typed::Key;
+        };
         let repeat = down && self.held.contains(&scan);
         self.held.retain(|k| *k != scan);
         let was = self.typed.len();
         self.typed.retain(|k| *k != scan);
         if !down {
-            return if self.typed.len() < was { Typed::Nothing } else { Typed::Key };
+            return if self.typed.len() < was {
+                Typed::Nothing
+            } else {
+                Typed::Key
+            };
         }
         self.held.push(scan);
         if scan == 0x3A && !repeat {
             self.caps = !self.caps;
         }
         let held = |keys: &[u16]| keys.iter().any(|k| self.held.contains(k));
-        let (ctrl, alt, win) = (held(&[0x1D, 0xE01D]), held(&[0x38, 0xE038]), held(&[0xE05B, 0xE05C]));
+        let (ctrl, alt, win) = (
+            held(&[0x1D, 0xE01D]),
+            held(&[0x38, 0xE038]),
+            held(&[0xE05B, 0xE05C]),
+        );
         // Windows' AltGr arrives as Ctrl+Alt
         let shortcut = win || if self.mac { ctrl } else { ctrl != alt };
         if MODIFIERS.contains(&scan) || scan == LOCK_SCAN || shortcut {
@@ -677,7 +843,10 @@ impl Tune {
     pub fn home(&mut self, e: &InputEvent, now: Instant) -> bool {
         match *e {
             InputEvent::Move { .. } => {}
-            InputEvent::Key { scan: 0x1D | 0xE01D, down: true } => match self.ctrl_down {
+            InputEvent::Key {
+                scan: 0x1D | 0xE01D,
+                down: true,
+            } => match self.ctrl_down {
                 Some(_) => {} // auto-repeat
                 None if self.tapped.is_some_and(|t| now - t < TAP) => {
                     self.tapped = None;
@@ -685,8 +854,15 @@ impl Tune {
                 }
                 None => self.ctrl_down = Some((now, true)),
             },
-            InputEvent::Key { scan: 0x1D | 0xE01D, down: false } => {
-                self.tapped = self.ctrl_down.take().filter(|(at, clean)| *clean && now - *at < TAP).map(|_| now);
+            InputEvent::Key {
+                scan: 0x1D | 0xE01D,
+                down: false,
+            } => {
+                self.tapped = self
+                    .ctrl_down
+                    .take()
+                    .filter(|(at, clean)| *clean && now - *at < TAP)
+                    .map(|_| now);
             }
             _ => {
                 self.tapped = None;
@@ -702,24 +878,39 @@ impl Tune {
     pub fn shape(&mut self, e: InputEvent) -> Option<Msg> {
         Some(match e {
             InputEvent::Move { dx, dy } => {
-                let (fx, fy) = (dx as f32 * self.speed + self.rest.0, dy as f32 * self.speed + self.rest.1);
+                let (fx, fy) = (
+                    dx as f32 * self.speed + self.rest.0,
+                    dy as f32 * self.speed + self.rest.1,
+                );
                 let (mx, my) = (fx.trunc(), fy.trunc());
                 self.rest = (fx - mx, fy - my);
                 if mx == 0.0 && my == 0.0 {
                     return None;
                 }
-                Msg::Input(InputEvent::Move { dx: mx as i32, dy: my as i32 })
+                Msg::Input(InputEvent::Move {
+                    dx: mx as i32,
+                    dy: my as i32,
+                })
             }
             InputEvent::Wheel { dx, dy } => {
-                let (fx, fy) = (dx as f32 * self.scroll_speed + self.wheel_rest.0, dy as f32 * self.scroll_speed + self.wheel_rest.1);
+                let (fx, fy) = (
+                    dx as f32 * self.scroll_speed + self.wheel_rest.0,
+                    dy as f32 * self.scroll_speed + self.wheel_rest.1,
+                );
                 let (wx, wy) = (fx.trunc(), fy.trunc());
                 self.wheel_rest = (fx - wx, fy - wy);
                 if wx == 0.0 && wy == 0.0 {
                     return None;
                 }
-                Msg::Input(InputEvent::Wheel { dx: wx as i32, dy: wy as i32 })
+                Msg::Input(InputEvent::Wheel {
+                    dx: wx as i32,
+                    dy: wy as i32,
+                })
             }
-            InputEvent::Key { scan: LOCK_SCAN, down } => {
+            InputEvent::Key {
+                scan: LOCK_SCAN,
+                down,
+            } => {
                 if !down {
                     return None;
                 }
@@ -761,7 +952,11 @@ const SMOOTH_STEP: Duration = Duration::from_millis(SMOOTH_MS / SMOOTH_STEPS as 
 
 impl Smooth {
     fn new() -> Self {
-        Self { pending: (0, 0), at: None, sent: 0 }
+        Self {
+            pending: (0, 0),
+            at: None,
+            sent: 0,
+        }
     }
 
     /// The notch in `(dx, dy)`, if it is one: a real wheel steps by whole 120s on one axis.
@@ -796,7 +991,11 @@ impl Smooth {
     fn step(&mut self) -> Option<(i32, i32)> {
         let (px, py) = self.pending;
         let left = SMOOTH_STEPS - self.sent;
-        let (dx, dy) = if left <= 1 { (px, py) } else { (px / left as i32, py / left as i32) };
+        let (dx, dy) = if left <= 1 {
+            (px, py)
+        } else {
+            (px / left as i32, py / left as i32)
+        };
         self.pending = (px - dx, py - dy);
         self.sent += 1;
         if self.sent >= SMOOTH_STEPS || self.pending == (0, 0) {
@@ -826,7 +1025,9 @@ pub async fn send_session(
     let m = portal.monitor;
     crate::platform::feed();
     // before Enter: when capture fails (a Mac without Accessibility), the peer's cursor must not jump to its edge
-    engine.start_capture((m.x + m.w / 2.0, m.y + m.h / 2.0), tx).map_err(io::Error::other)?;
+    engine
+        .start_capture((m.x + m.w / 2.0, m.y + m.h / 2.0), tx)
+        .map_err(io::Error::other)?;
     let mut alive = tokio::time::interval(Duration::from_millis(500));
     // The driven app answers with a frame on every 1 s tick. Anything else it sends counts too; the reader
     // records when the last one arrived so a hung app (while QUIC keep-alives still work) is noticed.
@@ -839,7 +1040,13 @@ pub async fn send_session(
     // reading in its own task keeps frames intact when the select below picks the other branch
     // shortcut: the Client's clipboard only comes back on an edge return, not on Ctrl+Alt+Esc; add a Leave ack if needed.
     // a silently dead peer (QUIC idle timeout) stays TimedOut, so the user is told it stopped answering
-    let closed = |e: io::Error| if e.kind() == io::ErrorKind::TimedOut { e } else { io::Error::new(io::ErrorKind::ConnectionAborted, "peer closed the session") };
+    let closed = |e: io::Error| {
+        if e.kind() == io::ErrorKind::TimedOut {
+            e
+        } else {
+            io::Error::new(io::ErrorKind::ConnectionAborted, "peer closed the session")
+        }
+    };
     let mut returned = tokio::spawn(async move {
         let mut drag = None;
         loop {
@@ -849,7 +1056,9 @@ pub async fn send_session(
                     match m {
                         Msg::Return { y } => return Ok((y, drag)),
                         Msg::Drag { batch } => drag = Some(batch),
-                        Msg::Refuse(r) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, r)),
+                        Msg::Refuse(r) => {
+                            return Err(io::Error::new(io::ErrorKind::PermissionDenied, r))
+                        }
                         Msg::Clipboard { len } => match read_clipboard(&mut rd, len).await {
                             Ok(Some(text)) => {
                                 set_clipboard_text(&text);
@@ -1040,7 +1249,9 @@ fn beat() {
 
 /// How long ago the driven session's loop last ran.
 pub fn beat_age() -> Duration {
-    EPOCH.elapsed().saturating_sub(Duration::from_millis(BEAT.load(Ordering::SeqCst)))
+    EPOCH
+        .elapsed()
+        .saturating_sub(Duration::from_millis(BEAT.load(Ordering::SeqCst)))
 }
 
 /// One frame, pushed out now.
@@ -1050,7 +1261,11 @@ async fn send(w: &mut (impl AsyncWrite + Unpin), m: Msg) -> io::Result<()> {
 }
 
 /// A pairing frame and the 32 bytes that follow it.
-async fn send_pairing(w: &mut (impl AsyncWrite + Unpin), m: Msg, bytes: &[u8; 32]) -> io::Result<()> {
+async fn send_pairing(
+    w: &mut (impl AsyncWrite + Unpin),
+    m: Msg,
+    bytes: &[u8; 32],
+) -> io::Result<()> {
     let mut b = m.encode().to_vec();
     b.extend_from_slice(bytes);
     w.write_all(&b).await?;
@@ -1060,7 +1275,10 @@ async fn send_pairing(w: &mut (impl AsyncWrite + Unpin), m: Msg, bytes: &[u8; 32
 /// The 32 bytes after a `want` frame.
 async fn read_pairing(r: &mut (impl AsyncRead + Unpin), want: Msg) -> io::Result<[u8; 32]> {
     if read_msg(r).await? != want {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected pairing frame"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected pairing frame",
+        ));
     }
     let mut b = [0; 32];
     r.read_exact(&mut b).await?;
@@ -1070,7 +1288,12 @@ async fn read_pairing(r: &mut (impl AsyncRead + Unpin), want: Msg) -> io::Result
 /// Ask the device at `to` (which must be `expect`, its discovered fingerprint) to pair; `on_code` gets
 /// the code both screens show as soon as it is known. Resolves once its user answers (or the request
 /// times out).
-pub async fn request_pair(tls: &Tls, to: SocketAddr, expect: &str, on_code: impl FnOnce(String)) -> io::Result<PairAnswer> {
+pub async fn request_pair(
+    tls: &Tls,
+    to: SocketAddr,
+    expect: &str,
+    on_code: impl FnOnce(String),
+) -> io::Result<PairAnswer> {
     let (mut s, _) = tls.connect(to, Some(expect)).await?;
     let mine = secure::nonce();
     send_pairing(&mut s, Msg::PairRequest, &secure::commit(&mine)).await?;
@@ -1079,7 +1302,10 @@ pub async fn request_pair(tls: &Tls, to: SocketAddr, expect: &str, on_code: impl
     on_code(secure::pairing_code(&tls.me, expect, &mine, &theirs));
     match timeout(PAIR_TIMEOUT + Duration::from_secs(5), read_msg(&mut s)).await? {
         Ok(Msg::PairResponse(answer)) => Ok(answer),
-        Ok(_) => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected reply to pair request")),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected reply to pair request",
+        )),
         Err(e) => Err(e),
     }
 }
@@ -1093,7 +1319,10 @@ async fn answer_pair(s: &mut Stream, asker: &str, me: &str) -> io::Result<String
     send_pairing(s, Msg::PairNonce, &mine).await?;
     let theirs = read_pairing(s, Msg::PairReveal).await?;
     if secure::commit(&theirs) != committed {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "pairing nonce doesn't match its commitment"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "pairing nonce doesn't match its commitment",
+        ));
     }
     Ok(secure::pairing_code(asker, me, &theirs, &mine))
 }
@@ -1107,13 +1336,21 @@ pub async fn open(tls: &Tls, to: SocketAddr, expect: &str, service: Service) -> 
     send(&mut s, Msg::Open(service)).await?;
     match timeout(Duration::from_secs(5), s.read_u8()).await?? {
         1 => Ok(s),
-        _ => Err(io::Error::new(io::ErrorKind::PermissionDenied, service.not_shared())),
+        _ => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            service.not_shared(),
+        )),
     }
 }
 
 /// Tell paired device `expect` it now sits on this device's `edge` (`None`: off its screens), so it puts
 /// this one on its opposite edge. `false`: it has no room left there.
-pub async fn place(tls: &Tls, to: SocketAddr, expect: &str, edge: Option<Edge>) -> io::Result<bool> {
+pub async fn place(
+    tls: &Tls,
+    to: SocketAddr,
+    expect: &str,
+    edge: Option<Edge>,
+) -> io::Result<bool> {
     layout(tls, to, expect, Msg::Place(edge)).await
 }
 
@@ -1157,11 +1394,17 @@ pub async fn serve<S: Sink, F: Future<Output = PairAnswer> + Send + 'static>(
             let (t, tx, host) = (t.clone(), tx.clone(), host.clone());
             tokio::spawn(async move {
                 let (allow_session, ask_pair, allow_service, on_service, on_place) = &*host;
-                let Ok(Ok(first)) = timeout(Duration::from_secs(5), read_msg(&mut s)).await else { return };
+                let Ok(Ok(first)) = timeout(Duration::from_secs(5), read_msg(&mut s)).await else {
+                    return;
+                };
                 match first {
                     Msg::PairRequest => {
                         // a wrong reveal (or none) drops the request without a prompt
-                        let Ok(Ok(code)) = timeout(Duration::from_secs(5), answer_pair(&mut s, &who, &t.me)).await else { return };
+                        let Ok(Ok(code)) =
+                            timeout(Duration::from_secs(5), answer_pair(&mut s, &who, &t.me)).await
+                        else {
+                            return;
+                        };
                         let answer = ask_pair(from.ip(), who, code).await;
                         let _ = send(&mut s, Msg::PairResponse(answer)).await;
                     }
@@ -1170,7 +1413,10 @@ pub async fn serve<S: Sink, F: Future<Output = PairAnswer> + Send + 'static>(
                             let _ = tx.send((s, who, edge, y, dwell)).await;
                         }
                         Err(r) => {
-                            journal!("kvm: refused a session from {}… ({r:?})", &who[..who.len().min(12)]);
+                            journal!(
+                                "kvm: refused a session from {}… ({r:?})",
+                                &who[..who.len().min(12)]
+                            );
                             refuse(s, r).await
                         }
                     },
@@ -1181,7 +1427,14 @@ pub async fn serve<S: Sink, F: Future<Output = PairAnswer> + Send + 'static>(
                         }
                     }
                     m @ (Msg::Place(_) | Msg::Unpair) => {
-                        let ok = on_place(&who, if let Msg::Place(edge) = m { Layout::Place(edge) } else { Layout::Unpair });
+                        let ok = on_place(
+                            &who,
+                            if let Msg::Place(edge) = m {
+                                Layout::Place(edge)
+                            } else {
+                                Layout::Unpair
+                            },
+                        );
                         let _ = timeout(WRITE_TIMEOUT, async {
                             s.write_all(&[ok as u8]).await?;
                             s.shutdown().await
@@ -1197,7 +1450,10 @@ pub async fn serve<S: Sink, F: Future<Output = PairAnswer> + Send + 'static>(
     loop {
         let (s, who, edge, y, dwell) = match next.take() {
             Some(i) => i,
-            None => rx.recv().await.ok_or_else(|| io::Error::other("kvm listener stopped"))?,
+            None => rx
+                .recv()
+                .await
+                .ok_or_else(|| io::Error::other("kvm listener stopped"))?,
         };
         let Some(mut sink) = make_sink(&who, edge.opposite()) else {
             tokio::spawn(refuse(s, Refusal::NoScreen));
@@ -1205,7 +1461,10 @@ pub async fn serve<S: Sink, F: Future<Output = PairAnswer> + Send + 'static>(
         };
         match session(s, &mut sink, edge, y, dwell, &tls, &mut rx).await {
             Ok(Some(taken)) => {
-                journal!("kvm: driven session handed over to {}…", &taken.1[..taken.1.len().min(12)]);
+                journal!(
+                    "kvm: driven session handed over to {}…",
+                    &taken.1[..taken.1.len().min(12)]
+                );
                 next = Some(taken)
             }
             Ok(None) => journal!("kvm: driven session ended"),
@@ -1246,11 +1505,24 @@ enum Back {
     Gone,
 }
 
-async fn start_relay(tls: &Tls, hop: Hop, clipboard: Option<String>, dwell: Duration) -> io::Result<Relay> {
+async fn start_relay(
+    tls: &Tls,
+    hop: Hop,
+    clipboard: Option<String>,
+    dwell: Duration,
+) -> io::Result<Relay> {
     let (c, _) = tls.connect(hop.to, Some(&hop.fp)).await?;
     let (mut rd, mut wr) = tokio::io::split(c);
     timeout(WRITE_TIMEOUT, async {
-        send(&mut wr, Msg::Enter { edge: hop.portal.edge, y: hop.y, dwell: dwell.as_millis() as u16 }).await?;
+        send(
+            &mut wr,
+            Msg::Enter {
+                edge: hop.portal.edge,
+                y: hop.y,
+                dwell: dwell.as_millis() as u16,
+            },
+        )
+        .await?;
         write_clipboard(&mut wr, clipboard).await
     })
     .await??;
@@ -1273,12 +1545,25 @@ async fn start_relay(tls: &Tls, hop: Hop, clipboard: Option<String>, dwell: Dura
             }
         }
     });
-    Ok(Relay { wr, back, reader, portal: hop.portal, y: hop.y, text: hop.text })
+    Ok(Relay {
+        wr,
+        back,
+        reader,
+        portal: hop.portal,
+        y: hop.y,
+        text: hop.text,
+    })
 }
 
 /// Give the cursor back to the driver at `y` along the entry edge: changed clipboard first (it stops
 /// reading once it sees Return), then a drag going along, then Return.
-async fn hand_back(s: &mut (impl AsyncWrite + Unpin), sink: &impl Sink, seen: &Option<String>, drag: Option<u64>, y: f32) -> io::Result<()> {
+async fn hand_back(
+    s: &mut (impl AsyncWrite + Unpin),
+    sink: &impl Sink,
+    seen: &Option<String>,
+    drag: Option<u64>,
+    y: f32,
+) -> io::Result<()> {
     let now = sink.clipboard();
     if now != *seen {
         write_clipboard(s, now).await?;
@@ -1340,10 +1625,22 @@ async fn session(
             Ev::Frame(Err(e)) => break Err(e),
             Ev::Waiting(None) => break Err(io::Error::other("kvm listener stopped")),
             // another device takes over, or the user ended it here: the cursor goes back to its driver
-            Ev::Waiting(Some(i)) => break hand_back(&mut s, sink, &seen, None, rcv.along()).await.map(|()| Some(i)),
+            Ev::Waiting(Some(i)) => {
+                break hand_back(&mut s, sink, &seen, None, rcv.along())
+                    .await
+                    .map(|()| Some(i))
+            }
             // a lock screen or UAC prompt here: the driver gets its cursor back and is told why
-            Ev::End if crate::platform::secure_desktop() => break send(&mut s, Msg::Refuse(Refusal::Secure)).await.map(|()| None),
-            Ev::End => break hand_back(&mut s, sink, &seen, None, rcv.along()).await.map(|()| None),
+            Ev::End if crate::platform::secure_desktop() => {
+                break send(&mut s, Msg::Refuse(Refusal::Secure))
+                    .await
+                    .map(|()| None)
+            }
+            Ev::End => {
+                break hand_back(&mut s, sink, &seen, None, rcv.along())
+                    .await
+                    .map(|()| None)
+            }
             Ev::Beat => {
                 beat();
                 // screens may have changed during a long session (P2 hot-plug)
@@ -1353,7 +1650,12 @@ async fn session(
                 match timeout(WRITE_TIMEOUT, send(&mut s, Msg::Lock { on: false })).await {
                     Ok(Ok(())) => continue,
                     Ok(Err(e)) => break Err(e),
-                    Err(_) => break Err(io::Error::new(io::ErrorKind::TimedOut, "the driver stopped reading the session")),
+                    Err(_) => {
+                        break Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "the driver stopped reading the session",
+                        ))
+                    }
                 }
             }
             Ev::Back(Back::Clipboard(text)) => {
@@ -1362,7 +1664,9 @@ async fn session(
             }
             Ev::Back(b) => {
                 let r = relay.take().expect("Back only while relaying");
-                let (x, y) = r.portal.point(if let Back::Return(y) = b { y } else { r.y }, RETURN_INSET);
+                let (x, y) = r
+                    .portal
+                    .point(if let Back::Return(y) = b { y } else { r.y }, RETURN_INSET);
                 sink.inject(rcv.place(x, y));
                 continue;
             }
@@ -1380,14 +1684,20 @@ async fn session(
                     Ok(Some(text)) => {
                         sink.set_clipboard(text.clone());
                         seen = Some(text.clone());
-                        matches!(timeout(WRITE_TIMEOUT, write_clipboard(&mut r.wr, Some(text))).await, Ok(Ok(())))
+                        matches!(
+                            timeout(WRITE_TIMEOUT, write_clipboard(&mut r.wr, Some(text))).await,
+                            Ok(Ok(()))
+                        )
                     }
                     Ok(None) => true,
                     Err(e) => break Err(e),
                 },
                 Msg::Text { len } => match read_clipboard(&mut s, len).await {
                     // a device further on that doesn't know Text frames would end the session on one
-                    Ok(Some(text)) if r.text => matches!(timeout(WRITE_TIMEOUT, write_text(&mut r.wr, &text)).await, Ok(Ok(()))),
+                    Ok(Some(text)) if r.text => matches!(
+                        timeout(WRITE_TIMEOUT, write_text(&mut r.wr, &text)).await,
+                        Ok(Ok(()))
+                    ),
                     Ok(_) => true,
                     Err(e) => break Err(e),
                 },
@@ -1413,10 +1723,18 @@ async fn session(
                 }
                 match rcv.apply(e, Instant::now()) {
                     Applied::Inject(i) => {
-                        let at = if let Injected::MoveTo { x, y } = i { Some((x, y)) } else { None };
+                        let at = if let Injected::MoveTo { x, y } = i {
+                            Some((x, y))
+                        } else {
+                            None
+                        };
                         sink.inject(i);
                         let Some((x, y)) = at else { continue };
-                        if rcv.buttons != 0 || rcv.locked || Instant::now() < retry_at || !rcv.settled(Instant::now()) {
+                        if rcv.buttons != 0
+                            || rcv.locked
+                            || Instant::now() < retry_at
+                            || !rcv.settled(Instant::now())
+                        {
                             hop_since = None;
                             continue;
                         }
@@ -1430,7 +1748,8 @@ async fn session(
                                 Ok(r) => relay = Some(r),
                                 Err(e) => {
                                     journal!("kvm chain: {e}");
-                                    retry_at = Instant::now() + Duration::from_secs(1); // no reconnect storm at that edge
+                                    retry_at = Instant::now() + Duration::from_secs(1);
+                                    // no reconnect storm at that edge
                                 }
                             }
                         }
@@ -1438,7 +1757,9 @@ async fn session(
                     Applied::Many(all) => all.into_iter().for_each(|i| sink.inject(i)),
                     Applied::Return(y) => {
                         sink.inject(rcv.off_edge());
-                        break hand_back(&mut s, sink, &seen, rcv.drag_out, y).await.map(|()| None);
+                        break hand_back(&mut s, sink, &seen, rcv.drag_out, y)
+                            .await
+                            .map(|()| None);
                     }
                 }
             }
@@ -1480,21 +1801,38 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    const AREA: Rect = Rect { x: 0.0, y: 0.0, w: 1000.0, h: 500.0 };
+    const AREA: Rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 1000.0,
+        h: 500.0,
+    };
 
     #[test]
     fn frames_round_trip_and_reject_garbage() {
         let all = [
-            Msg::Enter { edge: Edge::Bottom, y: 0.25, dwell: 150 },
+            Msg::Enter {
+                edge: Edge::Bottom,
+                y: 0.25,
+                dwell: 150,
+            },
             Msg::Input(InputEvent::Move { dx: -7, dy: 300 }),
-            Msg::Input(InputEvent::Button { button: 5, down: true }),
+            Msg::Input(InputEvent::Button {
+                button: 5,
+                down: true,
+            }),
             Msg::Input(InputEvent::Wheel { dx: 0, dy: -240 }),
-            Msg::Input(InputEvent::Key { scan: 0xE05B, down: false }),
+            Msg::Input(InputEvent::Key {
+                scan: 0xE05B,
+                down: false,
+            }),
             Msg::Return { y: 1.0 },
             Msg::Leave,
             Msg::Refuse(Refusal::NoInput),
             Msg::Lock { on: true },
-            Msg::Drag { batch: u64::MAX - 1 },
+            Msg::Drag {
+                batch: u64::MAX - 1,
+            },
             Msg::PairRequest,
             Msg::PairResponse(PairAnswer::NoAnswer),
             Msg::PairNonce,
@@ -1513,7 +1851,15 @@ mod tests {
         assert_eq!(Msg::decode(&bad), None);
         assert_eq!(Msg::decode(&[3, 9, 1, 0, 0, 0, 0, 0, 0]), None); // button 9
         assert_eq!(Msg::decode(&[0; FRAME]), None);
-        assert_eq!(Msg::decode(&Msg::Clipboard { len: MAX_CLIPBOARD + 1 }.encode()), None);
+        assert_eq!(
+            Msg::decode(
+                &Msg::Clipboard {
+                    len: MAX_CLIPBOARD + 1
+                }
+                .encode()
+            ),
+            None
+        );
         assert_eq!(Msg::decode(&Msg::Text { len: MAX_TEXT + 1 }.encode()), None);
     }
 
@@ -1548,14 +1894,41 @@ mod tests {
         });
         tokio::time::sleep(Duration::from_millis(100)).await;
         let engine = Arc::new(Captor::default());
-        let portal = Portal { edge: Edge::Right, monitor: AREA, start: 0.0, end: 1.0, reach: 100.0 };
+        let portal = Portal {
+            edge: Edge::Right,
+            monitor: AREA,
+            start: 0.0,
+            end: 1.0,
+            reach: 100.0,
+        };
         let started = Instant::now();
-        let e = send_session(&me, engine.clone(), ([127, 0, 0, 1], port).into(), &them_fp, portal, 0.5, Tune::new(1.0, 1.0, false), None).await.unwrap_err();
-        assert_eq!(e.kind(), io::ErrorKind::TimedOut, "the app, not the network, stopped answering: {e}");
+        let e = send_session(
+            &me,
+            engine.clone(),
+            ([127, 0, 0, 1], port).into(),
+            &them_fp,
+            portal,
+            0.5,
+            Tune::new(1.0, 1.0, false),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            e.kind(),
+            io::ErrorKind::TimedOut,
+            "the app, not the network, stopped answering: {e}"
+        );
         let took = started.elapsed();
         assert!(took >= HEARTBEAT_TIMEOUT, "gave up too early: {took:?}");
-        assert!(took < HEARTBEAT_TIMEOUT + Duration::from_secs(2), "took too long: {took:?}");
-        assert!(engine.warped.lock().unwrap().is_some(), "local input was given back");
+        assert!(
+            took < HEARTBEAT_TIMEOUT + Duration::from_secs(2),
+            "took too long: {took:?}"
+        );
+        assert!(
+            engine.warped.lock().unwrap().is_some(),
+            "local input was given back"
+        );
     }
 
     #[tokio::test]
@@ -1565,9 +1938,14 @@ mod tests {
         write_text(&mut wire, &text).await.unwrap();
         let (mut r, mut back) = (&wire[..], String::new());
         while !r.is_empty() {
-            let Msg::Text { len } = read_msg(&mut r).await.unwrap() else { panic!("not a Text frame") };
+            let Msg::Text { len } = read_msg(&mut r).await.unwrap() else {
+                panic!("not a Text frame")
+            };
             assert!(len <= MAX_TEXT);
-            back += &read_clipboard(&mut r, len).await.unwrap().expect("whole characters");
+            back += &read_clipboard(&mut r, len)
+                .await
+                .unwrap()
+                .expect("whole characters");
         }
         assert_eq!(back, text);
     }
@@ -1576,17 +1954,47 @@ mod tests {
     fn errors_say_what_happened_and_what_to_do() {
         let said = |e: io::Error, os: &str| explain(&e, "Phone", os, "HINT");
         let refused = |r: Refusal| io::Error::new(io::ErrorKind::PermissionDenied, r);
-        assert_eq!(said(io::Error::new(io::ErrorKind::HostUnreachable, "timed out"), "android"), "Can't reach Phone: HINT");
-        assert!(said(io::Error::new(io::ErrorKind::TimedOut, "timed out"), "android").starts_with("Phone stopped answering"));
-        assert!(said(refused(Refusal::NoInput), "android").contains("open Tenkai → Set up"), "a phone without the injector");
-        assert_eq!(said(refused(Refusal::NoInput), "linux"), Refusal::NoInput.text());
+        assert_eq!(
+            said(
+                io::Error::new(io::ErrorKind::HostUnreachable, "timed out"),
+                "android"
+            ),
+            "Can't reach Phone: HINT"
+        );
+        assert!(said(
+            io::Error::new(io::ErrorKind::TimedOut, "timed out"),
+            "android"
+        )
+        .starts_with("Phone stopped answering"));
+        assert!(
+            said(refused(Refusal::NoInput), "android").contains("open Tenkai → Set up"),
+            "a phone without the injector"
+        );
+        assert_eq!(
+            said(refused(Refusal::NoInput), "linux"),
+            Refusal::NoInput.text()
+        );
         assert!(said(refused(Refusal::NotPaired), "linux").contains("pair them again"));
-        assert!(said(io::Error::new(io::ErrorKind::PermissionDenied, secure::WRONG_DEVICE), "macos").contains("new identity"));
+        assert!(said(
+            io::Error::new(io::ErrorKind::PermissionDenied, secure::WRONG_DEVICE),
+            "macos"
+        )
+        .contains("new identity"));
         let other = io::Error::new(io::ErrorKind::PermissionDenied, Service::Files.not_shared());
-        assert_eq!(said(other, "macos"), Service::Files.not_shared(), "other reasons pass through verbatim");
+        assert_eq!(
+            said(other, "macos"),
+            Service::Files.not_shared(),
+            "other reasons pass through verbatim"
+        );
 
-        assert!(hint("macos", "android", "Phone", false).starts_with("On the phone"), "a phone that went quiet is likely asleep");
-        assert!(hint("macos", "android", "Phone", true).starts_with("On the Mac"), "it announces, so this Mac blocks it");
+        assert!(
+            hint("macos", "android", "Phone", false).starts_with("On the phone"),
+            "a phone that went quiet is likely asleep"
+        );
+        assert!(
+            hint("macos", "android", "Phone", true).starts_with("On the Mac"),
+            "it announces, so this Mac blocks it"
+        );
         assert!(hint("windows", "macos", "Mac", true).starts_with("On Mac: System Settings"));
         assert!(hint("macos", "windows", "PC", true).starts_with("On the Mac"));
         assert!(hint("linux", "windows", "PC", true).contains("Windows Firewall"));
@@ -1601,11 +2009,23 @@ mod tests {
         let t = Instant::now() + COOLDOWN;
         assert_eq!(first, Injected::MoveTo { x: 8.0, y: 250.0 });
         // jitter back toward the edge right after entering must not hand control back
-        assert_eq!(r.apply(InputEvent::Move { dx: -3, dy: 0 }, t), Applied::Inject(Injected::MoveTo { x: 5.0, y: 250.0 }));
-        assert_eq!(r.apply(InputEvent::Move { dx: 95, dy: -50 }, t), Applied::Inject(Injected::MoveTo { x: 100.0, y: 200.0 }));
+        assert_eq!(
+            r.apply(InputEvent::Move { dx: -3, dy: 0 }, t),
+            Applied::Inject(Injected::MoveTo { x: 5.0, y: 250.0 })
+        );
+        assert_eq!(
+            r.apply(InputEvent::Move { dx: 95, dy: -50 }, t),
+            Applied::Inject(Injected::MoveTo { x: 100.0, y: 200.0 })
+        );
         // pushing past the right edge just clamps
-        assert_eq!(r.apply(InputEvent::Move { dx: 5000, dy: 0 }, t), Applied::Inject(Injected::MoveTo { x: 999.0, y: 200.0 }));
-        assert_eq!(r.apply(InputEvent::Move { dx: -5000, dy: 0 }, t), Applied::Return(0.4));
+        assert_eq!(
+            r.apply(InputEvent::Move { dx: 5000, dy: 0 }, t),
+            Applied::Inject(Injected::MoveTo { x: 999.0, y: 200.0 })
+        );
+        assert_eq!(
+            r.apply(InputEvent::Move { dx: -5000, dy: 0 }, t),
+            Applied::Return(0.4)
+        );
     }
 
     #[test]
@@ -1614,44 +2034,125 @@ mod tests {
         r.dwell = Duration::from_millis(150);
         let t = Instant::now();
         let push = InputEvent::Move { dx: -50, dy: 0 };
-        assert_eq!(r.apply(push, t), Applied::Inject(Injected::MoveTo { x: 0.0, y: 250.0 }), "the end of the flick that brought it in");
+        assert_eq!(
+            r.apply(push, t),
+            Applied::Inject(Injected::MoveTo { x: 0.0, y: 250.0 }),
+            "the end of the flick that brought it in"
+        );
         let t = t + COOLDOWN;
-        assert!(matches!(r.apply(push, t + Duration::from_millis(100)), Applied::Inject(_)), "a push during the cooldown doesn't count: this one starts it");
+        assert!(
+            matches!(
+                r.apply(push, t + Duration::from_millis(100)),
+                Applied::Inject(_)
+            ),
+            "a push during the cooldown doesn't count: this one starts it"
+        );
         // a move off the edge starts the push over
-        r.apply(InputEvent::Move { dx: 5, dy: 0 }, t + Duration::from_millis(110));
-        assert!(matches!(r.apply(push, t + Duration::from_millis(200)), Applied::Inject(_)));
-        assert!(matches!(r.apply(push, t + Duration::from_millis(300)), Applied::Inject(_)), "100 ms of push");
-        assert_eq!(r.apply(push, t + Duration::from_millis(350)), Applied::Return(0.5));
+        r.apply(
+            InputEvent::Move { dx: 5, dy: 0 },
+            t + Duration::from_millis(110),
+        );
+        assert!(matches!(
+            r.apply(push, t + Duration::from_millis(200)),
+            Applied::Inject(_)
+        ));
+        assert!(
+            matches!(
+                r.apply(push, t + Duration::from_millis(300)),
+                Applied::Inject(_)
+            ),
+            "100 ms of push"
+        );
+        assert_eq!(
+            r.apply(push, t + Duration::from_millis(350)),
+            Applied::Return(0.5)
+        );
     }
 
     #[test]
     fn receiver_spans_every_monitor_but_never_their_gaps() {
         // a wide screen and a taller one to its right; the sender sits to our right
-        let screens = vec![AREA, Rect { x: 1000.0, y: 0.0, w: 800.0, h: 1000.0 }];
+        let screens = vec![
+            AREA,
+            Rect {
+                x: 1000.0,
+                y: 0.0,
+                w: 800.0,
+                h: 1000.0,
+            },
+        ];
         let (mut r, first) = Receiver::enter(screens, Edge::Left, 0.75);
         let t = Instant::now() + COOLDOWN;
-        assert_eq!(first, Injected::MoveTo { x: 1791.0, y: 750.0 });
+        assert_eq!(
+            first,
+            Injected::MoveTo {
+                x: 1791.0,
+                y: 750.0
+            }
+        );
         // moving left below the short screen stops at the tall one's edge, not in the empty corner
-        assert_eq!(r.apply(InputEvent::Move { dx: -900, dy: 0 }, t), Applied::Inject(Injected::MoveTo { x: 1000.0, y: 750.0 }));
-        assert_eq!(r.apply(InputEvent::Move { dx: -500, dy: -600 }, t), Applied::Inject(Injected::MoveTo { x: 500.0, y: 150.0 }));
+        assert_eq!(
+            r.apply(InputEvent::Move { dx: -900, dy: 0 }, t),
+            Applied::Inject(Injected::MoveTo {
+                x: 1000.0,
+                y: 750.0
+            })
+        );
+        assert_eq!(
+            r.apply(InputEvent::Move { dx: -500, dy: -600 }, t),
+            Applied::Inject(Injected::MoveTo { x: 500.0, y: 150.0 })
+        );
         // the way back is the right edge of the whole desk
-        assert_eq!(r.apply(InputEvent::Move { dx: 2000, dy: 0 }, t), Applied::Return(0.15));
+        assert_eq!(
+            r.apply(InputEvent::Move { dx: 2000, dy: 0 }, t),
+            Applied::Return(0.15)
+        );
     }
 
     #[test]
     fn no_return_while_dragging_and_release_all_unsticks() {
         let (mut r, _) = Receiver::enter(vec![AREA], Edge::Right, 0.5);
         let t = Instant::now() + COOLDOWN;
-        r.apply(InputEvent::Key { scan: 0x1D, down: true }, t);
-        r.apply(InputEvent::Key { scan: 0x2E, down: true }, t);
-        r.apply(InputEvent::Button { button: 1, down: true }, t);
-        assert_eq!(r.apply(InputEvent::Move { dx: -10, dy: 0 }, t), Applied::Inject(Injected::MoveTo { x: 0.0, y: 250.0 }));
+        r.apply(
+            InputEvent::Key {
+                scan: 0x1D,
+                down: true,
+            },
+            t,
+        );
+        r.apply(
+            InputEvent::Key {
+                scan: 0x2E,
+                down: true,
+            },
+            t,
+        );
+        r.apply(
+            InputEvent::Button {
+                button: 1,
+                down: true,
+            },
+            t,
+        );
+        assert_eq!(
+            r.apply(InputEvent::Move { dx: -10, dy: 0 }, t),
+            Applied::Inject(Injected::MoveTo { x: 0.0, y: 250.0 })
+        );
         assert_eq!(
             r.release_all(),
             vec![
-                Injected::Key { scan: 0x2E, down: false },
-                Injected::Key { scan: 0x1D, down: false },
-                Injected::Button { button: 1, down: false },
+                Injected::Key {
+                    scan: 0x2E,
+                    down: false
+                },
+                Injected::Key {
+                    scan: 0x1D,
+                    down: false
+                },
+                Injected::Button {
+                    button: 1,
+                    down: false
+                },
             ]
         );
     }
@@ -1661,20 +2162,43 @@ mod tests {
         let (mut r, _) = Receiver::enter(vec![AREA], Edge::Right, 0.5);
         let t = Instant::now() + COOLDOWN;
         r.locked = true;
-        assert_eq!(r.apply(InputEvent::Move { dx: -50, dy: 0 }, t), Applied::Inject(Injected::MoveTo { x: 0.0, y: 250.0 }));
+        assert_eq!(
+            r.apply(InputEvent::Move { dx: -50, dy: 0 }, t),
+            Applied::Inject(Injected::MoveTo { x: 0.0, y: 250.0 })
+        );
         r.locked = false;
-        assert_eq!(r.apply(InputEvent::Move { dx: -1, dy: 0 }, t), Applied::Return(0.5));
-        assert_eq!(r.off_edge(), Injected::MoveTo { x: 8.0, y: 250.0 }, "handed back off the edge, not on our portal to the driver");
+        assert_eq!(
+            r.apply(InputEvent::Move { dx: -1, dy: 0 }, t),
+            Applied::Return(0.5)
+        );
+        assert_eq!(
+            r.off_edge(),
+            Injected::MoveTo { x: 8.0, y: 250.0 },
+            "handed back off the edge, not on our portal to the driver"
+        );
     }
 
     #[test]
     fn tune_scales_without_losing_slow_motion() {
         let mut t = Tune::new(0.5, 1.0, false);
-        assert_eq!(t.shape(InputEvent::Move { dx: 1, dy: -1 }), None, "half a pixel is kept, not sent");
-        assert_eq!(t.shape(InputEvent::Move { dx: 1, dy: -1 }), Some(Msg::Input(InputEvent::Move { dx: 1, dy: -1 })));
+        assert_eq!(
+            t.shape(InputEvent::Move { dx: 1, dy: -1 }),
+            None,
+            "half a pixel is kept, not sent"
+        );
+        assert_eq!(
+            t.shape(InputEvent::Move { dx: 1, dy: -1 }),
+            Some(Msg::Input(InputEvent::Move { dx: 1, dy: -1 }))
+        );
         let mut fast = Tune::new(1.5, 1.0, false);
-        assert_eq!(fast.shape(InputEvent::Move { dx: 3, dy: 0 }), Some(Msg::Input(InputEvent::Move { dx: 4, dy: 0 })));
-        assert_eq!(fast.shape(InputEvent::Move { dx: 1, dy: 0 }), Some(Msg::Input(InputEvent::Move { dx: 2, dy: 0 })));
+        assert_eq!(
+            fast.shape(InputEvent::Move { dx: 3, dy: 0 }),
+            Some(Msg::Input(InputEvent::Move { dx: 4, dy: 0 }))
+        );
+        assert_eq!(
+            fast.shape(InputEvent::Move { dx: 1, dy: 0 }),
+            Some(Msg::Input(InputEvent::Move { dx: 2, dy: 0 }))
+        );
     }
 
     #[test]
@@ -1682,8 +2206,14 @@ mod tests {
         let wheel = |dx, dy| Msg::Input(InputEvent::Wheel { dx, dy });
         // half speed of two full notches is one notch's worth in two equal parts
         let mut half = Tune::new(1.0, 0.5, false);
-        assert_eq!(half.shape(InputEvent::Wheel { dx: 0, dy: -120 }), Some(wheel(0, -60)));
-        assert_eq!(half.shape(InputEvent::Wheel { dx: 0, dy: -120 }), Some(wheel(0, -60)));
+        assert_eq!(
+            half.shape(InputEvent::Wheel { dx: 0, dy: -120 }),
+            Some(wheel(0, -60))
+        );
+        assert_eq!(
+            half.shape(InputEvent::Wheel { dx: 0, dy: -120 }),
+            Some(wheel(0, -60))
+        );
         // 0.75× of 3-unit steps: 2 + 2 + 2 + 3 = 9, the fraction carries across events
         let mut carry = Tune::new(1.0, 0.75, false);
         let got: Vec<i32> = (0..4)
@@ -1708,8 +2238,16 @@ mod tests {
                 frames.push(d);
             }
         }
-        assert_eq!(frames.iter().map(|d| d.1).sum::<i32>(), -240, "the steps add up to the notch");
-        assert!(frames.len() <= SMOOTH_STEPS as usize, "{} frames", frames.len());
+        assert_eq!(
+            frames.iter().map(|d| d.1).sum::<i32>(),
+            -240,
+            "the steps add up to the notch"
+        );
+        assert!(
+            frames.len() <= SMOOTH_STEPS as usize,
+            "{} frames",
+            frames.len()
+        );
         assert!(at - t0 <= Duration::from_millis(SMOOTH_MS), "{:?}", at - t0);
 
         // a notch arriving mid-burst joins it instead of starting a second one
@@ -1736,13 +2274,27 @@ mod tests {
     fn tune_swaps_ctrl_and_cmd_and_toggles_the_lock() {
         let key = |scan, down| InputEvent::Key { scan, down };
         let mut t = Tune::new(1.0, 1.0, true);
-        assert_eq!(t.shape(key(0x1D, true)), Some(Msg::Input(key(0xE05B, true))), "Ctrl+C on the PC is ⌘C on the Mac");
-        assert_eq!(t.shape(key(0xE05C, false)), Some(Msg::Input(key(0xE01D, false))));
+        assert_eq!(
+            t.shape(key(0x1D, true)),
+            Some(Msg::Input(key(0xE05B, true))),
+            "Ctrl+C on the PC is ⌘C on the Mac"
+        );
+        assert_eq!(
+            t.shape(key(0xE05C, false)),
+            Some(Msg::Input(key(0xE01D, false)))
+        );
         assert_eq!(t.shape(key(0x2E, true)), Some(Msg::Input(key(0x2E, true))));
         assert_eq!(t.shape(key(LOCK_SCAN, true)), Some(Msg::Lock { on: true }));
-        assert_eq!(t.shape(key(LOCK_SCAN, false)), None, "the lock key itself never reaches the other device");
+        assert_eq!(
+            t.shape(key(LOCK_SCAN, false)),
+            None,
+            "the lock key itself never reaches the other device"
+        );
         assert_eq!(t.shape(key(LOCK_SCAN, true)), Some(Msg::Lock { on: false }));
-        assert_eq!(Tune::new(1.0, 1.0, false).shape(key(0x1D, true)), Some(Msg::Input(key(0x1D, true))));
+        assert_eq!(
+            Tune::new(1.0, 1.0, false).shape(key(0x1D, true)),
+            Some(Msg::Input(key(0x1D, true)))
+        );
     }
 
     struct Recorder(Arc<Mutex<Vec<Injected>>>);
@@ -1758,11 +2310,17 @@ mod tests {
     /// The device listening (behind `serve`) and the one connecting to it.
     fn devices() -> (Arc<Tls>, Tls) {
         use crate::network::secure::Identity;
-        (Arc::new(Tls::new(&Identity::generate())), Tls::new(&Identity::generate()))
+        (
+            Arc::new(Tls::new(&Identity::generate())),
+            Tls::new(&Identity::generate()),
+        )
     }
 
     async fn dial(t: &Tls, port: u16) -> Stream {
-        t.connect(([127, 0, 0, 1], port).into(), None).await.unwrap().0
+        t.connect(([127, 0, 0, 1], port).into(), None)
+            .await
+            .unwrap()
+            .0
     }
 
     #[tokio::test]
@@ -1771,11 +2329,37 @@ mod tests {
         let g = got.clone();
         let port = 53398;
         let (them, me) = devices();
-        tokio::spawn(serve(them, port, |_| Ok(()), |_, _, _| async { PairAnswer::Declined }, |_, _| false, |_, _, _| {}, |_, _| false, move |_, _| Some(Recorder(g.clone()))));
+        tokio::spawn(serve(
+            them,
+            port,
+            |_| Ok(()),
+            |_, _, _| async { PairAnswer::Declined },
+            |_, _| false,
+            |_, _, _| {},
+            |_, _| false,
+            move |_, _| Some(Recorder(g.clone())),
+        ));
         tokio::time::sleep(Duration::from_millis(100)).await;
         let mut s = dial(&me, port).await;
-        send(&mut s, Msg::Enter { edge: Edge::Left, y: 0.0, dwell: 0 }).await.unwrap();
-        send(&mut s, Msg::Input(InputEvent::Key { scan: 0x1D, down: true })).await.unwrap();
+        send(
+            &mut s,
+            Msg::Enter {
+                edge: Edge::Left,
+                y: 0.0,
+                dwell: 0,
+            },
+        )
+        .await
+        .unwrap();
+        send(
+            &mut s,
+            Msg::Input(InputEvent::Key {
+                scan: 0x1D,
+                down: true,
+            }),
+        )
+        .await
+        .unwrap();
         write_text(&mut s, "ça").await.unwrap();
         send(&mut s, Msg::Leave).await.unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -1783,9 +2367,15 @@ mod tests {
             *got.lock().unwrap(),
             vec![
                 Injected::MoveTo { x: 991.0, y: 0.0 },
-                Injected::Key { scan: 0x1D, down: true },
+                Injected::Key {
+                    scan: 0x1D,
+                    down: true
+                },
                 Injected::Text { text: "ça".into() },
-                Injected::Key { scan: 0x1D, down: false },
+                Injected::Key {
+                    scan: 0x1D,
+                    down: false
+                },
             ]
         );
     }
@@ -1798,7 +2388,13 @@ mod tests {
         let port = 53397;
         let (them, me) = devices();
         let them_fp = them.me.clone();
-        let allow = move |fp: &str| if p1.lock().unwrap().as_deref() == Some(fp) { Ok(()) } else { Err(Refusal::NotPaired) };
+        let allow = move |fp: &str| {
+            if p1.lock().unwrap().as_deref() == Some(fp) {
+                Ok(())
+            } else {
+                Err(Refusal::NotPaired)
+            }
+        };
         let ask = move |_, fp: String, _| {
             let p = p2.clone();
             async move {
@@ -1806,28 +2402,57 @@ mod tests {
                 PairAnswer::Accepted
             }
         };
-        tokio::spawn(serve(them, port, allow, ask, |_, _| false, |_, _, _| {}, |_, _| false, move |_, _| Some(Recorder(g.clone()))));
+        tokio::spawn(serve(
+            them,
+            port,
+            allow,
+            ask,
+            |_, _| false,
+            |_, _, _| {},
+            |_, _| false,
+            move |_, _| Some(Recorder(g.clone())),
+        ));
         tokio::time::sleep(Duration::from_millis(100)).await;
         let to: SocketAddr = ([127, 0, 0, 1], port).into();
-        let enter = Msg::Enter { edge: Edge::Left, y: 0.0, dwell: 0 };
+        let enter = Msg::Enter {
+            edge: Edge::Left,
+            y: 0.0,
+            dwell: 0,
+        };
 
         let mut s = dial(&me, port).await;
         send(&mut s, enter).await.unwrap();
-        assert_eq!(read_msg(&mut s).await.unwrap(), Msg::Refuse(Refusal::NotPaired), "the driver is told why");
-        assert!(got.lock().unwrap().is_empty(), "session before pairing must be dropped");
+        assert_eq!(
+            read_msg(&mut s).await.unwrap(),
+            Msg::Refuse(Refusal::NotPaired),
+            "the driver is told why"
+        );
+        assert!(
+            got.lock().unwrap().is_empty(),
+            "session before pairing must be dropped"
+        );
 
-        assert_eq!(request_pair(&me, to, &them_fp, |_| {}).await.unwrap(), PairAnswer::Accepted);
+        assert_eq!(
+            request_pair(&me, to, &them_fp, |_| {}).await.unwrap(),
+            PairAnswer::Accepted
+        );
         assert_eq!(paired.lock().unwrap().as_deref(), Some(me.me.as_str()));
         let mut s = dial(&me, port).await;
         send(&mut s, enter).await.unwrap();
         send(&mut s, Msg::Leave).await.unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(*got.lock().unwrap(), vec![Injected::MoveTo { x: 991.0, y: 0.0 }]);
+        assert_eq!(
+            *got.lock().unwrap(),
+            vec![Injected::MoveTo { x: 991.0, y: 0.0 }]
+        );
         // a third device with its own certificate is still a stranger
         let (_, other) = devices();
         let mut s = dial(&other, port).await;
         send(&mut s, enter).await.unwrap();
-        assert_eq!(read_msg(&mut s).await.unwrap(), Msg::Refuse(Refusal::NotPaired));
+        assert_eq!(
+            read_msg(&mut s).await.unwrap(),
+            Msg::Refuse(Refusal::NotPaired)
+        );
     }
 
     /// Main-side engine: capture "works" (holds the input channel open, like a real hook) and
@@ -1844,7 +2469,11 @@ mod tests {
         fn cursor(&self) -> Option<crate::platform::CursorSample> {
             None
         }
-        fn start_capture(&self, _: (f64, f64), out: tokio::sync::mpsc::UnboundedSender<Captured>) -> Result<(), String> {
+        fn start_capture(
+            &self,
+            _: (f64, f64),
+            out: tokio::sync::mpsc::UnboundedSender<Captured>,
+        ) -> Result<(), String> {
             *self.out.lock().unwrap() = Some(out);
             Ok(())
         }
@@ -1858,13 +2487,42 @@ mod tests {
         let port = 53394;
         let (them, me) = devices();
         let them_fp = them.me.clone();
-        tokio::spawn(serve(them, port, |_| Err(Refusal::NotPaired), |_, _, _| async { PairAnswer::Declined }, |_, _| false, |_, _, _| {}, |_, _| false, |_, _| None::<Recorder>));
+        tokio::spawn(serve(
+            them,
+            port,
+            |_| Err(Refusal::NotPaired),
+            |_, _, _| async { PairAnswer::Declined },
+            |_, _| false,
+            |_, _, _| {},
+            |_, _| false,
+            |_, _| None::<Recorder>,
+        ));
         tokio::time::sleep(Duration::from_millis(100)).await;
         let engine = Arc::new(Captor::default());
-        let portal = Portal { edge: Edge::Right, monitor: AREA, start: 0.0, end: 1.0, reach: 100.0 };
-        let e = send_session(&me, engine.clone(), ([127, 0, 0, 1], port).into(), &them_fp, portal, 0.5, Tune::new(1.0, 1.0, false), None).await.unwrap_err();
+        let portal = Portal {
+            edge: Edge::Right,
+            monitor: AREA,
+            start: 0.0,
+            end: 1.0,
+            reach: 100.0,
+        };
+        let e = send_session(
+            &me,
+            engine.clone(),
+            ([127, 0, 0, 1], port).into(),
+            &them_fp,
+            portal,
+            0.5,
+            Tune::new(1.0, 1.0, false),
+            None,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(e.to_string(), Refusal::NotPaired.text());
-        assert_eq!(*engine.warped.lock().unwrap(), Some(portal.point(0.5, RETURN_INSET)));
+        assert_eq!(
+            *engine.warped.lock().unwrap(),
+            Some(portal.point(0.5, RETURN_INSET))
+        );
     }
 
     #[tokio::test]
@@ -1879,15 +2537,33 @@ mod tests {
             g.lock().unwrap().push((who.to_string(), l));
             l != Layout::Place(Some(Edge::Bottom))
         };
-        tokio::spawn(serve(them, port, |_| Ok(()), |_, _, _| async { PairAnswer::Declined }, |_, _| false, |_, _, _| {}, on_place, |_, _| None::<Recorder>));
+        tokio::spawn(serve(
+            them,
+            port,
+            |_| Ok(()),
+            |_, _, _| async { PairAnswer::Declined },
+            |_, _| false,
+            |_, _, _| {},
+            on_place,
+            |_, _| None::<Recorder>,
+        ));
         tokio::time::sleep(Duration::from_millis(100)).await;
         let to = ([127, 0, 0, 1], port).into();
         assert!(place(&me, to, &them_fp, Some(Edge::Right)).await.unwrap());
         assert!(!place(&me, to, &them_fp, Some(Edge::Bottom)).await.unwrap());
         assert!(place(&me, to, &them_fp, None).await.unwrap());
         assert!(unpair(&me, to, &them_fp).await.unwrap());
-        let want = [Layout::Place(Some(Edge::Right)), Layout::Place(Some(Edge::Bottom)), Layout::Place(None), Layout::Unpair];
-        assert_eq!(*got.lock().unwrap(), want.map(|l| (me_fp.clone(), l)).to_vec(), "every change arrives, tagged with who sent it");
+        let want = [
+            Layout::Place(Some(Edge::Right)),
+            Layout::Place(Some(Edge::Bottom)),
+            Layout::Place(None),
+            Layout::Unpair,
+        ];
+        assert_eq!(
+            *got.lock().unwrap(),
+            want.map(|l| (me_fp.clone(), l)).to_vec(),
+            "every change arrives, tagged with who sent it"
+        );
     }
 
     /// A Mac without Accessibility: the hook can't be installed.
@@ -1899,7 +2575,11 @@ mod tests {
         fn cursor(&self) -> Option<crate::platform::CursorSample> {
             None
         }
-        fn start_capture(&self, _: (f64, f64), _: tokio::sync::mpsc::UnboundedSender<Captured>) -> Result<(), String> {
+        fn start_capture(
+            &self,
+            _: (f64, f64),
+            _: tokio::sync::mpsc::UnboundedSender<Captured>,
+        ) -> Result<(), String> {
             Err("no Accessibility".into())
         }
     }
@@ -1911,16 +2591,45 @@ mod tests {
         let them_fp = them.me.clone();
         let entered = Arc::new(AtomicBool::new(false));
         let seen = entered.clone();
-        tokio::spawn(serve(them, port, |_| Ok(()), |_, _, _| async { PairAnswer::Declined }, |_, _| false, |_, _, _| {}, |_, _| false, move |_, _| {
-            seen.store(true, Ordering::SeqCst);
-            None::<Recorder>
-        }));
+        tokio::spawn(serve(
+            them,
+            port,
+            |_| Ok(()),
+            |_, _, _| async { PairAnswer::Declined },
+            |_, _| false,
+            |_, _, _| {},
+            |_, _| false,
+            move |_, _| {
+                seen.store(true, Ordering::SeqCst);
+                None::<Recorder>
+            },
+        ));
         tokio::time::sleep(Duration::from_millis(100)).await;
-        let portal = Portal { edge: Edge::Right, monitor: AREA, start: 0.0, end: 1.0, reach: 100.0 };
-        let e = send_session(&me, Arc::new(NoCapture), ([127, 0, 0, 1], port).into(), &them_fp, portal, 0.5, Tune::new(1.0, 1.0, false), None).await.unwrap_err();
+        let portal = Portal {
+            edge: Edge::Right,
+            monitor: AREA,
+            start: 0.0,
+            end: 1.0,
+            reach: 100.0,
+        };
+        let e = send_session(
+            &me,
+            Arc::new(NoCapture),
+            ([127, 0, 0, 1], port).into(),
+            &them_fp,
+            portal,
+            0.5,
+            Tune::new(1.0, 1.0, false),
+            None,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(e.to_string(), "no Accessibility");
         tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(!entered.load(Ordering::SeqCst), "the peer's cursor jumped to its edge for a session that never ran");
+        assert!(
+            !entered.load(Ordering::SeqCst),
+            "the peer's cursor jumped to its edge for a session that never ran"
+        );
     }
 
     struct Drags(Arc<Mutex<Vec<u64>>>);
@@ -1941,23 +2650,73 @@ mod tests {
         let d = drags.clone();
         let (them, me) = devices();
         let them_fp = them.me.clone();
-        tokio::spawn(serve(them, port, |_| Ok(()), |_, _, _| async { PairAnswer::Declined }, |_, _| false, |_, _, _| {}, |_, _| false, move |_, _| Some(Drags(d.clone()))));
+        tokio::spawn(serve(
+            them,
+            port,
+            |_| Ok(()),
+            |_, _, _| async { PairAnswer::Declined },
+            |_, _| false,
+            |_, _, _| {},
+            |_, _| false,
+            move |_, _| Some(Drags(d.clone())),
+        ));
         tokio::time::sleep(Duration::from_millis(100)).await;
         let engine = Arc::new(Captor::default());
-        let portal = Portal { edge: Edge::Right, monitor: AREA, start: 0.0, end: 1.0, reach: 100.0 };
+        let portal = Portal {
+            edge: Edge::Right,
+            monitor: AREA,
+            start: 0.0,
+            end: 1.0,
+            reach: 100.0,
+        };
         let to: SocketAddr = ([127, 0, 0, 1], port).into();
         let e = engine.clone();
-        let main = tokio::spawn(async move { send_session(&me, e, to, &them_fp, portal, 0.5, Tune::new(1.0, 1.0, false), Some(5)).await });
+        let main = tokio::spawn(async move {
+            send_session(
+                &me,
+                e,
+                to,
+                &them_fp,
+                portal,
+                0.5,
+                Tune::new(1.0, 1.0, false),
+                Some(5),
+            )
+            .await
+        });
         // other sessions in this test binary reset DRAG_OUT when they start; let them settle first
         tokio::time::sleep(Duration::from_millis(500)).await;
-        assert_eq!(*drags.lock().unwrap(), vec![5], "the Client was told a drag came along");
-        let push = |dx| engine.out.lock().unwrap().as_ref().unwrap().send(Captured::Input(InputEvent::Move { dx, dy: 0 })).unwrap();
+        assert_eq!(
+            *drags.lock().unwrap(),
+            vec![5],
+            "the Client was told a drag came along"
+        );
+        let push = |dx| {
+            engine
+                .out
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .send(Captured::Input(InputEvent::Move { dx, dy: 0 }))
+                .unwrap()
+        };
         push(-50);
         tokio::time::sleep(Duration::from_millis(100)).await;
-        assert!(!main.is_finished(), "the dragged button is still held: no way back yet");
+        assert!(
+            !main.is_finished(),
+            "the dragged button is still held: no way back yet"
+        );
         DRAG_OUT.store(9, Ordering::SeqCst); // the Client hands its own drag back
         push(-50);
-        assert_eq!(timeout(Duration::from_secs(2), main).await.unwrap().unwrap().unwrap(), Some(9));
+        assert_eq!(
+            timeout(Duration::from_secs(2), main)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap(),
+            Some(9)
+        );
     }
 
     /// Receiver's clipboard; records what the Main sent.
@@ -1977,20 +2736,47 @@ mod tests {
         }
     }
 
-    async fn crossing(port: u16, own: Arc<Mutex<Option<String>>>, text: Option<&str>, copy_on_client: Option<&str>) -> Option<String> {
+    async fn crossing(
+        port: u16,
+        own: Arc<Mutex<Option<String>>>,
+        text: Option<&str>,
+        copy_on_client: Option<&str>,
+    ) -> Option<String> {
         let o = own.clone();
         let (them, me) = devices();
-        tokio::spawn(serve(them, port, |_| Ok(()), |_, _, _| async { PairAnswer::Declined }, |_, _| false, |_, _, _| {}, |_, _| false, move |_, _| Some(Clip { own: o.clone() })));
+        tokio::spawn(serve(
+            them,
+            port,
+            |_| Ok(()),
+            |_, _, _| async { PairAnswer::Declined },
+            |_, _| false,
+            |_, _, _| {},
+            |_, _| false,
+            move |_, _| Some(Clip { own: o.clone() }),
+        ));
         tokio::time::sleep(Duration::from_millis(100)).await;
         let mut s = dial(&me, port).await;
-        send(&mut s, Msg::Enter { edge: Edge::Left, y: 0.5, dwell: 0 }).await.unwrap();
-        write_clipboard(&mut s, text.map(String::from)).await.unwrap();
+        send(
+            &mut s,
+            Msg::Enter {
+                edge: Edge::Left,
+                y: 0.5,
+                dwell: 0,
+            },
+        )
+        .await
+        .unwrap();
+        write_clipboard(&mut s, text.map(String::from))
+            .await
+            .unwrap();
         tokio::time::sleep(Duration::from_millis(300)).await; // past the receiver's cooldown
         if let Some(c) = copy_on_client {
             *own.lock().unwrap() = Some(c.into()); // user copies something on the Client
         }
         // entered on the receiver's right edge; pushing right crosses back
-        send(&mut s, Msg::Input(InputEvent::Move { dx: 5000, dy: 0 })).await.unwrap();
+        send(&mut s, Msg::Input(InputEvent::Move { dx: 5000, dy: 0 }))
+            .await
+            .unwrap();
         let mut back = None;
         loop {
             match read_msg(&mut s).await.unwrap() {
@@ -2024,11 +2810,22 @@ mod tests {
         let mut t = Tune::new(1.0, 1.0, false);
         assert!(!t.home(&key(0x1D, true), at(0)));
         assert!(!t.home(&key(0x1D, false), at(80)));
-        assert!(!t.home(&InputEvent::Move { dx: 3, dy: 0 }, at(100)), "the hand on the mouse doesn't break it");
-        assert!(t.home(&key(0xE01D, true), at(200)), "second tap, either Ctrl");
+        assert!(
+            !t.home(&InputEvent::Move { dx: 3, dy: 0 }, at(100)),
+            "the hand on the mouse doesn't break it"
+        );
+        assert!(
+            t.home(&key(0xE01D, true), at(200)),
+            "second tap, either Ctrl"
+        );
         // Ctrl+C then Ctrl+V is not a double tap
         let mut t = Tune::new(1.0, 1.0, false);
-        for (e, ms) in [(key(0x1D, true), 0), (key(0x2E, true), 50), (key(0x2E, false), 90), (key(0x1D, false), 120)] {
+        for (e, ms) in [
+            (key(0x1D, true), 0),
+            (key(0x2E, true), 50),
+            (key(0x2E, false), 90),
+            (key(0x1D, false), 120),
+        ] {
             assert!(!t.home(&e, at(ms)));
         }
         assert!(!t.home(&key(0x1D, true), at(200)));
@@ -2038,7 +2835,13 @@ mod tests {
         assert!(!t.home(&key(0x1D, true), at(300)));
         let mut t = Tune::new(1.0, 1.0, false);
         t.home(&key(0x1D, true), at(0));
-        t.home(&InputEvent::Button { button: 1, down: true }, at(20));
+        t.home(
+            &InputEvent::Button {
+                button: 1,
+                down: true,
+            },
+            at(20),
+        );
         t.home(&key(0x1D, false), at(60));
         assert!(!t.home(&key(0x1D, true), at(120)));
         let mut t = Tune::new(1.0, 1.0, false);
@@ -2063,8 +2866,16 @@ mod tests {
         let mut t = Tune::new(1.0, 1.0, false).text(true, Some(german));
         t.mac = false;
         assert_eq!(t.typed(&key(0x15, true)), Typed::Text("z".into()));
-        assert_eq!(t.typed(&key(0x15, false)), Typed::Nothing, "its up went as text with it");
-        assert_eq!(t.typed(&key(0x2A, true)), Typed::Key, "Shift itself still goes");
+        assert_eq!(
+            t.typed(&key(0x15, false)),
+            Typed::Nothing,
+            "its up went as text with it"
+        );
+        assert_eq!(
+            t.typed(&key(0x2A, true)),
+            Typed::Key,
+            "Shift itself still goes"
+        );
         assert_eq!(t.typed(&key(0x15, true)), Typed::Text("Z".into()));
         assert_eq!(t.typed(&key(0x15, false)), Typed::Nothing);
         assert_eq!(t.typed(&key(0x2A, false)), Typed::Key);
@@ -2076,23 +2887,49 @@ mod tests {
         for e in [key(0x10, false), key(0xE038, false)] {
             t.typed(&e);
         }
-        assert_eq!(t.typed(&key(0x2E, true)), Typed::Key, "Ctrl+C stays a shortcut");
+        assert_eq!(
+            t.typed(&key(0x2E, true)),
+            Typed::Key,
+            "Ctrl+C stays a shortcut"
+        );
         assert_eq!(t.typed(&key(0x2E, false)), Typed::Key);
         t.typed(&key(0x1D, false));
-        assert_eq!(t.typed(&key(0x29, true)), Typed::Nothing, "a dead key waits for the next one");
+        assert_eq!(
+            t.typed(&key(0x29, true)),
+            Typed::Nothing,
+            "a dead key waits for the next one"
+        );
         assert_eq!(t.typed(&key(0x29, false)), Typed::Nothing);
         assert_eq!(t.typed(&key(0x12, true)), Typed::Text("ê".into()));
-        assert_eq!(t.typed(&key(0x1C, true)), Typed::Key, "Enter isn't a character");
+        assert_eq!(
+            t.typed(&key(0x1C, true)),
+            Typed::Key,
+            "Enter isn't a character"
+        );
         assert_eq!(t.typed(&key(0x3A, true)), Typed::Key);
-        assert_eq!(t.typed(&key(0x15, true)), Typed::Text("Z".into()), "Caps Lock toggled while driving");
+        assert_eq!(
+            t.typed(&key(0x15, true)),
+            Typed::Text("Z".into()),
+            "Caps Lock toggled while driving"
+        );
         // plain Alt and Win are shortcuts on Windows; a Mac's Option types characters, its Ctrl doesn't
         assert_eq!(t.typed(&key(0x38, true)), Typed::Key);
         assert_eq!(t.typed(&key(0x10, true)), Typed::Key);
         t.mac = true;
         assert_eq!(t.typed(&key(0x10, true)), Typed::Text("@".into()));
         // no layout (desktop peers) or a peer without Text frames: everything stays positional
-        assert_eq!(Tune::new(1.0, 1.0, false).text(true, None).typed(&key(0x15, true)), Typed::Key);
-        assert_eq!(Tune::new(1.0, 1.0, false).text(false, Some(german)).typed(&key(0x15, true)), Typed::Key);
+        assert_eq!(
+            Tune::new(1.0, 1.0, false)
+                .text(true, None)
+                .typed(&key(0x15, true)),
+            Typed::Key
+        );
+        assert_eq!(
+            Tune::new(1.0, 1.0, false)
+                .text(false, Some(german))
+                .typed(&key(0x15, true)),
+            Typed::Key
+        );
     }
 
     /// Device B: forwards to C once its cursor reaches x = 999 (its right edge).
@@ -2100,7 +2937,13 @@ mod tests {
         rec: Arc<Mutex<Vec<Injected>>>,
         next: (SocketAddr, String),
     }
-    const RIGHT: Portal = Portal { edge: Edge::Right, monitor: AREA, start: 0.0, end: 1.0, reach: 120.0 };
+    const RIGHT: Portal = Portal {
+        edge: Edge::Right,
+        monitor: AREA,
+        start: 0.0,
+        end: 1.0,
+        reach: 120.0,
+    };
     impl Sink for Hopper {
         fn screens(&self) -> Vec<Rect> {
             vec![AREA]
@@ -2109,40 +2952,139 @@ mod tests {
             self.rec.lock().unwrap().push(e);
         }
         fn hop(&self, x: f64, y: f64) -> Option<Hop> {
-            (x >= 999.0).then(|| Hop { to: self.next.0, fp: self.next.1.clone(), portal: RIGHT, y: (y / 500.0) as f32, text: true })
+            (x >= 999.0).then(|| Hop {
+                to: self.next.0,
+                fp: self.next.1.clone(),
+                portal: RIGHT,
+                y: (y / 500.0) as f32,
+                text: true,
+            })
         }
     }
 
     #[tokio::test]
     async fn cursor_travels_on_through_a_chain_and_back() {
-        let (b_rec, c_rec) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+        let (b_rec, c_rec) = (
+            Arc::new(Mutex::new(Vec::new())),
+            Arc::new(Mutex::new(Vec::new())),
+        );
         let (b, me) = devices();
         let c = Arc::new(Tls::new(&crate::network::secure::Identity::generate()));
         let (c_port, b_port) = (53391, 53390);
         let cr = c_rec.clone();
-        tokio::spawn(serve(c.clone(), c_port, |_| Ok(()), |_, _, _| async { PairAnswer::Declined }, |_, _| false, |_, _, _| {}, |_, _| false, move |_, _| Some(Recorder(cr.clone()))));
-        let (br, next) = (b_rec.clone(), (SocketAddr::from(([127, 0, 0, 1], c_port)), c.me.clone()));
-        tokio::spawn(serve(b, b_port, |_| Ok(()), |_, _, _| async { PairAnswer::Declined }, |_, _| false, |_, _, _| {}, |_, _| false, move |_, _| Some(Hopper { rec: br.clone(), next: next.clone() })));
+        tokio::spawn(serve(
+            c.clone(),
+            c_port,
+            |_| Ok(()),
+            |_, _, _| async { PairAnswer::Declined },
+            |_, _| false,
+            |_, _, _| {},
+            |_, _| false,
+            move |_, _| Some(Recorder(cr.clone())),
+        ));
+        let (br, next) = (
+            b_rec.clone(),
+            (SocketAddr::from(([127, 0, 0, 1], c_port)), c.me.clone()),
+        );
+        tokio::spawn(serve(
+            b,
+            b_port,
+            |_| Ok(()),
+            |_, _, _| async { PairAnswer::Declined },
+            |_, _| false,
+            |_, _, _| {},
+            |_, _| false,
+            move |_, _| {
+                Some(Hopper {
+                    rec: br.clone(),
+                    next: next.clone(),
+                })
+            },
+        ));
         tokio::time::sleep(Duration::from_millis(100)).await;
         let mut s = dial(&me, b_port).await;
         let step = |ms| tokio::time::sleep(Duration::from_millis(ms));
-        send(&mut s, Msg::Enter { edge: Edge::Right, y: 0.5, dwell: 0 }).await.unwrap(); // A's right edge → B's left
+        send(
+            &mut s,
+            Msg::Enter {
+                edge: Edge::Right,
+                y: 0.5,
+                dwell: 0,
+            },
+        )
+        .await
+        .unwrap(); // A's right edge → B's left
         step(300).await; // past B's cooldown
-        send(&mut s, Msg::Input(InputEvent::Move { dx: 5000, dy: 0 })).await.unwrap(); // across B into C
+        send(&mut s, Msg::Input(InputEvent::Move { dx: 5000, dy: 0 }))
+            .await
+            .unwrap(); // across B into C
         step(300).await;
-        send(&mut s, Msg::Input(InputEvent::Key { scan: 0x1E, down: true })).await.unwrap();
-        send(&mut s, Msg::Input(InputEvent::Key { scan: 0x1E, down: false })).await.unwrap();
-        send(&mut s, Msg::Input(InputEvent::Move { dx: -5000, dy: 0 })).await.unwrap(); // out of C's entry edge
+        send(
+            &mut s,
+            Msg::Input(InputEvent::Key {
+                scan: 0x1E,
+                down: true,
+            }),
+        )
+        .await
+        .unwrap();
+        send(
+            &mut s,
+            Msg::Input(InputEvent::Key {
+                scan: 0x1E,
+                down: false,
+            }),
+        )
+        .await
+        .unwrap();
+        send(&mut s, Msg::Input(InputEvent::Move { dx: -5000, dy: 0 }))
+            .await
+            .unwrap(); // out of C's entry edge
         step(300).await;
-        send(&mut s, Msg::Input(InputEvent::Key { scan: 0x30, down: true })).await.unwrap(); // typed on B again
+        send(
+            &mut s,
+            Msg::Input(InputEvent::Key {
+                scan: 0x30,
+                down: true,
+            }),
+        )
+        .await
+        .unwrap(); // typed on B again
         step(200).await;
         let c_got = c_rec.lock().unwrap().clone();
-        assert_eq!(c_got[0], Injected::MoveTo { x: 8.0, y: 250.0 }, "C entered on its left edge, level with B's cursor");
-        assert!(c_got.contains(&Injected::Key { scan: 0x1E, down: true }) && !c_got.contains(&Injected::Key { scan: 0x30, down: true }));
+        assert_eq!(
+            c_got[0],
+            Injected::MoveTo { x: 8.0, y: 250.0 },
+            "C entered on its left edge, level with B's cursor"
+        );
+        assert!(
+            c_got.contains(&Injected::Key {
+                scan: 0x1E,
+                down: true
+            }) && !c_got.contains(&Injected::Key {
+                scan: 0x30,
+                down: true
+            })
+        );
         let b_got = b_rec.lock().unwrap().clone();
-        assert!(!b_got.contains(&Injected::Key { scan: 0x1E, down: true }), "keys typed on C never reach B");
-        let back = b_got.iter().position(|e| *e == Injected::MoveTo { x: 987.0, y: 250.0 }).expect("cursor back out of B's portal");
-        assert_eq!(b_got[back + 1], Injected::Key { scan: 0x30, down: true });
+        assert!(
+            !b_got.contains(&Injected::Key {
+                scan: 0x1E,
+                down: true
+            }),
+            "keys typed on C never reach B"
+        );
+        let back = b_got
+            .iter()
+            .position(|e| *e == Injected::MoveTo { x: 987.0, y: 250.0 })
+            .expect("cursor back out of B's portal");
+        assert_eq!(
+            b_got[back + 1],
+            Injected::Key {
+                scan: 0x30,
+                down: true
+            }
+        );
     }
 
     #[tokio::test]
@@ -2152,14 +3094,49 @@ mod tests {
         let second = Tls::new(&crate::network::secure::Identity::generate());
         let port = 53379; // UDP 53389 is held by a Windows service on some machines
         let r = rec.clone();
-        tokio::spawn(serve(b, port, |_| Ok(()), |_, _, _| async { PairAnswer::Declined }, |_, _| false, |_, _, _| {}, |_, _| false, move |_, _| Some(Recorder(r.clone()))));
+        tokio::spawn(serve(
+            b,
+            port,
+            |_| Ok(()),
+            |_, _, _| async { PairAnswer::Declined },
+            |_, _| false,
+            |_, _, _| {},
+            |_, _| false,
+            move |_, _| Some(Recorder(r.clone())),
+        ));
         tokio::time::sleep(Duration::from_millis(100)).await;
         let mut one = dial(&first, port).await;
-        send(&mut one, Msg::Enter { edge: Edge::Right, y: 0.5, dwell: 0 }).await.unwrap();
-        send(&mut one, Msg::Input(InputEvent::Key { scan: 0x2A, down: true })).await.unwrap();
+        send(
+            &mut one,
+            Msg::Enter {
+                edge: Edge::Right,
+                y: 0.5,
+                dwell: 0,
+            },
+        )
+        .await
+        .unwrap();
+        send(
+            &mut one,
+            Msg::Input(InputEvent::Key {
+                scan: 0x2A,
+                down: true,
+            }),
+        )
+        .await
+        .unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
         let mut two = dial(&second, port).await;
-        send(&mut two, Msg::Enter { edge: Edge::Bottom, y: 0.25, dwell: 0 }).await.unwrap();
+        send(
+            &mut two,
+            Msg::Enter {
+                edge: Edge::Bottom,
+                y: 0.25,
+                dwell: 0,
+            },
+        )
+        .await
+        .unwrap();
         let back = timeout(Duration::from_secs(2), async {
             loop {
                 match read_msg(&mut one).await.unwrap() {
@@ -2175,7 +3152,15 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(100)).await;
         let got = rec.lock().unwrap().clone();
         // the first driver's held Shift is let go before the second one's cursor appears at our top edge
-        let up = got.iter().position(|e| *e == Injected::Key { scan: 0x2A, down: false }).unwrap();
+        let up = got
+            .iter()
+            .position(|e| {
+                *e == Injected::Key {
+                    scan: 0x2A,
+                    down: false,
+                }
+            })
+            .unwrap();
         assert_eq!(got[up + 1], Injected::MoveTo { x: 250.0, y: 8.0 });
     }
 
@@ -2190,30 +3175,71 @@ mod tests {
         let ask = move |_, _, code: String| {
             let mut sh = sh.lock().unwrap();
             sh.push(code);
-            let answer = if sh.len() == 1 { PairAnswer::Accepted } else { PairAnswer::NoAnswer };
+            let answer = if sh.len() == 1 {
+                PairAnswer::Accepted
+            } else {
+                PairAnswer::NoAnswer
+            };
             async move { answer }
         };
-        tokio::spawn(serve(them, port, |_| Ok(()), ask, |_, _| false, |_, _, _| {}, |_, _| false, |_, _| None::<Recorder>));
+        tokio::spawn(serve(
+            them,
+            port,
+            |_| Ok(()),
+            ask,
+            |_, _| false,
+            |_, _, _| {},
+            |_, _| false,
+            |_, _| None::<Recorder>,
+        ));
         tokio::time::sleep(Duration::from_millis(100)).await;
         let to: SocketAddr = ([127, 0, 0, 1], port).into();
         let mut mine = None;
-        assert_eq!(request_pair(&me, to, &them_fp, |c| mine = Some(c)).await.unwrap(), PairAnswer::Accepted);
-        assert_eq!(*shown.lock().unwrap(), vec![mine.unwrap()], "both screens show the same code");
-        assert_eq!(request_pair(&me, to, &them_fp, |_| {}).await.unwrap(), PairAnswer::NoAnswer);
-        assert_eq!(Msg::decode(&[9, 4, 0, 0, 0, 0, 0, 0, 0]), None, "unknown answer");
+        assert_eq!(
+            request_pair(&me, to, &them_fp, |c| mine = Some(c))
+                .await
+                .unwrap(),
+            PairAnswer::Accepted
+        );
+        assert_eq!(
+            *shown.lock().unwrap(),
+            vec![mine.unwrap()],
+            "both screens show the same code"
+        );
+        assert_eq!(
+            request_pair(&me, to, &them_fp, |_| {}).await.unwrap(),
+            PairAnswer::NoAnswer
+        );
+        assert_eq!(
+            Msg::decode(&[9, 4, 0, 0, 0, 0, 0, 0, 0]),
+            None,
+            "unknown answer"
+        );
 
         // revealing another nonce than the one committed to: dropped before any prompt
         let mut s = dial(&me, port).await;
-        send_pairing(&mut s, Msg::PairRequest, &secure::commit(&secure::nonce())).await.unwrap();
+        send_pairing(&mut s, Msg::PairRequest, &secure::commit(&secure::nonce()))
+            .await
+            .unwrap();
         read_pairing(&mut s, Msg::PairNonce).await.unwrap();
-        send_pairing(&mut s, Msg::PairReveal, &secure::nonce()).await.unwrap();
-        assert!(timeout(Duration::from_secs(2), read_msg(&mut s)).await.unwrap().is_err(), "no answer");
+        send_pairing(&mut s, Msg::PairReveal, &secure::nonce())
+            .await
+            .unwrap();
+        assert!(
+            timeout(Duration::from_secs(2), read_msg(&mut s))
+                .await
+                .unwrap()
+                .is_err(),
+            "no answer"
+        );
         assert_eq!(shown.lock().unwrap().len(), 2, "no prompt");
     }
 
     /// Forwards UDP between a client and `to` until `cut`, then drops everything both ways.
     async fn black_hole(listen: u16, to: u16, cut: Arc<AtomicBool>) {
-        let front = tokio::net::UdpSocket::bind(("127.0.0.1", listen)).await.unwrap();
+        let front = tokio::net::UdpSocket::bind(("127.0.0.1", listen))
+            .await
+            .unwrap();
         let back = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         back.connect(("127.0.0.1", to)).await.unwrap();
         let (mut a, mut b, mut client) = ([0u8; 65536], [0u8; 65536], None);
@@ -2242,25 +3268,79 @@ mod tests {
         let (them, me) = devices();
         let them_fp = them.me.clone();
         let r = rec.clone();
-        tokio::spawn(serve(them, port, |_| Ok(()), |_, _, _| async { PairAnswer::Declined }, |_, _| false, |_, _, _| {}, |_, _| false, move |_, _| Some(Recorder(r.clone()))));
+        tokio::spawn(serve(
+            them,
+            port,
+            |_| Ok(()),
+            |_, _, _| async { PairAnswer::Declined },
+            |_, _| false,
+            |_, _, _| {},
+            |_, _| false,
+            move |_, _| Some(Recorder(r.clone())),
+        ));
         let cut = Arc::new(AtomicBool::new(false));
         tokio::spawn(black_hole(proxy, port, cut.clone()));
         tokio::time::sleep(Duration::from_millis(100)).await;
         let engine = Arc::new(Captor::default());
-        let portal = Portal { edge: Edge::Right, monitor: AREA, start: 0.0, end: 1.0, reach: 100.0 };
+        let portal = Portal {
+            edge: Edge::Right,
+            monitor: AREA,
+            start: 0.0,
+            end: 1.0,
+            reach: 100.0,
+        };
         let e = engine.clone();
-        let driver = tokio::spawn(async move { send_session(&me, e, ([127, 0, 0, 1], proxy).into(), &them_fp, portal, 0.5, Tune::new(1.0, 1.0, false), None).await });
+        let driver = tokio::spawn(async move {
+            send_session(
+                &me,
+                e,
+                ([127, 0, 0, 1], proxy).into(),
+                &them_fp,
+                portal,
+                0.5,
+                Tune::new(1.0, 1.0, false),
+                None,
+            )
+            .await
+        });
         tokio::time::sleep(Duration::from_millis(500)).await;
-        let down = Injected::Key { scan: 0x1E, down: true };
-        engine.out.lock().unwrap().as_ref().unwrap().send(Captured::Input(InputEvent::Key { scan: 0x1E, down: true })).unwrap();
+        let down = Injected::Key {
+            scan: 0x1E,
+            down: true,
+        };
+        engine
+            .out
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .send(Captured::Input(InputEvent::Key {
+                scan: 0x1E,
+                down: true,
+            }))
+            .unwrap();
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(rec.lock().unwrap().contains(&down));
 
         cut.store(true, Ordering::SeqCst); // Wi-Fi gone, peer asleep: nothing more arrives either way
-        let e = timeout(Duration::from_secs(5), driver).await.expect("driver gave up in time").unwrap().unwrap_err();
-        assert_eq!(e.kind(), io::ErrorKind::TimedOut, "the driver is told the other side stopped answering: {e}");
-        assert!(engine.warped.lock().unwrap().is_some(), "local input given back");
-        let up = Injected::Key { scan: 0x1E, down: false };
+        let e = timeout(Duration::from_secs(5), driver)
+            .await
+            .expect("driver gave up in time")
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            e.kind(),
+            io::ErrorKind::TimedOut,
+            "the driver is told the other side stopped answering: {e}"
+        );
+        assert!(
+            engine.warped.lock().unwrap().is_some(),
+            "local input given back"
+        );
+        let up = Injected::Key {
+            scan: 0x1E,
+            down: false,
+        };
         for _ in 0..20 {
             if rec.lock().unwrap().contains(&up) {
                 return;

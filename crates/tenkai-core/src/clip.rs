@@ -35,7 +35,11 @@ pub fn outgoing() -> Option<Outgoing> {
             return None;
         }
         let list = transfer::expand(&files);
-        let total: u64 = list.iter().filter_map(|(p, _)| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
+        let total: u64 = list
+            .iter()
+            .filter_map(|(p, _)| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .sum();
         return (total <= MAX_FILES && !list.is_empty()).then_some(Outgoing::Files(list));
     }
     // text goes in the session; a picture arriving after it would replace it (Word copies both)
@@ -52,7 +56,9 @@ pub fn outgoing() -> Option<Outgoing> {
 
 /// A picture from the other device: onto this clipboard, remembered so it doesn't go back.
 pub fn apply_image(png: &[u8]) {
-    let Ok(img) = image::load_from_memory_with_format(png, image::ImageFormat::Png) else { return };
+    let Ok(img) = image::load_from_memory_with_format(png, image::ImageFormat::Png) else {
+        return;
+    };
     let img = img.into_rgba8();
     let (w, h) = (img.width() as usize, img.height() as usize);
     let rgba = img.into_raw();
@@ -161,7 +167,9 @@ struct History {
 impl History {
     /// Move the entry with content `key` to the top; `false` if there is none.
     fn touch(&mut self, key: u64) -> bool {
-        let Some(i) = self.items.iter().position(|it| it.key == key) else { return false };
+        let Some(i) = self.items.iter().position(|it| it.key == key) else {
+            return false;
+        };
         let it = self.items.remove(i);
         self.items.insert(0, it);
         true
@@ -174,7 +182,10 @@ impl History {
     }
 }
 
-static HISTORY: Mutex<History> = Mutex::new(History { items: Vec::new(), next: 1 });
+static HISTORY: Mutex<History> = Mutex::new(History {
+    items: Vec::new(),
+    next: 1,
+});
 
 /// Watch this computer's clipboard (including what arrives from the other device) into Recent.
 pub fn watch(core: Arc<Core>) {
@@ -198,7 +209,9 @@ pub fn watch(core: Arc<Core>) {
 
 /// Reads the clipboard into the history; `true` if the list changed.
 fn record(dir: &std::path::Path) -> bool {
-    let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
     if let Some(mut text) = platform::clipboard_text() {
         if text.len() > MAX_TEXT {
             let mut end = MAX_TEXT;
@@ -218,10 +231,21 @@ fn record(dir: &std::path::Path) -> bool {
         let id = h.next;
         h.next += 1;
         let preview = text.chars().take(300).collect();
-        evict(h.add(Item { key, entry: Entry { id, kind: "text", preview, time }, data: Data::Text(text) }));
+        evict(h.add(Item {
+            key,
+            entry: Entry {
+                id,
+                kind: "text",
+                preview,
+                time,
+            },
+            data: Data::Text(text),
+        }));
         return true;
     }
-    let Some((w, ht, rgba)) = platform::clipboard_image() else { return false };
+    let Some((w, ht, rgba)) = platform::clipboard_image() else {
+        return false;
+    };
     let key = image_hash(w, ht, &rgba);
     let id = {
         let mut h = HISTORY.lock().unwrap();
@@ -234,20 +258,48 @@ fn record(dir: &std::path::Path) -> bool {
         h.next += 1;
         h.next - 1
     };
-    let Some(img) = image::RgbaImage::from_raw(w as u32, ht as u32, rgba) else { return false };
+    let Some(img) = image::RgbaImage::from_raw(w as u32, ht as u32, rgba) else {
+        return false;
+    };
     let path = dir.join(format!("{id}.png"));
-    if img.save_with_format(&path, image::ImageFormat::Png).is_err() {
+    if img
+        .save_with_format(&path, image::ImageFormat::Png)
+        .is_err()
+    {
         return false;
     }
     let s = 160.0 / w.max(ht).max(1) as f32;
-    let thumb = if s < 1.0 { image::imageops::thumbnail(&img, ((w as f32 * s) as u32).max(1), ((ht as f32 * s) as u32).max(1)) } else { img };
+    let thumb = if s < 1.0 {
+        image::imageops::thumbnail(
+            &img,
+            ((w as f32 * s) as u32).max(1),
+            ((ht as f32 * s) as u32).max(1),
+        )
+    } else {
+        img
+    };
     let mut png = Vec::new();
-    if thumb.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_err() {
+    if thumb
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .is_err()
+    {
         return false;
     }
     use base64::Engine;
-    let preview = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png));
-    let evicted = HISTORY.lock().unwrap().add(Item { key, entry: Entry { id, kind: "image", preview, time }, data: Data::Image(path) });
+    let preview = format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&png)
+    );
+    let evicted = HISTORY.lock().unwrap().add(Item {
+        key,
+        entry: Entry {
+            id,
+            kind: "image",
+            preview,
+            time,
+        },
+        data: Data::Image(path),
+    });
     evict(evicted);
     true
 }
@@ -269,7 +321,8 @@ fn text_key(text: &str) -> u64 {
 /// Cheap "did the clipboard change" counter, so the clipboard is only read when it did.
 fn change_count() -> i64 {
     #[cfg(target_os = "windows")]
-    return unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() } as i64;
+    return unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() }
+        as i64;
     #[cfg(target_os = "macos")]
     return objc2_app_kit::NSPasteboard::generalPasteboard().changeCount() as i64;
     #[allow(unreachable_code)]
@@ -278,21 +331,43 @@ fn change_count() -> i64 {
 
 /// The last few things copied on this computer, newest first.
 pub fn history() -> Vec<Entry> {
-    HISTORY.lock().unwrap().items.iter().map(|it| it.entry.clone()).collect()
+    HISTORY
+        .lock()
+        .unwrap()
+        .items
+        .iter()
+        .map(|it| it.entry.clone())
+        .collect()
 }
 
 /// Put entry `id` back on the clipboard and on top of Recent (the watcher then sees it as already there).
 pub fn restore(core: &Core, id: u64) -> Result<(), String> {
     let (key, data) = {
         let h = HISTORY.lock().unwrap();
-        let it = h.items.iter().find(|it| it.entry.id == id).ok_or("That item is gone.")?;
-        (it.key, match &it.data { Data::Text(t) => Data::Text(t.clone()), Data::Image(p) => Data::Image(p.clone()) })
+        let it = h
+            .items
+            .iter()
+            .find(|it| it.entry.id == id)
+            .ok_or("That item is gone.")?;
+        (
+            it.key,
+            match &it.data {
+                Data::Text(t) => Data::Text(t.clone()),
+                Data::Image(p) => Data::Image(p.clone()),
+            },
+        )
     };
     match data {
         Data::Text(t) => platform::set_clipboard_text(&t),
         Data::Image(p) => {
-            let img = image::open(&p).map_err(|e| format!("Couldn't read the picture: {e}"))?.into_rgba8();
-            platform::set_clipboard_image(img.width() as usize, img.height() as usize, img.into_raw());
+            let img = image::open(&p)
+                .map_err(|e| format!("Couldn't read the picture: {e}"))?
+                .into_rgba8();
+            platform::set_clipboard_image(
+                img.width() as usize,
+                img.height() as usize,
+                img.into_raw(),
+            );
         }
     }
     HISTORY.lock().unwrap().touch(key);
@@ -310,15 +385,27 @@ mod tests {
         }
         let id = h.next;
         h.next += 1;
-        h.add(Item { key, entry: Entry { id, kind: "text", preview: String::new(), time: 0 }, data: Data::Text(String::new()) })
-            .iter()
-            .map(|it| it.entry.id)
-            .collect()
+        h.add(Item {
+            key,
+            entry: Entry {
+                id,
+                kind: "text",
+                preview: String::new(),
+                time: 0,
+            },
+            data: Data::Text(String::new()),
+        })
+        .iter()
+        .map(|it| it.entry.id)
+        .collect()
     }
 
     #[test]
     fn history_dedupes_moves_to_top_and_evicts_oldest() {
-        let mut h = History { items: Vec::new(), next: 1 };
+        let mut h = History {
+            items: Vec::new(),
+            next: 1,
+        };
         for k in 0..HISTORY_LEN as u64 {
             assert!(text(&mut h, k).is_empty());
         }
@@ -332,14 +419,22 @@ mod tests {
 
     #[test]
     fn picture_survives_png_and_premultiplying_does_not_make_it_new() {
-        let mut rgba: Vec<u8> = (0..40 * 30).flat_map(|i| [i as u8, (i / 3) as u8, 200, 255]).collect();
+        let mut rgba: Vec<u8> = (0..40 * 30)
+            .flat_map(|i| [i as u8, (i / 3) as u8, 200, 255])
+            .collect();
         rgba[3] = 128;
         let png = encode_png(40, 30, &rgba).unwrap();
-        let back = image::load_from_memory(&png).unwrap().into_rgba8().into_raw();
+        let back = image::load_from_memory(&png)
+            .unwrap()
+            .into_rgba8()
+            .into_raw();
         assert_eq!(back, rgba);
         let mut premultiplied = rgba.clone();
         premultiplied[0] /= 2; // the translucent pixel after another clipboard's round trip
-        assert_eq!(image_hash(40, 30, &premultiplied), image_hash(40, 30, &rgba));
+        assert_eq!(
+            image_hash(40, 30, &premultiplied),
+            image_hash(40, 30, &rgba)
+        );
         let mut edited = rgba.clone();
         edited[7 * 4] ^= 0xFF;
         assert_ne!(image_hash(40, 30, &edited), image_hash(40, 30, &rgba));

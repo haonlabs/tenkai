@@ -5,12 +5,7 @@
 //! Behaviour is ported from `src/Pairing.tsx`; the words are Tenkai's own. Every colour comes from
 //! the theme the shell resolves, so the screen follows Aqua and Dark Aqua.
 
-use std::{
-    collections::HashMap,
-    future::Future,
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashMap, future::Future, sync::Arc, time::Duration};
 
 use gpui::prelude::*;
 use gpui::{
@@ -18,9 +13,9 @@ use gpui::{
     Global, Hsla, Role, div, px, rgba,
 };
 use tenkai_core::{
+    Core,
     api::checks::{Check, Probe},
     network::discovery::{DeviceInfo, Peer, STALE},
-    Core,
 };
 
 use super::Shell;
@@ -56,7 +51,9 @@ impl DeviceState {
 
 /// `deviceState` from Pairing.tsx: offline first, then the wire version, then whether it takes input.
 pub(crate) fn device_state(peer: Option<&Peer>, paired: bool, me: &DeviceInfo) -> DeviceState {
-    let Some(peer) = peer else { return DeviceState::Offline };
+    let Some(peer) = peer else {
+        return DeviceState::Offline;
+    };
     if peer.info.proto != me.proto {
         return DeviceState::Update;
     }
@@ -84,7 +81,9 @@ fn setup_how(os: &str) -> &'static str {
     match os {
         "android" => "On the phone: open Tenkai → Set up.",
         "linux" => "On it: About → Allow input access, or run sudo tenkai --allow-input.",
-        "macos" => "On the Mac: Tenkai → About → Allow Accessibility (again after each Tenkai update).",
+        "macos" => {
+            "On the Mac: Tenkai → About → Allow Accessibility (again after each Tenkai update)."
+        }
         _ => "Open Tenkai there and follow its setup.",
     }
 }
@@ -94,8 +93,12 @@ pub(crate) fn state_reason(state: DeviceState, alias: &str, os: &str) -> Option<
     match state {
         DeviceState::Ready => None,
         DeviceState::Setup => Some(format!("{alias} isn't ready. {}", setup_how(os))),
-        DeviceState::Update => Some(format!("{alias} needs a Tenkai update: install the newest Tenkai on both devices.")),
-        DeviceState::Offline => Some(format!("{alias} isn't on the network: turn it on and open Tenkai there.")),
+        DeviceState::Update => Some(format!(
+            "{alias} needs a Tenkai update: install the newest Tenkai on both devices."
+        )),
+        DeviceState::Offline => Some(format!(
+            "{alias} isn't on the network: turn it on and open Tenkai there."
+        )),
     }
 }
 
@@ -108,7 +111,13 @@ pub(crate) fn state_badge(state: DeviceState, theme: &Theme) -> Option<AnyElemen
         DeviceState::Offline => Tone::Muted,
         _ => Tone::Danger,
     };
-    Some(Badge::new(state.label()).tone(tone).dot(true).render(theme).into_any_element())
+    Some(
+        Badge::new(state.label())
+            .tone(tone)
+            .dot(true)
+            .render(theme)
+            .into_any_element(),
+    )
 }
 
 /// What the last connection check or troubleshoot produced, kept across renders.
@@ -414,20 +423,28 @@ pub fn render(state: &Entity<AppState>, theme: &Theme, cx: &Context<Shell>) -> A
                                 .child(prompt.code.clone()),
                         )
                         .child(
-                            Button::new(ElementId::Name(format!("pair-list-accept-{id}").into()), "Pair")
-                                .small()
-                                .on_click(move |_event: &ClickEvent, _window, _cx| core.answer_pair(id, true))
-                                .render(theme),
+                            Button::new(
+                                ElementId::Name(format!("pair-list-accept-{id}").into()),
+                                "Pair",
+                            )
+                            .small()
+                            .on_click(move |_event: &ClickEvent, _window, _cx| {
+                                core.answer_pair(id, true)
+                            })
+                            .render(theme),
                         )
                         .child(
-                            Button::new(ElementId::Name(format!("pair-list-decline-{id}").into()), "Not now")
-                                .small()
-                                .quiet()
-                                .on_click({
-                                    let core = s.core.clone();
-                                    move |_event: &ClickEvent, _window, _cx| core.answer_pair(id, false)
-                                })
-                                .render(theme),
+                            Button::new(
+                                ElementId::Name(format!("pair-list-decline-{id}").into()),
+                                "Not now",
+                            )
+                            .small()
+                            .quiet()
+                            .on_click({
+                                let core = s.core.clone();
+                                move |_event: &ClickEvent, _window, _cx| core.answer_pair(id, false)
+                            })
+                            .render(theme),
                         ),
                 ),
         );
@@ -445,49 +462,45 @@ pub fn render(state: &Entity<AppState>, theme: &Theme, cx: &Context<Shell>) -> A
     for (fp, code) in codes {
         sent += 1;
         let alias = live_peer(s, fp).map_or(fp.as_str(), |p| p.info.alias.as_str());
-        asking = asking.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(16.))
-                .rounded(theme.node_radius())
-                .bg(theme.wash(0.04))
-                .border_1()
-                .border_color(theme.line)
-                .p(px(14.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.))
-                        .min_w_0()
-                        .child(
-                            div()
-                                .font_family(fonts::DISPLAY)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(15.))
-                                .text_color(theme.fg)
-                                .child(format!("Asking {alias}")),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(theme.muted)
-                                .child(format!(
-                                    "Check that {alias} shows this code, then accept there."
-                                )),
-                        ),
-                )
-                .child(
-                    div()
-                        .font_family(fonts::DISPLAY)
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(px(22.))
-                        .text_color(theme.accent_text)
-                        .child(code.clone()),
-                ),
-        );
+        asking =
+            asking.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(16.))
+                    .rounded(theme.node_radius())
+                    .bg(theme.wash(0.04))
+                    .border_1()
+                    .border_color(theme.line)
+                    .p(px(14.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.))
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .font_family(fonts::DISPLAY)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(px(15.))
+                                    .text_color(theme.fg)
+                                    .child(format!("Asking {alias}")),
+                            )
+                            .child(div().text_size(px(11.5)).text_color(theme.muted).child(
+                                format!("Check that {alias} shows this code, then accept there."),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .font_family(fonts::DISPLAY)
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(22.))
+                            .text_color(theme.accent_text)
+                            .child(code.clone()),
+                    ),
+            );
     }
     if sent == 0 {
         asking = asking.child(
@@ -543,14 +556,22 @@ pub fn render(state: &Entity<AppState>, theme: &Theme, cx: &Context<Shell>) -> A
                                         .child(device.alias.clone()),
                                 )
                                 .children(state_badge(state_now, theme))
-                                .child(
-                                    div()
-                                        .text_size(px(11.5))
-                                        .text_color(theme.muted)
-                                        .child(if os.is_empty() { "not heard".into() } else { os_label(os).to_string() }),
-                                ),
+                                .child(div().text_size(px(11.5)).text_color(theme.muted).child(
+                                    if os.is_empty() {
+                                        "not heard".into()
+                                    } else {
+                                        os_label(os).to_string()
+                                    },
+                                )),
                         )
-                        .child(check_block(state, &device.fingerprint, index, theme, cx, ui)),
+                        .child(check_block(
+                            state,
+                            &device.fingerprint,
+                            index,
+                            theme,
+                            cx,
+                            ui,
+                        )),
                 )
                 .when_some(
                     device_note(
@@ -632,7 +653,11 @@ fn check_block(
         ui.and_then(|ui| ui.checks.get(fingerprint)),
         Some(CheckState::Running)
     );
-    let label = if running { "Testing…" } else { "Test connection" };
+    let label = if running {
+        "Testing…"
+    } else {
+        "Test connection"
+    };
 
     let entity = state.clone();
     let core = state.read(cx).core.clone();
@@ -680,36 +705,39 @@ fn check_block(
         .gap(px(4.))
         .max_w(px(260.))
         .child(
-            Button::new(ElementId::NamedInteger("check-device".into(), index as u64), label)
-                .small()
-                .quiet()
-                .disabled(running)
-                .on_click(move |_event: &ClickEvent, _window, cx| {
-                    cx.update_default_global::<DiagnoseUi, _>(|ui, _| {
-                        ui.checks.insert(fp.clone(), CheckState::Running);
-                    });
-                    let call = core.clone();
-                    let target = fp.clone();
-                    let key = fp.clone();
-                    run_core(
-                        cx,
-                        core.clone(),
-                        entity.clone(),
-                        async move { call.check_device(target).await },
-                        move |_app, cx, outcome| {
-                            cx.update_default_global::<DiagnoseUi, _>(|ui, _| {
-                                ui.checks.insert(
-                                    key,
-                                    match outcome {
-                                        Ok(check) => CheckState::Done(check),
-                                        Err(error) => CheckState::Failed(error),
-                                    },
-                                );
-                            });
-                        },
-                    );
-                })
-                .render(theme),
+            Button::new(
+                ElementId::NamedInteger("check-device".into(), index as u64),
+                label,
+            )
+            .small()
+            .quiet()
+            .disabled(running)
+            .on_click(move |_event: &ClickEvent, _window, cx| {
+                cx.update_default_global::<DiagnoseUi, _>(|ui, _| {
+                    ui.checks.insert(fp.clone(), CheckState::Running);
+                });
+                let call = core.clone();
+                let target = fp.clone();
+                let key = fp.clone();
+                run_core(
+                    cx,
+                    core.clone(),
+                    entity.clone(),
+                    async move { call.check_device(target).await },
+                    move |_app, cx, outcome| {
+                        cx.update_default_global::<DiagnoseUi, _>(|ui, _| {
+                            ui.checks.insert(
+                                key,
+                                match outcome {
+                                    Ok(check) => CheckState::Done(check),
+                                    Err(error) => CheckState::Failed(error),
+                                },
+                            );
+                        });
+                    },
+                );
+            })
+            .render(theme),
         )
         .child(result)
 }
@@ -825,10 +853,7 @@ pub(crate) fn ago(duration: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tenkai_core::{
-        kvm,
-        network::discovery::DeviceType,
-    };
+    use tenkai_core::{kvm, network::discovery::DeviceType};
 
     fn me() -> DeviceInfo {
         DeviceInfo {
@@ -863,19 +888,43 @@ mod tests {
     fn device_state_follows_offline_update_setup_and_ready() {
         let me = me();
         assert_eq!(device_state(None, true, &me), DeviceState::Offline);
-        assert_eq!(device_state(Some(&peer(0, true)), false, &me), DeviceState::Update);
+        assert_eq!(
+            device_state(Some(&peer(0, true)), false, &me),
+            DeviceState::Update
+        );
         // setup only matters once paired
-        assert_eq!(device_state(Some(&peer(kvm::PROTOCOL, false)), false, &me), DeviceState::Ready);
-        assert_eq!(device_state(Some(&peer(kvm::PROTOCOL, false)), true, &me), DeviceState::Setup);
-        assert_eq!(device_state(Some(&peer(kvm::PROTOCOL, true)), true, &me), DeviceState::Ready);
+        assert_eq!(
+            device_state(Some(&peer(kvm::PROTOCOL, false)), false, &me),
+            DeviceState::Ready
+        );
+        assert_eq!(
+            device_state(Some(&peer(kvm::PROTOCOL, false)), true, &me),
+            DeviceState::Setup
+        );
+        assert_eq!(
+            device_state(Some(&peer(kvm::PROTOCOL, true)), true, &me),
+            DeviceState::Ready
+        );
     }
 
     #[test]
     fn reasons_name_the_device_and_its_fix() {
         assert!(state_reason(DeviceState::Ready, "x", "macos").is_none());
-        assert!(state_reason(DeviceState::Setup, "Phone", "android").unwrap().contains("Set up"));
-        assert!(state_reason(DeviceState::Update, "Old", "").unwrap().contains("update"));
-        assert!(state_reason(DeviceState::Offline, "Gone", "").unwrap().contains("open Tenkai"));
+        assert!(
+            state_reason(DeviceState::Setup, "Phone", "android")
+                .unwrap()
+                .contains("Set up")
+        );
+        assert!(
+            state_reason(DeviceState::Update, "Old", "")
+                .unwrap()
+                .contains("update")
+        );
+        assert!(
+            state_reason(DeviceState::Offline, "Gone", "")
+                .unwrap()
+                .contains("open Tenkai")
+        );
         assert_eq!(os_label("macos"), "macOS");
         assert_eq!(os_label("beos"), "beos");
     }

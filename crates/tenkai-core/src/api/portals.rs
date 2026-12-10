@@ -15,7 +15,12 @@ impl Core {
     /// Store (or with `None`, remove) the portal to paired device `fingerprint` and put its overlay there.
     /// `sync`: the side changed, so that device puts this one on its opposite edge (or takes it off); resolves
     /// with why it didn't, if it couldn't.
-    pub async fn set_portal(&self, fingerprint: String, portal: Option<Portal>, sync: bool) -> Result<Option<String>, String> {
+    pub async fn set_portal(
+        &self,
+        fingerprint: String,
+        portal: Option<Portal>,
+        sync: bool,
+    ) -> Result<Option<String>, String> {
         let (to, alias, phone) = {
             let mut s = self.state.lock().unwrap();
             if !s.settings.is_paired(&fingerprint) {
@@ -26,17 +31,34 @@ impl Core {
                 None => s.settings.portals.remove(&fingerprint),
             };
             s.settings.save();
-            let alias = s.settings.paired.iter().find(|d| d.fingerprint == fingerprint).map(|d| d.alias.clone()).unwrap_or_default();
-            let phone = s.peers.get(&fingerprint).is_some_and(|p| p.info.os == "android");
+            let alias = s
+                .settings
+                .paired
+                .iter()
+                .find(|d| d.fingerprint == fingerprint)
+                .map(|d| d.alias.clone())
+                .unwrap_or_default();
+            let phone = s
+                .peers
+                .get(&fingerprint)
+                .is_some_and(|p| p.info.os == "android");
             (s.addr(&fingerprint, |i| i.kvm_port), alias, phone)
         };
         self.show_portal(&fingerprint, portal)?;
         if !sync {
             return Ok(None);
         }
-        let Some(to) = to else { return Ok(Some(format!("{alias} is offline: place this computer on its screens there"))) };
+        let Some(to) = to else {
+            return Ok(Some(format!(
+                "{alias} is offline: place this computer on its screens there"
+            )));
+        };
         let edge = portal.map(|p| p.edge);
-        let placed = tokio::time::timeout(Duration::from_secs(5), kvm::place(&self.tls, to, &fingerprint, edge)).await;
+        let placed = tokio::time::timeout(
+            Duration::from_secs(5),
+            kvm::place(&self.tls, to, &fingerprint, edge),
+        )
+        .await;
         Ok(match placed.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into())) {
             Ok(true) => None,
             // phones before 0.9.3 refused every Place; newer ones always accept
@@ -54,8 +76,12 @@ impl Core {
             self.host.close_window(&label);
             return Ok(());
         };
-        self.host.open_overlay(&label, Some(fingerprint.to_string()), portal.edge)?;
-        self.emit(Event::PortalEdge { window: label.clone(), edge: portal.edge }); // redraw for a new edge without a restart
+        self.host
+            .open_overlay(&label, Some(fingerprint.to_string()), portal.edge)?;
+        self.emit(Event::PortalEdge {
+            window: label.clone(),
+            edge: portal.edge,
+        }); // redraw for a new edge without a restart
         self.host.place_overlay(&label, &portal)
     }
 
@@ -71,8 +97,16 @@ impl Core {
             let portal = match edge {
                 Some(e) if s.settings.portals.get(fp).is_some_and(|p| p.edge == e) => return true,
                 Some(e) => {
-                    let taken: Vec<Portal> = s.settings.portals.iter().filter(|(f, _)| *f != fp).map(|(_, p)| *p).collect();
-                    let Some(p) = platform::fit(&screens, e, &taken) else { return false };
+                    let taken: Vec<Portal> = s
+                        .settings
+                        .portals
+                        .iter()
+                        .filter(|(f, _)| *f != fp)
+                        .map(|(_, p)| *p)
+                        .collect();
+                    let Some(p) = platform::fit(&screens, e, &taken) else {
+                        return false;
+                    };
                     s.settings.portals.insert(fp.to_string(), p);
                     Some(p)
                 }

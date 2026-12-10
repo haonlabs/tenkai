@@ -100,9 +100,9 @@ fn control_label(alias: &str, controllable: bool) -> String {
 /// template PNG works in both menu bar appearances; Windows scales the same 36 px image down.
 fn icon(active: bool) -> Result<tray_icon::Icon, String> {
     let bytes: &'static [u8] = if active {
-        include_bytes!("../../../src-tauri/icons/tray-active@2x.png")
+        include_bytes!("../assets/icons/tray-active@2x.png")
     } else {
-        include_bytes!("../../../src-tauri/icons/tray@2x.png")
+        include_bytes!("../assets/icons/tray@2x.png")
     };
     let image = image::load_from_memory(bytes)
         .map_err(|e| e.to_string())?

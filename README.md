@@ -17,7 +17,7 @@ Source and test builds: **https://github.com/haonlabs/tenkai**
 Tenkai runs on macOS (Apple Silicon) and Windows (x64). Download the latest build from the [Releases page](https://github.com/haonlabs/tenkai/releases/latest) — no GitHub account needed:
 
 - **macOS (Apple Silicon):** `Tenkai_<version>_aarch64.dmg`
-- **Windows (x64):** `Tenkai_<version>_x64-setup.exe` (NSIS) or `Tenkai_<version>_x64_en-US.msi`
+- **Windows (x64):** `Tenkai_<version>_x64-setup.exe` (NSIS)
 
 Each release also ships `SHA256SUMS.txt`.
 
@@ -35,19 +35,19 @@ Also included: folder sharing, sound forwarding, notification mirroring, microph
 
 ## Build and run
 
-You need Node 22+, Rust stable and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for macOS or Windows.
+Tenkai is a pure-Rust desktop app on [GPUI](https://github.com/zed-industries/gpui) (the native framework behind Zed): no WebView, no Node and no npm. You need Rust stable, Xcode command-line tools on macOS, and the MSVC build tools on Windows.
 
 ```sh
-npm ci
-npm run tauri dev        # run the app
-npm run tauri build      # installers/Tenkai.app in src-tauri/target/release/bundle
+cargo run -p tenkai-app                 # run the app
+cargo packager --release -p tenkai-app  # Tenkai.app/.dmg or the NSIS .exe in target/release/bundle
 ```
+
+Install the packager once with `cargo install cargo-packager --version 0.11.8 --locked`.
 
 Tests:
 
 ```sh
-npm run build
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo test --workspace
 ```
 
 ## Updates

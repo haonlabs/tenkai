@@ -8,17 +8,17 @@ use serde::{Deserialize, Serialize};
 use std::ffi::c_void;
 use tokio::sync::mpsc::UnboundedSender;
 
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "windows")]
-mod windows;
+mod growing;
 #[cfg(target_os = "windows")]
 pub mod lockscreen;
-mod growing;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(target_os = "macos")]
 mod vdrag_macos;
 #[cfg(target_os = "windows")]
 mod vdrag_windows;
+#[cfg(target_os = "windows")]
+mod windows;
 
 pub use growing::Growing;
 
@@ -28,26 +28,35 @@ pub use vdrag_macos::start as drag_start;
 pub use vdrag_windows::{start as drag_start, start_files as drag_start_files};
 
 /// The overlay window as tenkai-core sees it, so the platform layer needs no UI toolkit. The host app
-/// implements it for its own window type (Tauri's `WebviewWindow` today, GPUI's later).
+/// implements it for its own window type (GPUI's windows do).
 pub trait OverlayWindow {
     /// Click-through on (`ignore`) or off; the window keeps receiving events when off.
     fn set_ignore_cursor_events(&self, ignore: bool) -> Result<(), String>;
     /// The native window as a raw-window-handle 0.6 handle. Hosts with a `HasWindowHandle` implement this
-    /// (Tauri: `WebviewWindow::window_handle()`); the default below serves the A0 spike in
-    /// `crates/tenkai-app`, which still reports its legacy pointers.
+    /// (GPUI's window does); the default below serves hosts that still report their window
+    /// through the legacy getters.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn window_handle(&self) -> Result<WindowHandle<'_>, String> {
         #[cfg(target_os = "macos")]
         {
             let view = std::ptr::NonNull::new(self.ns_view()?).ok_or("the window has no NSView")?;
             // SAFETY: the host owns the view and keeps it alive while the window is up.
-            Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::AppKit(raw_window_handle::AppKitWindowHandle::new(view))) })
+            Ok(unsafe {
+                WindowHandle::borrow_raw(RawWindowHandle::AppKit(
+                    raw_window_handle::AppKitWindowHandle::new(view),
+                ))
+            })
         }
         #[cfg(target_os = "windows")]
         {
-            let hwnd = std::num::NonZeroIsize::new(self.hwnd()? as isize).ok_or("the window has no HWND")?;
+            let hwnd = std::num::NonZeroIsize::new(self.hwnd()? as isize)
+                .ok_or("the window has no HWND")?;
             // SAFETY: the host owns the window and keeps it alive while it is up.
-            Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::Win32(raw_window_handle::Win32WindowHandle::new(hwnd))) })
+            Ok(unsafe {
+                WindowHandle::borrow_raw(RawWindowHandle::Win32(
+                    raw_window_handle::Win32WindowHandle::new(hwnd),
+                ))
+            })
         }
     }
 
@@ -91,7 +100,9 @@ pub use macos::allow_input;
 #[cfg(target_os = "macos")]
 pub use macos::{cursor_hidden, cursor_visible, ensure_cursor_visible};
 #[cfg(target_os = "windows")]
-pub use windows::{drag_finished, drag_started, emergency_restore, end_session_drag_cleanup, main_thread};
+pub use windows::{
+    drag_finished, drag_started, emergency_restore, end_session_drag_cleanup, main_thread,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CursorSample {
@@ -105,12 +116,26 @@ pub struct CursorSample {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum InputEvent {
-    Move { dx: i32, dy: i32 },
-    Button { button: u8, down: bool },
-    Wheel { dx: i32, dy: i32 },
-    Key { scan: u16, down: bool },
+    Move {
+        dx: i32,
+        dy: i32,
+    },
+    Button {
+        button: u8,
+        down: bool,
+    },
+    Wheel {
+        dx: i32,
+        dy: i32,
+    },
+    Key {
+        scan: u16,
+        down: bool,
+    },
     /// a Mac trackpad's system gesture, replayed as the receiving OS's shortcut
-    Gesture { gesture: Gesture },
+    Gesture {
+        gesture: Gesture,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -130,7 +155,17 @@ pub enum Gesture {
 impl Gesture {
     pub fn from_u8(b: u8) -> Option<Self> {
         use Gesture::*;
-        [SpaceLeft, SpaceRight, Overview, AppWindows, ShowDesktop, ZoomIn, ZoomOut].into_iter().find(|g| *g as u8 == b)
+        [
+            SpaceLeft,
+            SpaceRight,
+            Overview,
+            AppWindows,
+            ShowDesktop,
+            ZoomIn,
+            ZoomOut,
+        ]
+        .into_iter()
+        .find(|g| *g as u8 == b)
     }
 }
 
@@ -148,7 +183,8 @@ pub enum Captured {
 /// What a key-down types on this computer's active keyboard layout (driver side, see `kvm::Tune::typed`).
 #[derive(Debug, PartialEq)]
 pub enum Typed {
-    #[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))] // no layout lookup there
+    #[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+    // no layout lookup there
     Text(String),
     /// a dead key (it composes with the next one), or the up of a key that went as text
     Nothing,
@@ -169,7 +205,8 @@ pub fn key_text() -> Option<KeyText> {
     None
 }
 
-static ORIGIN: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+static ORIGIN: std::sync::LazyLock<std::time::Instant> =
+    std::sync::LazyLock::new(std::time::Instant::now);
 static FED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn now_ms() -> u64 {
@@ -209,12 +246,26 @@ pub fn secure_input() -> bool {
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Injected {
-    MoveTo { x: f64, y: f64 },
-    Button { button: u8, down: bool },
-    Wheel { dx: i32, dy: i32 },
-    Key { scan: u16, down: bool },
+    MoveTo {
+        x: f64,
+        y: f64,
+    },
+    Button {
+        button: u8,
+        down: bool,
+    },
+    Wheel {
+        dx: i32,
+        dy: i32,
+    },
+    Key {
+        scan: u16,
+        down: bool,
+    },
     /// type this text at the cursor, whatever the layout
-    Text { text: String },
+    Text {
+        text: String,
+    },
 }
 
 pub trait SpatialPlatformEngine: Send + Sync {
@@ -228,7 +279,11 @@ pub trait SpatialPlatformEngine: Send + Sync {
     /// Global cursor; polled because webviews get no mouse events during external OS drags.
     fn cursor(&self) -> Option<CursorSample>;
     /// Swallow all local mouse/keyboard input and forward it to `out`; the cursor is parked at `park`.
-    fn start_capture(&self, _park: (f64, f64), _out: UnboundedSender<Captured>) -> Result<(), String> {
+    fn start_capture(
+        &self,
+        _park: (f64, f64),
+        _out: UnboundedSender<Captured>,
+    ) -> Result<(), String> {
         Err("input capture is not supported on this platform".into())
     }
     /// Give input back to the local machine and put the cursor at `warp_to`. Idempotent.
@@ -286,7 +341,9 @@ pub fn clipboard_concealed() -> bool {
 /// Every clipboard read/write in this process, one at a time. Windows: the clipboard is opened for the
 /// process (`OpenClipboard(NULL)`), not the thread, and two threads reading a picture at once corrupt the
 /// heap (STATUS_HEAP_CORRUPTION; the history watcher and a crossing do exactly that).
-fn with_clipboard<T>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>) -> Result<T, arboard::Error> {
+fn with_clipboard<T>(
+    f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>,
+) -> Result<T, arboard::Error> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one_at_a_time = LOCK.lock().unwrap_or_else(|p| p.into_inner());
     f(&mut arboard::Clipboard::new()?)
@@ -294,23 +351,39 @@ fn with_clipboard<T>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboar
 
 /// Plain-text clipboard. `None` when empty, not text, secret, or held by another app.
 pub fn clipboard_text() -> Option<String> {
-    with_clipboard(|c| c.get_text()).ok().filter(|t| !t.is_empty() && !clipboard_concealed())
+    with_clipboard(|c| c.get_text())
+        .ok()
+        .filter(|t| !t.is_empty() && !clipboard_concealed())
 }
 
 /// Replace the clipboard text, unless it already holds exactly that (keeps clipboard-history apps clean).
 pub fn set_clipboard_text(text: &str) {
-    if let Err(e) = with_clipboard(|c| if c.get_text().ok().as_deref() == Some(text) { Ok(()) } else { c.set_text(text) }) {
+    if let Err(e) = with_clipboard(|c| {
+        if c.get_text().ok().as_deref() == Some(text) {
+            Ok(())
+        } else {
+            c.set_text(text)
+        }
+    }) {
         journal!("clipboard: {e}");
     }
 }
 
 /// Picture on the clipboard: `(width, height, RGBA)`.
 pub fn clipboard_image() -> Option<(usize, usize, Vec<u8>)> {
-    with_clipboard(|c| c.get_image()).ok().map(|i| (i.width, i.height, i.bytes.into_owned()))
+    with_clipboard(|c| c.get_image())
+        .ok()
+        .map(|i| (i.width, i.height, i.bytes.into_owned()))
 }
 
 pub fn set_clipboard_image(width: usize, height: usize, rgba: Vec<u8>) {
-    if let Err(e) = with_clipboard(|c| c.set_image(arboard::ImageData { width, height, bytes: rgba.into() })) {
+    if let Err(e) = with_clipboard(|c| {
+        c.set_image(arboard::ImageData {
+            width,
+            height,
+            bytes: rgba.into(),
+        })
+    }) {
         journal!("clipboard image: {e}");
     }
 }
@@ -358,7 +431,10 @@ impl Edge {
 /// Pixel on `edge` of `r` at fraction `along` (top→bottom / left→right), `inset` px inside.
 pub fn edge_point(r: Rect, edge: Edge, along: f64, inset: f64) -> (f64, f64) {
     let a = along.clamp(0.0, 1.0);
-    let (ax, ay) = ((r.x + a * r.w).min(r.x + r.w - 1.0), (r.y + a * r.h).min(r.y + r.h - 1.0));
+    let (ax, ay) = (
+        (r.x + a * r.w).min(r.x + r.w - 1.0),
+        (r.y + a * r.h).min(r.y + r.h - 1.0),
+    );
     match edge {
         Edge::Left => (r.x + inset, ay),
         Edge::Right => (r.x + r.w - 1.0 - inset, ay),
@@ -404,14 +480,22 @@ impl Portal {
         let r = self.reach.ceil() + 1.0;
         match self.edge {
             Edge::Left | Edge::Right => Rect {
-                x: if self.edge == Edge::Left { m.x } else { m.x + m.w - r },
+                x: if self.edge == Edge::Left {
+                    m.x
+                } else {
+                    m.x + m.w - r
+                },
                 y: m.y + self.start * m.h,
                 w: r,
                 h: (self.end - self.start) * m.h,
             },
             Edge::Top | Edge::Bottom => Rect {
                 x: m.x + self.start * m.w,
-                y: if self.edge == Edge::Top { m.y } else { m.y + m.h - r },
+                y: if self.edge == Edge::Top {
+                    m.y
+                } else {
+                    m.y + m.h - r
+                },
                 w: (self.end - self.start) * m.w,
                 h: r,
             },
@@ -430,7 +514,11 @@ impl Portal {
 pub fn free_spans(screens: &[Rect], m: Rect, edge: Edge, taken: &[Portal]) -> Vec<(f64, f64)> {
     let vertical = matches!(edge, Edge::Left | Edge::Right);
     let (lo, len) = if vertical { (m.y, m.h) } else { (m.x, m.w) };
-    let mut blocked: Vec<(f64, f64)> = taken.iter().filter(|p| p.edge == edge && p.monitor == m).map(|p| (p.start, p.end)).collect();
+    let mut blocked: Vec<(f64, f64)> = taken
+        .iter()
+        .filter(|p| p.edge == edge && p.monitor == m)
+        .map(|p| (p.start, p.end))
+        .collect();
     let c = CORNER / len;
     blocked.extend([(0.0, c), (1.0 - c, 1.0)]);
     for n in screens.iter().filter(|n| **n != m) {
@@ -441,7 +529,11 @@ pub fn free_spans(screens: &[Rect], m: Rect, edge: Edge, taken: &[Portal]) -> Ve
             Edge::Bottom => n.y == m.y + m.h,
         };
         if touches {
-            let (a, b) = if vertical { (n.y, n.y + n.h) } else { (n.x, n.x + n.w) };
+            let (a, b) = if vertical {
+                (n.y, n.y + n.h)
+            } else {
+                (n.x, n.x + n.w)
+            };
             blocked.push(((a - lo) / len, (b - lo) / len));
         }
     }
@@ -473,7 +565,13 @@ pub fn fit(screens: &[Rect], edge: Edge, taken: &[Portal]) -> Option<Portal> {
         return None;
     }
     let start = (0.5 - len / 2.0).clamp(a, b - len);
-    Some(Portal { edge, monitor, start, end: start + len, reach: 120.0 })
+    Some(Portal {
+        edge,
+        monitor,
+        start,
+        end: start + len,
+        reach: 120.0,
+    })
 }
 
 /// A portal whose whole segment no longer lies on a free stretch of its edge (a screen was plugged in
@@ -481,11 +579,18 @@ pub fn fit(screens: &[Rect], edge: Edge, taken: &[Portal]) -> Option<Portal> {
 /// journal; `p.monitor` when it was another portal) and where `fit` puts it instead. `None`: still clear.
 /// `others` are the other portals, which the new place avoids.
 pub fn unshare(screens: &[Rect], p: Portal, others: &[Portal]) -> Option<(Rect, Portal)> {
-    if free_spans(screens, p.monitor, p.edge, others).iter().any(|(a, b)| p.start >= a - 1e-9 && p.end <= b + 1e-9) {
+    if free_spans(screens, p.monitor, p.edge, others)
+        .iter()
+        .any(|(a, b)| p.start >= a - 1e-9 && p.end <= b + 1e-9)
+    {
         return None;
     }
     let vertical = matches!(p.edge, Edge::Left | Edge::Right);
-    let (lo, len) = if vertical { (p.monitor.y, p.monitor.h) } else { (p.monitor.x, p.monitor.w) };
+    let (lo, len) = if vertical {
+        (p.monitor.y, p.monitor.h)
+    } else {
+        (p.monitor.x, p.monitor.w)
+    };
     let shared = screens
         .iter()
         .filter(|n| **n != p.monitor)
@@ -499,7 +604,11 @@ pub fn unshare(screens: &[Rect], p: Portal, others: &[Portal]) -> Option<(Rect, 
             if !touches {
                 return false;
             }
-            let (a, b) = if vertical { ((n.y - lo) / len, (n.y + n.h - lo) / len) } else { ((n.x - lo) / len, (n.x + n.w - lo) / len) };
+            let (a, b) = if vertical {
+                ((n.y - lo) / len, (n.y + n.h - lo) / len)
+            } else {
+                ((n.x - lo) / len, (n.x + n.w - lo) / len)
+            };
             p.start < b && p.end > a
         })
         .copied()
@@ -514,7 +623,11 @@ pub const CORNER: f64 = 150.0;
 /// Move a saved portal off the corners (`CORNER`), keeping its length when it fits; true if it changed.
 /// shortcut: may overlap another portal on the same edge after shrinking; re-place it in the layout if so
 pub fn off_corners(p: &mut Portal) -> bool {
-    let len = if matches!(p.edge, Edge::Left | Edge::Right) { p.monitor.h } else { p.monitor.w };
+    let len = if matches!(p.edge, Edge::Left | Edge::Right) {
+        p.monitor.h
+    } else {
+        p.monitor.w
+    };
     let c = CORNER / len;
     let (lo, hi) = (c, 1.0 - c);
     if p.start >= lo - 1e-9 && p.end <= hi + 1e-9 {
@@ -534,8 +647,13 @@ pub fn refit(monitor: Rect, screens: &[Rect]) -> Option<Rect> {
         return None;
     }
     let span = |a: f64, aw: f64, b: f64, bw: f64| ((a + aw).min(b + bw) - a.max(b)).max(0.0);
-    let overlap = |s: &Rect| span(s.x, s.w, monitor.x, monitor.w) * span(s.y, s.h, monitor.y, monitor.h);
-    screens.iter().filter(|s| overlap(s) > 0.0).max_by(|a, b| overlap(a).total_cmp(&overlap(b))).copied()
+    let overlap =
+        |s: &Rect| span(s.x, s.w, monitor.x, monitor.w) * span(s.y, s.h, monitor.y, monitor.h);
+    screens
+        .iter()
+        .filter(|s| overlap(s) > 0.0)
+        .max_by(|a, b| overlap(a).total_cmp(&overlap(b)))
+        .copied()
 }
 
 #[cfg(test)]
@@ -549,8 +667,14 @@ mod tests {
         assert_eq!(refit(side, &[main, side]), None, "unchanged");
         // resolution changed: the screen in the same spot, not the other one of the old size
         let big = r(0.0, 0.0, 2560.0, 1440.0);
-        assert_eq!(refit(main, &[big, r(2560.0, 0.0, 1920.0, 1080.0)]), Some(big));
-        assert_eq!(refit(side, &[main, r(1920.0, 0.0, 1024.0, 768.0)]), Some(r(1920.0, 0.0, 1024.0, 768.0)));
+        assert_eq!(
+            refit(main, &[big, r(2560.0, 0.0, 1920.0, 1080.0)]),
+            Some(big)
+        );
+        assert_eq!(
+            refit(side, &[main, r(1920.0, 0.0, 1024.0, 768.0)]),
+            Some(r(1920.0, 0.0, 1024.0, 768.0))
+        );
         // unplugged or not up yet: stays where it was
         assert_eq!(refit(side, &[main]), None);
         assert_eq!(refit(main, &[]), None);
@@ -561,17 +685,37 @@ mod tests {
         let r = |x, y, w, h| Rect { x, y, w, h };
         let (main, side) = (r(0.0, 0.0, 1920.0, 1080.0), r(1920.0, 0.0, 1920.0, 1080.0));
         // the Mac was placed on the primary's right edge before monitor 2 was plugged in there
-        let mac = Portal { edge: Edge::Right, monitor: main, start: 0.25, end: 0.55, reach: 120.0 };
-        assert_eq!(unshare(&[main], mac, &[]), None, "alone, the segment is free");
-        let (shared, moved) = unshare(&[main, side], mac, &[]).expect("the segment now sits on the border");
+        let mac = Portal {
+            edge: Edge::Right,
+            monitor: main,
+            start: 0.25,
+            end: 0.55,
+            reach: 120.0,
+        };
+        assert_eq!(
+            unshare(&[main], mac, &[]),
+            None,
+            "alone, the segment is free"
+        );
+        let (shared, moved) =
+            unshare(&[main, side], mac, &[]).expect("the segment now sits on the border");
         assert_eq!(shared, side);
         assert_eq!(moved.monitor, side, "it moves to an outer edge");
         assert_eq!(moved.edge, Edge::Right);
         let c = CORNER / side.w;
-        assert!(moved.start >= c - 1e-9 && moved.end <= 1.0 - c + 1e-9, "{moved:?}");
+        assert!(
+            moved.start >= c - 1e-9 && moved.end <= 1.0 - c + 1e-9,
+            "{moved:?}"
+        );
         assert_eq!(unshare(&[main, side], moved, &[]), None, "and stays there");
         // an edge the new screen does not touch is left alone
-        let bottom = Portal { edge: Edge::Bottom, monitor: main, start: 0.25, end: 0.55, reach: 120.0 };
+        let bottom = Portal {
+            edge: Edge::Bottom,
+            monitor: main,
+            start: 0.25,
+            end: 0.55,
+            reach: 120.0,
+        };
         assert_eq!(unshare(&[main, side], bottom, &[]), None);
     }
 
@@ -588,7 +732,12 @@ mod tests {
     // second monitor at x=1920, 2560x1440, phone on its right edge, middle half calibrated
     const P: Portal = Portal {
         edge: Edge::Right,
-        monitor: Rect { x: 1920.0, y: 0.0, w: 2560.0, h: 1440.0 },
+        monitor: Rect {
+            x: 1920.0,
+            y: 0.0,
+            w: 2560.0,
+            h: 1440.0,
+        },
         start: 0.25,
         end: 0.75,
         reach: 100.0,
@@ -623,7 +772,12 @@ mod tests {
 
     #[test]
     fn top_edge_uses_x_as_along() {
-        let p = Portal { edge: Edge::Top, start: 0.0, end: 1.0, ..P };
+        let p = Portal {
+            edge: Edge::Top,
+            start: 0.0,
+            end: 1.0,
+            ..P
+        };
         assert_eq!(p.sample(1920.0 + 1280.0, 0.0), Some((0.5, 1.0)));
     }
 
@@ -637,35 +791,78 @@ mod tests {
 
     #[test]
     fn free_spans_skip_neighbouring_screens_and_other_portals() {
-        let a = Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0 };
-        let b = Rect { x: 1920.0, y: 540.0, w: 1920.0, h: 1080.0 }; // lower half of a's right edge touches b
+        let a = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1920.0,
+            h: 1080.0,
+        };
+        let b = Rect {
+            x: 1920.0,
+            y: 540.0,
+            w: 1920.0,
+            h: 1080.0,
+        }; // lower half of a's right edge touches b
         let screens = [a, b];
         let c = CORNER / 1080.0;
         assert_eq!(free_spans(&screens, a, Edge::Right, &[]), vec![(c, 0.5)]);
-        assert_eq!(free_spans(&screens, b, Edge::Left, &[]), vec![(0.5, 1.0 - c)]);
-        let taken = [Portal { edge: Edge::Right, monitor: b, start: 0.35, end: 0.65, reach: 120.0 }];
-        assert_eq!(free_spans(&screens, b, Edge::Right, &taken), vec![(c, 0.35), (0.65, 1.0 - c)]);
+        assert_eq!(
+            free_spans(&screens, b, Edge::Left, &[]),
+            vec![(0.5, 1.0 - c)]
+        );
+        let taken = [Portal {
+            edge: Edge::Right,
+            monitor: b,
+            start: 0.35,
+            end: 0.65,
+            reach: 120.0,
+        }];
+        assert_eq!(
+            free_spans(&screens, b, Edge::Right, &taken),
+            vec![(c, 0.35), (0.65, 1.0 - c)]
+        );
         // longest stretch wins (first on a tie), as near the middle as it fits
         let p = fit(&screens, Edge::Right, &taken).unwrap();
-        assert!(p.monitor == a && p.start >= c && (p.end - p.start - 0.3).abs() < 1e-9 && p.end <= 0.5);
+        assert!(
+            p.monitor == a && p.start >= c && (p.end - p.start - 0.3).abs() < 1e-9 && p.end <= 0.5
+        );
         let p = fit(&[b], Edge::Right, &taken).unwrap();
         assert!((p.start - c).abs() < 1e-9 && (p.end - 0.35).abs() < 1e-9);
         // a full edge has no room
-        let full = [Portal { start: 0.0, end: 1.0, ..taken[0] }];
+        let full = [Portal {
+            start: 0.0,
+            end: 1.0,
+            ..taken[0]
+        }];
         assert_eq!(fit(&[b], Edge::Right, &full), None);
     }
 
     #[test]
     fn saved_portals_move_off_the_corners() {
-        let m = Rect { x: 0.0, y: 0.0, w: 1366.0, h: 768.0 };
+        let m = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1366.0,
+            h: 768.0,
+        };
         let c = CORNER / 1366.0;
         // Yusuf's laptop: top edge 0.64–0.94 sat over the caption buttons
-        let mut p = Portal { edge: Edge::Top, monitor: m, start: 0.64, end: 0.94, reach: 120.0 };
+        let mut p = Portal {
+            edge: Edge::Top,
+            monitor: m,
+            start: 0.64,
+            end: 0.94,
+            reach: 120.0,
+        };
         assert!(off_corners(&mut p));
         assert!((p.end - (1.0 - c)).abs() < 1e-9 && (p.end - p.start - 0.3).abs() < 1e-9);
         assert!(!off_corners(&mut p), "already clear");
         // a whole edge shrinks to what's left between the corners
-        let mut p = Portal { start: 0.0, end: 1.0, ..p };
+        let mut p = Portal {
+            start: 0.0,
+            end: 1.0,
+            ..p
+        };
         assert!(off_corners(&mut p));
         assert!((p.start - c).abs() < 1e-9 && (p.end - (1.0 - c)).abs() < 1e-9);
     }
@@ -676,7 +873,7 @@ mod handle_tests {
     use super::*;
 
     /// A host still on the legacy getters (A0's `NativeWindow`): its pointer must come out as the
-    /// matching raw-window-handle without the platform layer ever seeing a Tauri/GPUI type.
+    /// matching raw-window-handle without the platform layer ever seeing a UI toolkit type.
     struct Legacy(*mut c_void);
 
     impl OverlayWindow for Legacy {
@@ -697,7 +894,9 @@ mod handle_tests {
     fn legacy_getters_are_converted_to_a_raw_handle() {
         let ptr = std::ptr::NonNull::<c_void>::dangling().as_ptr();
         let legacy = Legacy(ptr);
-        let handle = legacy.window_handle().expect("a legacy getter still yields a handle");
+        let handle = legacy
+            .window_handle()
+            .expect("a legacy getter still yields a handle");
         match handle.as_raw() {
             #[cfg(target_os = "macos")]
             RawWindowHandle::AppKit(h) => assert_eq!(h.ns_view.as_ptr(), ptr),

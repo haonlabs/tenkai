@@ -1,5 +1,8 @@
 // Modified for Tenkai (2026): rebrand from LOKA, plus the Retina right-edge and slow-trackpad fixes from LOKA PRs #3 and #4 by albarmuzaqi, fine-grained trackpad scroll capture, and pixel-unit smooth scroll injection. Original: LOKA by Aufa Nirsad.
-use super::{Captured, CursorSample, Gesture, Injected, InputEvent, OverlayWindow, SpatialPlatformEngine, Typed};
+use super::{
+    Captured, CursorSample, Gesture, Injected, InputEvent, OverlayWindow, SpatialPlatformEngine,
+    Typed,
+};
 use objc2_app_kit::{NSMainMenuWindowLevel, NSView, NSWindowCollectionBehavior};
 use std::{
     ffi::c_void,
@@ -100,14 +103,22 @@ extern "C" {
     fn CGEventCreate(source: *const c_void) -> Ref;
     fn CGEventGetLocation(event: Ref) -> CGPoint;
     fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
-    fn CGGetDisplaysWithPoint(point: CGPoint, max: u32, displays: *mut u32, count: *mut u32) -> i32;
+    fn CGGetDisplaysWithPoint(point: CGPoint, max: u32, displays: *mut u32, count: *mut u32)
+        -> i32;
     fn CGGetActiveDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
     fn CGDisplayBounds(display: u32) -> CGRect;
     fn CGDisplayCopyDisplayMode(display: u32) -> Ref;
     fn CGDisplayModeGetPixelWidth(mode: Ref) -> usize;
     fn CGDisplayModeRelease(mode: Ref);
     fn CGMainDisplayID() -> u32;
-    fn CGEventTapCreate(tap: u32, place: u32, options: u32, mask: u64, callback: TapCallback, info: Ref) -> Ref;
+    fn CGEventTapCreate(
+        tap: u32,
+        place: u32,
+        options: u32,
+        mask: u64,
+        callback: TapCallback,
+        info: Ref,
+    ) -> Ref;
     fn CGEventTapEnable(tap: Ref, enable: bool);
     fn CGEventGetIntegerValueField(event: Ref, field: u32) -> i64;
     fn CGEventGetDoubleValueField(event: Ref, field: u32) -> f64;
@@ -118,7 +129,13 @@ extern "C" {
     fn CGEventCreateMouseEvent(source: *const c_void, ty: u32, p: CGPoint, button: u32) -> Ref;
     fn CGEventCreateKeyboardEvent(source: *const c_void, key: u16, down: bool) -> Ref;
     fn CGEventKeyboardSetUnicodeString(event: Ref, len: usize, chars: *const u16);
-    fn CGEventCreateScrollWheelEvent(source: *const c_void, units: u32, count: u32, wheel1: i32, ...) -> Ref;
+    fn CGEventCreateScrollWheelEvent(
+        source: *const c_void,
+        units: u32,
+        count: u32,
+        wheel1: i32,
+        ...
+    ) -> Ref;
     fn CGEventSetIntegerValueField(event: Ref, field: u32, value: i64);
     fn CGEventPost(tap: u32, event: Ref);
     fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
@@ -127,12 +144,21 @@ extern "C" {
     fn CGCursorIsVisible() -> bool;
     // private, as Synergy/Barrier use them: hiding the cursor otherwise needs Tenkai to be the active app
     fn _CGSDefaultConnection() -> i32;
-    fn CGSSetConnectionProperty(cid: i32, target: i32, key: *const c_void, value: *const c_void) -> i32;
+    fn CGSSetConnectionProperty(
+        cid: i32,
+        target: i32,
+        key: *const c_void,
+        value: *const c_void,
+    ) -> i32;
 }
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
     fn CFRelease(cf: *const c_void);
-    fn CFStringCreateWithCString(alloc: *const c_void, s: *const std::ffi::c_char, encoding: u32) -> Ref;
+    fn CFStringCreateWithCString(
+        alloc: *const c_void,
+        s: *const std::ffi::c_char,
+        encoding: u32,
+    ) -> Ref;
     fn CFMachPortCreateRunLoopSource(alloc: *const c_void, port: Ref, order: isize) -> Ref;
     fn CFRunLoopGetCurrent() -> Ref;
     fn CFRunLoopAddSource(rl: Ref, source: Ref, mode: *const c_void);
@@ -142,7 +168,14 @@ extern "C" {
     static kCFBooleanTrue: *const c_void;
     static kCFTypeDictionaryKeyCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
-    fn CFDictionaryCreate(alloc: *const c_void, keys: *const *const c_void, values: *const *const c_void, n: isize, key_cb: *const c_void, value_cb: *const c_void) -> Ref;
+    fn CFDictionaryCreate(
+        alloc: *const c_void,
+        keys: *const *const c_void,
+        values: *const *const c_void,
+        n: isize,
+        key_cb: *const c_void,
+        value_cb: *const c_void,
+    ) -> Ref;
     fn CFDataGetBytePtr(data: *const c_void) -> *const u8;
 }
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -157,12 +190,27 @@ extern "C" {
     fn TISGetInputSourceProperty(source: Ref, key: *const c_void) -> *const c_void;
     static kTISPropertyUnicodeKeyLayoutData: *const c_void;
     fn LMGetKbdType() -> u8;
-    fn UCKeyTranslate(layout: *const c_void, code: u16, action: u16, modifiers: u32, keyboard: u32, options: u32, dead: *mut u32, max: usize, len: *mut usize, chars: *mut u16) -> i32;
+    fn UCKeyTranslate(
+        layout: *const c_void,
+        code: u16,
+        action: u16,
+        modifiers: u32,
+        keyboard: u32,
+        options: u32,
+        dead: *mut u32,
+        max: usize,
+        len: *mut usize,
+        chars: *mut u16,
+    ) -> i32;
 }
 // libdispatch (libSystem): the text input APIs must run on the main thread (macOS 14 asserts it)
 extern "C" {
     static _dispatch_main_q: c_void;
-    fn dispatch_sync_f(queue: *const c_void, context: *mut c_void, work: extern "C" fn(*mut c_void));
+    fn dispatch_sync_f(
+        queue: *const c_void,
+        context: *mut c_void,
+        work: extern "C" fn(*mut c_void),
+    );
 }
 
 /// Main (event tap) and Client (CGEventPost, silently dropped otherwise) both need Accessibility.
@@ -171,7 +219,14 @@ fn ask_accessibility() {
     unsafe {
         let keys = [kAXTrustedCheckOptionPrompt];
         let values = [kCFBooleanTrue];
-        let opts = CFDictionaryCreate(null(), keys.as_ptr(), values.as_ptr(), 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        let opts = CFDictionaryCreate(
+            null(),
+            keys.as_ptr(),
+            values.as_ptr(),
+            1,
+            &kCFTypeDictionaryKeyCallBacks,
+            &kCFTypeDictionaryValueCallBacks,
+        );
         AXIsProcessTrustedWithOptions(opts);
         CFRelease(opts);
     }
@@ -179,27 +234,111 @@ fn ask_accessibility() {
 
 /// (set-1 scancode, macOS virtual keycode). Positional, so layouts behave like a physical keyboard.
 const KEYMAP: &[(u16, u16)] = &[
-    (0x1E, 0x00), (0x1F, 0x01), (0x20, 0x02), (0x21, 0x03), (0x23, 0x04), (0x22, 0x05), (0x2C, 0x06),
-    (0x2D, 0x07), (0x2E, 0x08), (0x2F, 0x09), (0x56, 0x0A), (0x30, 0x0B), (0x10, 0x0C), (0x11, 0x0D),
-    (0x12, 0x0E), (0x13, 0x0F), (0x15, 0x10), (0x14, 0x11), (0x02, 0x12), (0x03, 0x13), (0x04, 0x14),
-    (0x05, 0x15), (0x07, 0x16), (0x06, 0x17), (0x0D, 0x18), (0x0A, 0x19), (0x08, 0x1A), (0x0C, 0x1B),
-    (0x09, 0x1C), (0x0B, 0x1D), (0x1B, 0x1E), (0x18, 0x1F), (0x16, 0x20), (0x1A, 0x21), (0x17, 0x22),
-    (0x19, 0x23), (0x1C, 0x24), (0x26, 0x25), (0x24, 0x26), (0x28, 0x27), (0x25, 0x28), (0x27, 0x29),
-    (0x2B, 0x2A), (0x33, 0x2B), (0x35, 0x2C), (0x31, 0x2D), (0x32, 0x2E), (0x34, 0x2F), (0x0F, 0x30),
-    (0x39, 0x31), (0x29, 0x32), (0x0E, 0x33), (0x01, 0x35),
+    (0x1E, 0x00),
+    (0x1F, 0x01),
+    (0x20, 0x02),
+    (0x21, 0x03),
+    (0x23, 0x04),
+    (0x22, 0x05),
+    (0x2C, 0x06),
+    (0x2D, 0x07),
+    (0x2E, 0x08),
+    (0x2F, 0x09),
+    (0x56, 0x0A),
+    (0x30, 0x0B),
+    (0x10, 0x0C),
+    (0x11, 0x0D),
+    (0x12, 0x0E),
+    (0x13, 0x0F),
+    (0x15, 0x10),
+    (0x14, 0x11),
+    (0x02, 0x12),
+    (0x03, 0x13),
+    (0x04, 0x14),
+    (0x05, 0x15),
+    (0x07, 0x16),
+    (0x06, 0x17),
+    (0x0D, 0x18),
+    (0x0A, 0x19),
+    (0x08, 0x1A),
+    (0x0C, 0x1B),
+    (0x09, 0x1C),
+    (0x0B, 0x1D),
+    (0x1B, 0x1E),
+    (0x18, 0x1F),
+    (0x16, 0x20),
+    (0x1A, 0x21),
+    (0x17, 0x22),
+    (0x19, 0x23),
+    (0x1C, 0x24),
+    (0x26, 0x25),
+    (0x24, 0x26),
+    (0x28, 0x27),
+    (0x25, 0x28),
+    (0x27, 0x29),
+    (0x2B, 0x2A),
+    (0x33, 0x2B),
+    (0x35, 0x2C),
+    (0x31, 0x2D),
+    (0x32, 0x2E),
+    (0x34, 0x2F),
+    (0x0F, 0x30),
+    (0x39, 0x31),
+    (0x29, 0x32),
+    (0x0E, 0x33),
+    (0x01, 0x35),
     // modifiers: Win/Cmd, Shift, Caps, Alt/Option, Ctrl
-    (0xE05C, 0x36), (0xE05B, 0x37), (0x2A, 0x38), (0x3A, 0x39), (0x38, 0x3A), (0x1D, 0x3B),
-    (0x36, 0x3C), (0xE038, 0x3D), (0xE01D, 0x3E),
+    (0xE05C, 0x36),
+    (0xE05B, 0x37),
+    (0x2A, 0x38),
+    (0x3A, 0x39),
+    (0x38, 0x3A),
+    (0x1D, 0x3B),
+    (0x36, 0x3C),
+    (0xE038, 0x3D),
+    (0xE01D, 0x3E),
     // F1..F12
-    (0x3B, 0x7A), (0x3C, 0x78), (0x3D, 0x63), (0x3E, 0x76), (0x3F, 0x60), (0x40, 0x61), (0x41, 0x62),
-    (0x42, 0x64), (0x43, 0x65), (0x44, 0x6D), (0x57, 0x67), (0x58, 0x6F),
+    (0x3B, 0x7A),
+    (0x3C, 0x78),
+    (0x3D, 0x63),
+    (0x3E, 0x76),
+    (0x3F, 0x60),
+    (0x40, 0x61),
+    (0x41, 0x62),
+    (0x42, 0x64),
+    (0x43, 0x65),
+    (0x44, 0x6D),
+    (0x57, 0x67),
+    (0x58, 0x6F),
     // navigation
-    (0xE052, 0x72), (0xE047, 0x73), (0xE049, 0x74), (0xE053, 0x75), (0xE04F, 0x77), (0xE051, 0x79),
-    (0xE04B, 0x7B), (0xE04D, 0x7C), (0xE050, 0x7D), (0xE048, 0x7E),
+    (0xE052, 0x72),
+    (0xE047, 0x73),
+    (0xE049, 0x74),
+    (0xE053, 0x75),
+    (0xE04F, 0x77),
+    (0xE051, 0x79),
+    (0xE04B, 0x7B),
+    (0xE04D, 0x7C),
+    (0xE050, 0x7D),
+    (0xE048, 0x7E),
     // keypad
-    (0x52, 0x52), (0x4F, 0x53), (0x50, 0x54), (0x51, 0x55), (0x4B, 0x56), (0x4C, 0x57), (0x4D, 0x58),
-    (0x47, 0x59), (0x48, 0x5B), (0x49, 0x5C), (0x53, 0x41), (0x37, 0x43), (0x4E, 0x45), (0x4A, 0x4E),
-    (0xE035, 0x4B), (0xE01C, 0x4C), (0x45, 0x47),
+    (0x52, 0x52),
+    (0x4F, 0x53),
+    (0x50, 0x54),
+    (0x51, 0x55),
+    (0x4B, 0x56),
+    (0x4C, 0x57),
+    (0x4D, 0x58),
+    (0x47, 0x59),
+    (0x48, 0x5B),
+    (0x49, 0x5C),
+    (0x53, 0x41),
+    (0x37, 0x43),
+    (0x4E, 0x45),
+    (0x4A, 0x4E),
+    (0xE035, 0x4B),
+    (0xE01C, 0x4C),
+    (0x45, 0x47),
     // a Mac has no Scroll Lock: F14 is the cursor-lock key
     (super::LOCK_SCAN, 0x6B),
 ];
@@ -274,7 +413,10 @@ impl Hides {
     }
 }
 
-static HIDES: Mutex<Hides> = Mutex::new(Hides { want: false, owned: 0 });
+static HIDES: Mutex<Hides> = Mutex::new(Hides {
+    want: false,
+    owned: 0,
+});
 /// Throttles the re-assert to a few times a second, not once per mouse event.
 static REHIDE: Mutex<Option<Instant>> = Mutex::new(None);
 
@@ -284,7 +426,8 @@ static REHIDE: Mutex<Option<Instant>> = Mutex::new(None);
 /// from whichever thread hides.
 fn allow_background_hide() {
     unsafe {
-        let key = CFStringCreateWithCString(null(), c"SetsCursorInBackground".as_ptr(), 0x0800_0100);
+        let key =
+            CFStringCreateWithCString(null(), c"SetsCursorInBackground".as_ptr(), 0x0800_0100);
         if key.is_null() {
             return;
         }
@@ -371,7 +514,10 @@ fn release() {
         CGAssociateMouseAndMouseCursorPosition(1);
     }
     // the user must get the cursor back, balanced with the hides capture made
-    journal!("capture stopped, cursor visible: {}", ensure_cursor_visible());
+    journal!(
+        "capture stopped, cursor visible: {}",
+        ensure_cursor_visible()
+    );
 }
 
 /// Holds off App Nap for Tenkai's lifetime: with every window hidden or minimized macOS would otherwise defer its
@@ -379,7 +525,8 @@ fn release() {
 pub fn keep_running() {
     use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
     let token = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
-        NSActivityOptions::UserInitiatedAllowingIdleSystemSleep | NSActivityOptions::LatencyCritical,
+        NSActivityOptions::UserInitiatedAllowingIdleSystemSleep
+            | NSActivityOptions::LatencyCritical,
         &NSString::from_str("Tenkai shares this Mac's mouse and keyboard"),
     );
     std::mem::forget(token); // ending the activity would let App Nap back in
@@ -388,7 +535,11 @@ pub fn keep_running() {
 /// Password managers mark secrets with this (nspasteboard.org convention).
 pub fn clipboard_concealed() -> bool {
     let pb = objc2_app_kit::NSPasteboard::generalPasteboard();
-    pb.types().is_some_and(|types| types.iter().any(|t| t.to_string() == "org.nspasteboard.ConcealedType"))
+    pb.types().is_some_and(|types| {
+        types
+            .iter()
+            .any(|t| t.to_string() == "org.nspasteboard.ConcealedType")
+    })
 }
 
 /// Receiver-side state CoreGraphics does not track for synthetic events.
@@ -397,7 +548,11 @@ struct Injection {
     buttons: u8, // bit n = button n+1
     flags: u64,
 }
-static INJECTION: Mutex<Injection> = Mutex::new(Injection { at: CGPoint { x: 0.0, y: 0.0 }, buttons: 0, flags: 0 });
+static INJECTION: Mutex<Injection> = Mutex::new(Injection {
+    at: CGPoint { x: 0.0, y: 0.0 },
+    buttons: 0,
+    flags: 0,
+});
 
 pub struct MacEngine;
 
@@ -457,15 +612,42 @@ impl SpatialPlatformEngine for MacEngine {
         }
     }
 
-    fn start_capture(&self, park: (f64, f64), out: UnboundedSender<Captured>) -> Result<(), String> {
+    fn start_capture(
+        &self,
+        park: (f64, f64),
+        out: UnboundedSender<Captured>,
+    ) -> Result<(), String> {
         *CAPTURE.lock().unwrap() = Some(Capture { out });
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || unsafe {
-            let mask = [LEFT_DOWN, LEFT_UP, RIGHT_DOWN, RIGHT_UP, MOVED, LEFT_DRAGGED, RIGHT_DRAGGED, KEY_DOWN, KEY_UP,
-                FLAGS_CHANGED, SCROLL, OTHER_DOWN, OTHER_UP, OTHER_DRAGGED, GESTURE, DOCK_CONTROL]
-                .iter()
-                .fold(0u64, |m, t| m | 1 << t);
-            let tap = CGEventTapCreate(SESSION_TAP, HEAD_INSERT, TAP_DEFAULT, mask, tap_callback, null_mut());
+            let mask = [
+                LEFT_DOWN,
+                LEFT_UP,
+                RIGHT_DOWN,
+                RIGHT_UP,
+                MOVED,
+                LEFT_DRAGGED,
+                RIGHT_DRAGGED,
+                KEY_DOWN,
+                KEY_UP,
+                FLAGS_CHANGED,
+                SCROLL,
+                OTHER_DOWN,
+                OTHER_UP,
+                OTHER_DRAGGED,
+                GESTURE,
+                DOCK_CONTROL,
+            ]
+            .iter()
+            .fold(0u64, |m, t| m | 1 << t);
+            let tap = CGEventTapCreate(
+                SESSION_TAP,
+                HEAD_INSERT,
+                TAP_DEFAULT,
+                mask,
+                tap_callback,
+                null_mut(),
+            );
             if tap.is_null() {
                 let _ = ready_tx.send(false); // no Accessibility permission
                 return;
@@ -516,7 +698,11 @@ impl SpatialPlatformEngine for MacEngine {
                 }
                 Injected::Button { button, down } => {
                     let bit = 1u8 << (button.saturating_sub(1).min(7));
-                    if down { st.buttons |= bit } else { st.buttons &= !bit }
+                    if down {
+                        st.buttons |= bit
+                    } else {
+                        st.buttons &= !bit
+                    }
                     let (ty, cg_button) = match (button, down) {
                         (1, true) => (LEFT_DOWN, 0),
                         (1, false) => (LEFT_UP, 0),
@@ -537,10 +723,19 @@ impl SpatialPlatformEngine for MacEngine {
                     // scroll in pixels (120 wire units = PX_PER_NOTCH px) and flag it continuous, so apps
                     // treat it like a trackpad and can scroll as finely as it is driven; the fraction carries
                     let mut rest = WHEEL_REST.lock().unwrap();
-                    let (fx, fy) = (rest.0 + dy as f64 * PX_PER_NOTCH / 120.0, rest.1 + dx as f64 * PX_PER_NOTCH / 120.0);
+                    let (fx, fy) = (
+                        rest.0 + dy as f64 * PX_PER_NOTCH / 120.0,
+                        rest.1 + dx as f64 * PX_PER_NOTCH / 120.0,
+                    );
                     let (px, py) = (fx.trunc(), fy.trunc());
                     *rest = (fx - px, fy - py);
-                    let ev = CGEventCreateScrollWheelEvent(null(), SCROLL_UNIT_PIXEL, 2, py as i32, px as i32);
+                    let ev = CGEventCreateScrollWheelEvent(
+                        null(),
+                        SCROLL_UNIT_PIXEL,
+                        2,
+                        py as i32,
+                        px as i32,
+                    );
                     if !ev.is_null() {
                         CGEventSetIntegerValueField(ev, SCROLL_CONTINUOUS, 1);
                     }
@@ -549,7 +744,11 @@ impl SpatialPlatformEngine for MacEngine {
                 Injected::Key { scan, down } => {
                     let Some(code) = mac_key(scan) else { return };
                     if let Some(f) = modifier_flag(code) {
-                        if down { st.flags |= f } else { st.flags &= !f }
+                        if down {
+                            st.flags |= f
+                        } else {
+                            st.flags &= !f
+                        }
                     }
                     CGEventCreateKeyboardEvent(null(), code, down)
                 }
@@ -605,7 +804,18 @@ pub fn key_text(scan: u16, shift: bool, alt: bool, caps: bool) -> Typed {
             let (mut dead, mut len, mut buf) = (DEAD.load(Ordering::Relaxed), 0usize, [0u16; 8]);
             // 0: kUCKeyActionDown; options 0: dead keys on
             let ok = !data.is_null()
-                && UCKeyTranslate(CFDataGetBytePtr(data).cast(), ask.code, 0, ask.modifiers, LMGetKbdType() as u32, 0, &mut dead, 8, &mut len, buf.as_mut_ptr()) == 0;
+                && UCKeyTranslate(
+                    CFDataGetBytePtr(data).cast(),
+                    ask.code,
+                    0,
+                    ask.modifiers,
+                    LMGetKbdType() as u32,
+                    0,
+                    &mut dead,
+                    8,
+                    &mut len,
+                    buf.as_mut_ptr(),
+                ) == 0;
             CFRelease(source);
             if !ok {
                 return;
@@ -615,17 +825,34 @@ pub fn key_text(scan: u16, shift: bool, alt: bool, caps: bool) -> Typed {
             ask.out = match text {
                 _ if len == 0 && dead != 0 => Typed::Nothing,
                 // arrows and F-keys come out as control or private-use characters
-                t if t.is_empty() || t.chars().any(|c| c.is_control() || ('\u{F700}'..='\u{F8FF}').contains(&c)) => Typed::Key,
+                t if t.is_empty()
+                    || t.chars()
+                        .any(|c| c.is_control() || ('\u{F700}'..='\u{F8FF}').contains(&c)) =>
+                {
+                    Typed::Key
+                }
                 t => Typed::Text(t),
             };
         }
     }
-    let Some(code) = mac_key(scan) else { return Typed::Key };
+    let Some(code) = mac_key(scan) else {
+        return Typed::Key;
+    };
     // Carbon modifier bits >> 8: shift 2, caps lock 4, option 8
     let modifiers = (shift as u32) << 1 | (caps as u32) << 2 | (alt as u32) << 3;
-    let mut ask = Ask { code, modifiers, out: Typed::Key };
+    let mut ask = Ask {
+        code,
+        modifiers,
+        out: Typed::Key,
+    };
     // never called on the main thread itself (a session task), which would deadlock
-    unsafe { dispatch_sync_f(std::ptr::addr_of!(_dispatch_main_q), (&mut ask as *mut Ask).cast(), on_main) };
+    unsafe {
+        dispatch_sync_f(
+            std::ptr::addr_of!(_dispatch_main_q),
+            (&mut ask as *mut Ask).cast(),
+            on_main,
+        )
+    };
     ask.out
 }
 
@@ -648,58 +875,100 @@ unsafe extern "C" fn tap_callback(_proxy: Ref, ty: u32, event: Ref, _info: Ref) 
         return event;
     }
     let mut guard = CAPTURE.lock().unwrap();
-    if guard.as_ref().is_some_and(|c| c.out.is_closed() || super::starved()) {
+    if guard
+        .as_ref()
+        .is_some_and(|c| c.out.is_closed() || super::starved())
+    {
         // the session task died or hangs: give input back without it
         let _ = guard.take().unwrap().out.send(Captured::Escape);
         drop(guard);
         release();
         return event;
     }
-    let Some(c) = guard.as_ref() else { return event };
+    let Some(c) = guard.as_ref() else {
+        return event;
+    };
     let field = |f| CGEventGetIntegerValueField(event, f);
     let flags = CGEventGetFlags(event);
     let input = match ty {
         MOVED | LEFT_DRAGGED | RIGHT_DRAGGED | OTHER_DRAGGED => {
             // a trackpad moves in fractions of a point: the integer field reads 0 for slow strokes, so sum the doubles
             let mut rest = MOTION.lock().unwrap();
-            let (fx, fy) = (rest.0 + CGEventGetDoubleValueField(event, DELTA_X), rest.1 + CGEventGetDoubleValueField(event, DELTA_Y));
+            let (fx, fy) = (
+                rest.0 + CGEventGetDoubleValueField(event, DELTA_X),
+                rest.1 + CGEventGetDoubleValueField(event, DELTA_Y),
+            );
             let (dx, dy) = (fx.trunc(), fy.trunc());
             *rest = (fx - dx, fy - dy);
-            (dx != 0.0 || dy != 0.0).then_some(InputEvent::Move { dx: dx as i32, dy: dy as i32 })
+            (dx != 0.0 || dy != 0.0).then_some(InputEvent::Move {
+                dx: dx as i32,
+                dy: dy as i32,
+            })
         }
-        LEFT_DOWN => Some(InputEvent::Button { button: 1, down: true }),
-        LEFT_UP => Some(InputEvent::Button { button: 1, down: false }),
-        RIGHT_DOWN => Some(InputEvent::Button { button: 2, down: true }),
-        RIGHT_UP => Some(InputEvent::Button { button: 2, down: false }),
-        OTHER_DOWN => Some(InputEvent::Button { button: field(BUTTON_NUMBER) as u8 + 1, down: true }),
-        OTHER_UP => Some(InputEvent::Button { button: field(BUTTON_NUMBER) as u8 + 1, down: false }),
+        LEFT_DOWN => Some(InputEvent::Button {
+            button: 1,
+            down: true,
+        }),
+        LEFT_UP => Some(InputEvent::Button {
+            button: 1,
+            down: false,
+        }),
+        RIGHT_DOWN => Some(InputEvent::Button {
+            button: 2,
+            down: true,
+        }),
+        RIGHT_UP => Some(InputEvent::Button {
+            button: 2,
+            down: false,
+        }),
+        OTHER_DOWN => Some(InputEvent::Button {
+            button: field(BUTTON_NUMBER) as u8 + 1,
+            down: true,
+        }),
+        OTHER_UP => Some(InputEvent::Button {
+            button: field(BUTTON_NUMBER) as u8 + 1,
+            down: false,
+        }),
         SCROLL => {
             // A trackpad scrolls in fractions of a line, so its fixed-point delta is right. A wheel mouse's
             // fixed-point delta is scaled by pointer acceleration (about 0.1 per slow notch), while its
             // integer field is the notch count: using the fraction there scrolls ~10x too slowly.
             let (fx, fy) = scroll_delta(
                 field(SCROLL_CONTINUOUS) != 0,
-                (CGEventGetDoubleValueField(event, FIXED_SCROLL_AXIS2), CGEventGetDoubleValueField(event, FIXED_SCROLL_AXIS1)),
+                (
+                    CGEventGetDoubleValueField(event, FIXED_SCROLL_AXIS2),
+                    CGEventGetDoubleValueField(event, FIXED_SCROLL_AXIS1),
+                ),
                 (field(SCROLL_AXIS2), field(SCROLL_AXIS1)),
             );
             let mut rest = SCROLL_REST.lock().unwrap();
             let (fx, fy) = (rest.0 + fx, rest.1 + fy);
             let (dx, dy) = (fx.trunc(), fy.trunc());
             *rest = (fx - dx, fy - dy);
-            (dx != 0.0 || dy != 0.0).then_some(InputEvent::Wheel { dx: dx as i32, dy: dy as i32 })
+            (dx != 0.0 || dy != 0.0).then_some(InputEvent::Wheel {
+                dx: dx as i32,
+                dy: dy as i32,
+            })
         }
         KEY_DOWN | KEY_UP => {
             let code = field(KEYCODE) as u16;
-            if ty == KEY_DOWN && code == 0x35 && flags & FLAG_CONTROL != 0 && flags & FLAG_ALT != 0 {
+            if ty == KEY_DOWN && code == 0x35 && flags & FLAG_CONTROL != 0 && flags & FLAG_ALT != 0
+            {
                 let _ = c.out.send(Captured::Escape);
                 return null_mut();
             }
-            scan_of(code).map(|scan| InputEvent::Key { scan, down: ty == KEY_DOWN })
+            scan_of(code).map(|scan| InputEvent::Key {
+                scan,
+                down: ty == KEY_DOWN,
+            })
         }
         FLAGS_CHANGED => {
             let code = field(KEYCODE) as u16;
             match (scan_of(code), modifier_flag(code)) {
-                (Some(scan), Some(f)) => Some(InputEvent::Key { scan, down: flags & f != 0 }),
+                (Some(scan), Some(f)) => Some(InputEvent::Key {
+                    scan,
+                    down: flags & f != 0,
+                }),
                 _ => None,
             }
         }
@@ -750,7 +1019,13 @@ unsafe fn gesture(event: Ref, field: impl Fn(u32) -> i64) -> Option<InputEvent> 
         HID_ZOOM => {
             s.2 += CGEventGetDoubleValueField(event, GESTURE_ZOOM);
             let step = 0.15;
-            let g = if s.2 >= step { Gesture::ZoomIn } else if s.2 <= -step { Gesture::ZoomOut } else { return None };
+            let g = if s.2 >= step {
+                Gesture::ZoomIn
+            } else if s.2 <= -step {
+                Gesture::ZoomOut
+            } else {
+                return None;
+            };
             s.2 = 0.0;
             g
         }
@@ -783,7 +1058,11 @@ unsafe fn display_scale(id: u32) -> f64 {
     let px = CGDisplayModeGetPixelWidth(mode) as f64;
     CGDisplayModeRelease(mode);
     let pts = CGDisplayBounds(id).size.width;
-    if pts > 0.0 { px / pts } else { 1.0 }
+    if pts > 0.0 {
+        px / pts
+    } else {
+        1.0
+    }
 }
 
 /// Backing scale of the display under `p`; matches tao's `position = points * scale`.
@@ -792,7 +1071,17 @@ unsafe fn scale_at(p: CGPoint) -> f64 {
     // display's bounds: look a point inward there, or the ×1 fallback puts it half a Retina screen from the portal
     for (dx, dy) in [(0.0, 0.0), (-1.0, 0.0), (0.0, -1.0), (-1.0, -1.0)] {
         let (mut id, mut n) = (0u32, 0u32);
-        if CGGetDisplaysWithPoint(CGPoint { x: p.x + dx, y: p.y + dy }, 1, &mut id, &mut n) == 0 && n > 0 {
+        if CGGetDisplaysWithPoint(
+            CGPoint {
+                x: p.x + dx,
+                y: p.y + dy,
+            },
+            1,
+            &mut id,
+            &mut n,
+        ) == 0
+            && n > 0
+        {
             return display_scale(id);
         }
     }
@@ -806,7 +1095,10 @@ mod tests {
     #[test]
     fn keymap_is_a_bijection() {
         for (i, (s, m)) in KEYMAP.iter().enumerate() {
-            assert!(KEYMAP[i + 1..].iter().all(|(s2, m2)| s2 != s && m2 != m), "duplicate {s:#x}/{m:#x}");
+            assert!(
+                KEYMAP[i + 1..].iter().all(|(s2, m2)| s2 != s && m2 != m),
+                "duplicate {s:#x}/{m:#x}"
+            );
         }
     }
 
@@ -830,17 +1122,26 @@ mod tests {
         let mut h = Hides::default();
         // fake CoreGraphics: a show decrements the count and draws the cursor when it reaches zero
         let (visible, count, shown) = (Cell::new(true), Cell::new(0u32), Cell::new(0u32));
-        assert!(h.want_hidden(visible.get()), "the first capture hides while it is drawn");
+        assert!(
+            h.want_hidden(visible.get()),
+            "the first capture hides while it is drawn"
+        );
         count.set(count.get() + 1);
         visible.set(false);
-        assert!(!h.want_hidden(visible.get()), "a second start must not hide twice");
+        assert!(
+            !h.want_hidden(visible.get()),
+            "a second start must not hide twice"
+        );
         assert_eq!((h.want, h.owned), (true, 1));
         // the system draws it again and our count stays at 1: re-hide, now owed two shows
         visible.set(true);
         assert!(h.reassert(visible.get()));
         count.set(count.get() + 1);
         visible.set(false);
-        assert!(!h.reassert(visible.get()), "still hidden by us: nothing to redo");
+        assert!(
+            !h.reassert(visible.get()),
+            "still hidden by us: nothing to redo"
+        );
         assert_eq!((h.owned, count.get()), (2, 2));
         // give back: show, re-check, show again; stop as soon as it is drawn (the second show reaches zero)
         let shows = h.want_visible(
@@ -851,7 +1152,11 @@ mod tests {
                 shown.set(shown.get() + 1);
             },
         );
-        assert_eq!((shows, shown.get(), count.get()), (2, 2, 0), "never a third show past zero");
+        assert_eq!(
+            (shows, shown.get(), count.get()),
+            (2, 2, 0),
+            "never a third show past zero"
+        );
         assert_eq!((h.want, h.owned), (false, 0));
     }
 
@@ -860,7 +1165,10 @@ mod tests {
     #[test]
     fn a_spent_hide_is_not_shown_twice() {
         use std::cell::Cell;
-        let mut h = Hides { want: true, owned: 2 };
+        let mut h = Hides {
+            want: true,
+            owned: 2,
+        };
         let (visible, count, shown) = (Cell::new(false), Cell::new(1u32), Cell::new(0u32));
         let shows = h.want_visible(
             || visible.get(),
@@ -870,7 +1178,10 @@ mod tests {
                 shown.set(shown.get() + 1);
             },
         );
-        assert_eq!((shows, shown.get(), count.get(), visible.get()), (1, 1, 0, true));
+        assert_eq!(
+            (shows, shown.get(), count.get(), visible.get()),
+            (1, 1, 0, true)
+        );
     }
 
     /// An already hidden cursor (a video, a game) is not ours to hide, and showing it is not ours either.
@@ -879,7 +1190,10 @@ mod tests {
         use std::cell::Cell;
         let mut h = Hides::default();
         let (visible, count, shown) = (Cell::new(false), Cell::new(1u32), Cell::new(0u32));
-        assert!(!h.want_hidden(visible.get()), "already invisible: no hide of ours");
+        assert!(
+            !h.want_hidden(visible.get()),
+            "already invisible: no hide of ours"
+        );
         assert_eq!(h.owned, 0);
         let shows = h.want_visible(
             || visible.get(),
@@ -889,6 +1203,10 @@ mod tests {
                 shown.set(shown.get() + 1);
             },
         );
-        assert_eq!((shows, shown.get(), count.get()), (0, 0, 1), "not ours to give back");
+        assert_eq!(
+            (shows, shown.get(), count.get()),
+            (0, 0, 1),
+            "not ours to give back"
+        );
     }
 }

@@ -161,7 +161,9 @@ impl Snapshot {
     }
 
     pub fn peer(&self, fingerprint: &str) -> Option<&Peer> {
-        self.peers.iter().find(|p| p.info.fingerprint == fingerprint)
+        self.peers
+            .iter()
+            .find(|p| p.info.fingerprint == fingerprint)
     }
 
     pub fn paired_device(&self, fingerprint: &str) -> Option<&PairedDevice> {
@@ -179,12 +181,9 @@ impl Snapshot {
     }
 
     fn has_unreachable(&self) -> Option<&Peer> {
-        self.peers.iter().find(|p| {
-            matches!(
-                pair_phase(&p.info.fingerprint),
-                Some(PairPhase::Unknown)
-            )
-        })
+        self.peers
+            .iter()
+            .find(|p| matches!(pair_phase(&p.info.fingerprint), Some(PairPhase::Unknown)))
     }
 }
 
@@ -224,7 +223,9 @@ fn os_label(os: &str) -> String {
 
 fn setup_how(os: &str) -> &'static str {
     match os {
-        "macos" => "On the Mac: Tenkai → About → Allow Accessibility (again after each Tenkai update)",
+        "macos" => {
+            "On the Mac: Tenkai → About → Allow Accessibility (again after each Tenkai update)"
+        }
         "linux" => "On it: About → Allow input access, or run sudo tenkai --allow-input",
         "android" => "On the phone: open Tenkai → Set up",
         _ => "Open Tenkai there and follow its setup",
@@ -274,7 +275,9 @@ fn status(label: &str, tone: Tone) -> Status {
 }
 
 fn mood_of(snap: &Snapshot, peer: Option<&Peer>, fingerprint: &str) -> Mood {
-    if peer.is_some_and(|p| device_state(Some(p), snap.is_paired(fingerprint), &snap.me) == DeviceState::Update) {
+    if peer.is_some_and(|p| {
+        device_state(Some(p), snap.is_paired(fingerprint), &snap.me) == DeviceState::Update
+    }) {
         return Mood::Sad;
     }
     if matches!(pair_phase(fingerprint), Some(PairPhase::Waiting)) {
@@ -340,7 +343,13 @@ fn open_menu(state: &Entity<AppState>, fingerprint: String, at: Point<Pixels>, c
 }
 
 /// Run one row action. Errors become notices; successes usually arrive back as Core events.
-fn perform(action: Action, fingerprint: String, state: Entity<AppState>, core: Arc<Core>, cx: &mut App) {
+fn perform(
+    action: Action,
+    fingerprint: String,
+    state: Entity<AppState>,
+    core: Arc<Core>,
+    cx: &mut App,
+) {
     UI.with(|ui| ui.borrow_mut().menu = None);
     match action {
         Action::Pair => {
@@ -550,7 +559,13 @@ fn empty_state(snap: &Snapshot, theme: &Theme) -> Div {
         .bg(theme.wash(0.04))
         .border_1()
         .border_color(theme.line)
-        .child(mark(&snap.me.fingerprint, Mood::Searching, true, 56., theme))
+        .child(mark(
+            &snap.me.fingerprint,
+            Mood::Searching,
+            true,
+            56.,
+            theme,
+        ))
         .child(
             div()
                 .flex()
@@ -595,7 +610,11 @@ fn peer_tile(
     let menu_state = state.clone();
     let menu_fp = fingerprint.clone();
 
-    let ring = if active { theme.accent } else { theme.line.alpha(0.) };
+    let ring = if active {
+        theme.accent
+    } else {
+        theme.line.alpha(0.)
+    };
 
     div()
         .id(ElementId::Name(format!("peer-{fingerprint}").into()))
@@ -647,10 +666,13 @@ fn peer_tile(
                 );
             }
         })
-        .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _: &mut Window, cx: &mut App| {
-            select(&menu_state, Some(menu_fp.clone()), cx);
-            open_menu(&menu_state, menu_fp.clone(), event.position, cx);
-        })
+        .on_mouse_down(
+            MouseButton::Right,
+            move |event: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+                select(&menu_state, Some(menu_fp.clone()), cx);
+                open_menu(&menu_state, menu_fp.clone(), event.position, cx);
+            },
+        )
         .into_any_element()
 }
 
@@ -743,10 +765,13 @@ fn offline_tile(
                     );
                 }),
         )
-        .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _: &mut Window, cx: &mut App| {
-            select(&menu_state, Some(menu_fp.clone()), cx);
-            open_menu(&menu_state, menu_fp.clone(), event.position, cx);
-        });
+        .on_mouse_down(
+            MouseButton::Right,
+            move |event: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+                select(&menu_state, Some(menu_fp.clone()), cx);
+                open_menu(&menu_state, menu_fp.clone(), event.position, cx);
+            },
+        );
     tile.into_any_element()
 }
 
@@ -777,7 +802,11 @@ fn selected_panel(
     let can_control = paired && placed && state_now == DeviceState::Ready;
     let status = status_of(snap, peer.as_ref(), &fingerprint);
     let in_flow = state_now == DeviceState::Ready && paired;
-    let mood = if peer.is_none() { Mood::Sad } else { mood_of(snap, peer.as_ref(), &fingerprint) };
+    let mood = if peer.is_none() {
+        Mood::Sad
+    } else {
+        mood_of(snap, peer.as_ref(), &fingerprint)
+    };
 
     let mut actions = div().flex().flex_row().flex_wrap().items_center().gap_2();
     if paired {
@@ -1179,7 +1208,9 @@ fn menu_item(
     let hover = theme.wash(0.08);
     let color = if danger { theme.danger } else { theme.fg };
     let mut row = div()
-        .id(ElementId::Name(format!("menu-{action:?}-{fingerprint}").into()))
+        .id(ElementId::Name(
+            format!("menu-{action:?}-{fingerprint}").into(),
+        ))
         .flex()
         .items_center()
         .h(px(28.))
@@ -1193,13 +1224,7 @@ fn menu_item(
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                perform(
-                    action,
-                    fp2.clone(),
-                    state2.clone(),
-                    core2.clone(),
-                    cx,
-                );
+                perform(action, fp2.clone(), state2.clone(), core2.clone(), cx);
             });
     } else {
         row = row.opacity(0.4);
@@ -1423,9 +1448,21 @@ mod tests {
     fn a_device_is_ready_set_up_offline_or_outdated() {
         let me = info(4, true);
         assert_eq!(device_state(None, true, &me), DeviceState::Offline);
-        assert_eq!(device_state(Some(&peer(3, true)), true, &me), DeviceState::Update);
-        assert_eq!(device_state(Some(&peer(4, false)), true, &me), DeviceState::Setup);
-        assert_eq!(device_state(Some(&peer(4, false)), false, &me), DeviceState::Ready);
-        assert_eq!(device_state(Some(&peer(4, true)), true, &me), DeviceState::Ready);
+        assert_eq!(
+            device_state(Some(&peer(3, true)), true, &me),
+            DeviceState::Update
+        );
+        assert_eq!(
+            device_state(Some(&peer(4, false)), true, &me),
+            DeviceState::Setup
+        );
+        assert_eq!(
+            device_state(Some(&peer(4, false)), false, &me),
+            DeviceState::Ready
+        );
+        assert_eq!(
+            device_state(Some(&peer(4, true)), true, &me),
+            DeviceState::Ready
+        );
     }
 }

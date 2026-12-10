@@ -1,5 +1,0 @@
-{
-  "app": {
-    "windows": [{ "label": "main", "title": "Tenkai", "width": 860, "height": 700, "minWidth": 680, "minHeight": 560, "transparent": true, "titleBarStyle": "Overlay", "hiddenTitle": true }]
-  }
-}

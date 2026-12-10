@@ -12,11 +12,11 @@ use gpui::{
 use tenkai_core::api::checks::Step;
 
 use super::{
-    pairing::{
-        ago, device_note, device_state, live_peer, run_core, state_badge, step_color, step_mark,
-        DiagnoseUi, StepState,
-    },
     Shell,
+    pairing::{
+        DiagnoseUi, StepState, ago, device_note, device_state, live_peer, run_core, state_badge,
+        step_color, step_mark,
+    },
 };
 use crate::state::{AppState, Route};
 use tenkai_app::{
@@ -84,42 +84,59 @@ pub fn render(state: &Entity<AppState>, theme: &Theme, cx: &Context<Shell>) -> A
                                     .child(device.alias.clone()),
                             )
                             .children(state_badge(state_now, theme))
-                            .child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .text_color(theme.muted)
-                                    .child(if os.is_empty() { "not heard".to_string() } else { super::pairing::os_label(os).to_string() }),
-                            ),
+                            .child(div().text_size(px(11.5)).text_color(theme.muted).child(
+                                if os.is_empty() {
+                                    "not heard".to_string()
+                                } else {
+                                    super::pairing::os_label(os).to_string()
+                                },
+                            )),
                     )
                     .child(
-                        Button::new(ElementId::NamedInteger("troubleshoot".into(), index as u64), if running { "Checking…" } else { "Troubleshoot" })
-                            .small()
-                            .quiet()
-                            .disabled(running)
-                            .on_click(move |_event: &ClickEvent, _window, cx| {
-                                cx.update_default_global::<DiagnoseUi, _>(|ui, _| {
-                                    ui.steps.insert(fp.clone(), StepState::Running);
-                                });
-                                let call = core.clone();
-                                let target = fp.clone();
-                                let key = fp.clone();
-                                run_core(
-                                    cx,
-                                    core.clone(),
-                                    entity.clone(),
-                                    async move { call.troubleshoot(target).await },
-                                    move |_app, cx, steps| {
-                                        cx.update_default_global::<DiagnoseUi, _>(|ui, _| {
-                                            ui.steps.insert(key, StepState::Done(steps));
-                                        });
-                                    },
-                                );
-                            })
-                            .render(theme),
+                        Button::new(
+                            ElementId::NamedInteger("troubleshoot".into(), index as u64),
+                            if running {
+                                "Checking…"
+                            } else {
+                                "Troubleshoot"
+                            },
+                        )
+                        .small()
+                        .quiet()
+                        .disabled(running)
+                        .on_click(move |_event: &ClickEvent, _window, cx| {
+                            cx.update_default_global::<DiagnoseUi, _>(|ui, _| {
+                                ui.steps.insert(fp.clone(), StepState::Running);
+                            });
+                            let call = core.clone();
+                            let target = fp.clone();
+                            let key = fp.clone();
+                            run_core(
+                                cx,
+                                core.clone(),
+                                entity.clone(),
+                                async move { call.troubleshoot(target).await },
+                                move |_app, cx, steps| {
+                                    cx.update_default_global::<DiagnoseUi, _>(|ui, _| {
+                                        ui.steps.insert(key, StepState::Done(steps));
+                                    });
+                                },
+                            );
+                        })
+                        .render(theme),
                     ),
             );
 
-        if let Some(note) = device_note(state, &device.fingerprint, &device.alias, os, state_now, wakeable, theme, cx) {
+        if let Some(note) = device_note(
+            state,
+            &device.fingerprint,
+            &device.alias,
+            os,
+            state_now,
+            wakeable,
+            theme,
+            cx,
+        ) {
             card = card.child(note);
         }
 
@@ -130,7 +147,9 @@ pub fn render(state: &Entity<AppState>, theme: &Theme, cx: &Context<Shell>) -> A
                         .text_size(px(11.5))
                         .line_height(px(18.))
                         .text_color(theme.muted)
-                        .child(format!("Your cursor goes into {alias} for a moment and comes back.")),
+                        .child(format!(
+                            "Your cursor goes into {alias} for a moment and comes back."
+                        )),
                 );
             }
             Some(StepState::Done(steps)) => {
@@ -219,22 +238,32 @@ fn own_permissions(
         let allowed = state.read(cx).device.info.controllable;
         let fixing = ui.and_then(|ui| ui.fixing) == Some("accessibility");
         let entity = state.clone();
-        let button = Button::new(ElementId::Name("allow-accessibility".into()), if fixing { "Opening…" } else { "Open Accessibility settings" })
-            .quiet()
-            .disabled(fixing)
-            .on_click(move |_event: &ClickEvent, _window, cx| {
-                cx.update_default_global::<DiagnoseUi, _>(|ui, _| ui.fixing = Some("accessibility"));
-                let result = tenkai_core::platform::allow_input();
-                cx.update_default_global::<DiagnoseUi, _>(|ui, _| {
-                    ui.fixing = None;
-                    ui.fix = Some(match &result {
-                        Ok(()) => (true, "Turn Tenkai on in the list, then come back here.".into()),
-                        Err(error) => (false, error.clone()),
-                    });
+        let button = Button::new(
+            ElementId::Name("allow-accessibility".into()),
+            if fixing {
+                "Opening…"
+            } else {
+                "Open Accessibility settings"
+            },
+        )
+        .quiet()
+        .disabled(fixing)
+        .on_click(move |_event: &ClickEvent, _window, cx| {
+            cx.update_default_global::<DiagnoseUi, _>(|ui, _| ui.fixing = Some("accessibility"));
+            let result = tenkai_core::platform::allow_input();
+            cx.update_default_global::<DiagnoseUi, _>(|ui, _| {
+                ui.fixing = None;
+                ui.fix = Some(match &result {
+                    Ok(()) => (
+                        true,
+                        "Turn Tenkai on in the list, then come back here.".into(),
+                    ),
+                    Err(error) => (false, error.clone()),
                 });
-                entity.update(cx, |_, cx| cx.notify());
-            })
-            .render(theme);
+            });
+            entity.update(cx, |_, cx| cx.notify());
+        })
+        .render(theme);
 
         section = section.child(
             div()
@@ -292,31 +321,32 @@ fn own_permissions(
         Some((reason, at)) => format!("Last failed crossing, {}: {reason}", ago(at)),
         None => "No crossing has failed since this Tenkai started.".to_string(),
     };
-    section.child(
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .pt(px(10.))
-            .border_t_1()
-            .border_color(theme.line)
-            .child(
-                div()
-                    .font_family(fonts::DISPLAY)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(13.))
-                    .text_color(theme.fg)
-                    .child("Last crossing"),
-            )
-            .child(
-                div()
-                    .text_size(px(11.5))
-                    .line_height(px(17.))
-                    .text_color(theme.muted)
-                    .child(crossing),
-            ),
-    )
-    .render(theme)
+    section
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .pt(px(10.))
+                .border_t_1()
+                .border_color(theme.line)
+                .child(
+                    div()
+                        .font_family(fonts::DISPLAY)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(13.))
+                        .text_color(theme.fg)
+                        .child("Last crossing"),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .line_height(px(17.))
+                        .text_color(theme.muted)
+                        .child(crossing),
+                ),
+        )
+        .render(theme)
 }
 
 /// Windows: the inbound firewall rule on every profile, which is a one-time UAC prompt.
@@ -439,10 +469,19 @@ fn windows_lock_screen(
     let installed = ui.and_then(|ui| ui.lock.clone());
     let fixing = ui.and_then(|ui| ui.fixing) == Some("lock");
     let (label, detail): (&str, String) = match &installed {
-        Some(Ok(true)) => ("Turn off", "On: a paired device can type on the lock screen.".to_string()),
-        Some(Ok(false)) => ("Turn on", "Off: only this computer's own keyboard can type there.".to_string()),
+        Some(Ok(true)) => (
+            "Turn off",
+            "On: a paired device can type on the lock screen.".to_string(),
+        ),
+        Some(Ok(false)) => (
+            "Turn on",
+            "Off: only this computer's own keyboard can type there.".to_string(),
+        ),
         Some(Err(error)) => ("Turn on", error.clone()),
-        None => ("Turn on", "Status not read yet; press Check above.".to_string()),
+        None => (
+            "Turn on",
+            "Status not read yet; press Check above.".to_string(),
+        ),
     };
     let on = matches!(installed, Some(Ok(true)));
     let entity = state.clone();

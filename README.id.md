@@ -17,7 +17,7 @@ Sumber dan build uji: **https://github.com/haonlabs/tenkai**
 Tenkai berjalan di macOS (Apple Silicon) dan Windows (x64). Unduh build terbaru dari [halaman Releases](https://github.com/haonlabs/tenkai/releases/latest) — tanpa akun GitHub:
 
 - **macOS (Apple Silicon):** `Tenkai_<version>_aarch64.dmg`
-- **Windows (x64):** `Tenkai_<version>_x64-setup.exe` (NSIS) atau `Tenkai_<version>_x64_en-US.msi`
+- **Windows (x64):** `Tenkai_<version>_x64-setup.exe` (NSIS)
 
 Setiap rilis juga menyertakan `SHA256SUMS.txt`.
 
@@ -35,19 +35,19 @@ Juga tersedia: berbagi folder, penerusan suara, pencerminan notifikasi, berbagi 
 
 ## Build dan jalankan
 
-Butuh Node 22+, Rust stable, dan [prasyarat Tauri](https://v2.tauri.app/start/prerequisites/) untuk macOS atau Windows.
+Tenkai adalah aplikasi desktop Rust murni di atas [GPUI](https://github.com/zed-industries/gpui) (framework native di balik Zed): tanpa WebView, tanpa Node, dan tanpa npm. Butuh Rust stable, Xcode command-line tools di macOS, dan MSVC build tools di Windows.
 
 ```sh
-npm ci
-npm run tauri dev        # jalankan aplikasi
-npm run tauri build      # installer/Tenkai.app di src-tauri/target/release/bundle
+cargo run -p tenkai-app                 # jalankan aplikasi
+cargo packager --release -p tenkai-app  # Tenkai.app/.dmg atau .exe NSIS di target/release/bundle
 ```
+
+Pasang packager sekali dengan `cargo install cargo-packager --version 0.11.8 --locked`.
 
 Tes:
 
 ```sh
-npm run build
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo test --workspace
 ```
 
 ## Pembaruan

@@ -12,8 +12,8 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Context, Div, Entity, Window, div, px};
 use tenkai_core::Core;
 
-use super::devices::{Snapshot, heading, palette, section};
 use super::Shell;
+use super::devices::{Snapshot, heading, palette, section};
 use tenkai_app::fonts;
 use tenkai_app::theme::Theme;
 use tenkai_app::ui::{Button, Disclosure, TextInput};
@@ -58,7 +58,11 @@ pub fn render(state: &Entity<AppState>, cx: &mut Context<Shell>) -> gpui::AnyEle
 }
 
 /// Home's "Not showing up?" disclosure.
-pub fn disclosure(state: &Entity<AppState>, cx: &mut Context<Shell>, theme: &Theme) -> gpui::AnyElement {
+pub fn disclosure(
+    state: &Entity<AppState>,
+    cx: &mut Context<Shell>,
+    theme: &Theme,
+) -> gpui::AnyElement {
     let snap = Snapshot::read(state, cx);
     let open = ADD.with(|add| add.borrow().open);
     let input = input(state, cx);
@@ -171,7 +175,10 @@ fn form(
 }
 
 fn ips_text(ips: &[Ipv4Addr]) -> String {
-    ips.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+    ips.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn host_chip(host: IpAddr, index: usize, state: &Entity<AppState>, theme: &Theme) -> Div {
@@ -245,10 +252,7 @@ mod tests {
 
     #[test]
     fn ip_text_joins_addresses() {
-        let ips = vec![
-            Ipv4Addr::new(192, 168, 1, 20),
-            Ipv4Addr::new(10, 0, 0, 4),
-        ];
+        let ips = vec![Ipv4Addr::new(192, 168, 1, 20), Ipv4Addr::new(10, 0, 0, 4)];
         assert_eq!(ips_text(&ips), "192.168.1.20, 10.0.0.4");
     }
 }

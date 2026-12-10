@@ -15,9 +15,9 @@ mod native;
 mod notify;
 mod state;
 mod tray;
+mod updater;
 mod views;
 mod windows;
-mod updater;
 
 use std::{
     cell::RefCell,
@@ -43,7 +43,7 @@ use tenkai_core::{
 };
 
 use host::{GeometryMap, HostLink, HostRequest};
-use state::{spawn_event_drain, AppState, Route};
+use state::{AppState, Route, spawn_event_drain};
 use views::Shell;
 
 actions!(tenkai, [HideMain]);
@@ -81,10 +81,22 @@ fn main() {
             "Tenkai app (GPUI A2) starting on {} {}{}",
             std::env::consts::OS,
             std::env::consts::ARCH,
-            if autostarted { ", with the computer" } else { "" }
+            if autostarted {
+                ", with the computer"
+            } else {
+                ""
+            }
         );
 
-        let settings = Settings::load(&data);
+        let mut settings = Settings::load(&data);
+        // 0.10.0 switch-over: the Tauri build's WebViews are gone, so clear their folders once.
+        if !settings.webview_cleanup_done {
+            for line in tenkai_core::settings::cleanup_webview_leftovers(&data) {
+                tenkai_core::journal!("{line}");
+            }
+            settings.webview_cleanup_done = true;
+            settings.save();
+        }
         let manual_start = settings.manual_start;
         let tls = Arc::new(Tls::new(&Identity::load_or_create(&data)));
         let screens = native::screens();
@@ -471,7 +483,12 @@ async fn handle_host_request(
             // diagnostics reads this back through Host::window_geometry
             geometry.lock().unwrap().insert(
                 label,
-                (band.x as i32, band.y as i32, band.w.max(1.0) as u32, band.h.max(1.0) as u32),
+                (
+                    band.x as i32,
+                    band.y as i32,
+                    band.w.max(1.0) as u32,
+                    band.h.max(1.0) as u32,
+                ),
             );
         }
         HostRequest::SetClickThrough { label, ignore } => {
