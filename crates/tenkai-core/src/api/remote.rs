@@ -48,7 +48,10 @@ pub fn on_service(
             kvm::Service::Notifications => notify::serve(stream).await,
         };
         if let Err(e) = r {
-            journal!("{service:?}: {e}");
+            // A terminal ends when its viewer closes the pane: EOF on the stream is the normal end.
+            if e.kind() != std::io::ErrorKind::UnexpectedEof {
+                journal!("{service:?}: {e}");
+            }
         }
     });
 }

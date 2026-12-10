@@ -279,4 +279,27 @@ mod tests {
             .unwrap();
         server.await.unwrap().unwrap();
     }
+
+    #[tokio::test]
+    async fn a_viewer_that_closes_the_pane_ends_the_session_with_eof() {
+        let (srv, cli) = (
+            Tls::new(&Identity::generate()),
+            Tls::new(&Identity::generate()),
+        );
+        let expect = srv.me.clone();
+        let port = 53401; // 53376-53400 are other tests' ports
+        let addr = ([127, 0, 0, 1], port).into();
+        let mut listener = srv.listen(port).unwrap();
+        let server = tokio::spawn(async move { serve(listener.accept().await.unwrap().0).await });
+        let (mut s, _) = cli.connect(addr, Some(&expect)).await.unwrap();
+        s.write_all(&size_bytes(100, 30)).await.unwrap();
+        // What `shell::close` does: drop the writer task, which finishes the client's send stream.
+        s.shutdown().await.unwrap();
+        let err = timeout(Duration::from_secs(20), server)
+            .await
+            .expect("serve ends after the viewer closes")
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof, "{err}");
+    }
 }
