@@ -142,6 +142,15 @@ fn main() {
         };
         tenkai_app::theme::set_accent(cx, views::rgba_from_hex(look));
         tenkai_app::sound::set_enabled(sound);
+        // QA captures: TENKAI_THEME=light|dark forces one appearance, as GALLERY_MODE does for the kit.
+        if let Ok(mode) = std::env::var("TENKAI_THEME") {
+            let mode = match mode.to_ascii_lowercase().as_str() {
+                "light" => tenkai_app::theme::Mode::Light,
+                "dark" => tenkai_app::theme::Mode::Dark,
+                _ => tenkai_app::theme::Mode::System,
+            };
+            tenkai_app::theme::set_mode(cx, mode);
+        }
 
         spawn_event_drain(cx, app_state.clone(), &core);
         spawn_host_loop(cx, link, app_state.clone(), core.clone());

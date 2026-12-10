@@ -6,6 +6,7 @@
 
 use gpui::prelude::*;
 use gpui::*;
+use tenkai_app::theme;
 
 use crate::state::{AppState, Route};
 
@@ -30,7 +31,6 @@ pub mod update_prompt;
 
 // The palette A1 replaces with `theme.rs` (CSS `--tk-*` tokens). Kept here so the stubs look like
 // the app they stand in for and so no view invents a colour of its own.
-pub const INK: u32 = 0x0f1420;
 pub const SURFACE: u32 = 0x161c2b;
 pub const RAISED: u32 = 0x1d2436;
 pub const TEXT: u32 = 0xe7ebf4;
@@ -76,7 +76,8 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
-        let accent = accent(cx);
+        let theme = theme::for_app(cx);
+        let accent = theme.accent;
         let route = state.route;
         let peers = state.live_peers().len();
         let paired = state.device.paired.len();
@@ -91,8 +92,8 @@ impl Render for Shell {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(INK))
-            .text_color(rgb(TEXT))
+            .bg(theme.ink)
+            .text_color(theme.fg)
             .font_family(".SystemUIFont")
             .on_action(cx.listener(|_this, _: &crate::HideMain, window, _cx| window.remove_window()))
             .child(title_bar::render(&self.state, cx))
@@ -102,7 +103,7 @@ impl Render for Shell {
                     .flex_row()
                     .flex_1()
                     .min_h_0()
-                    .child(sidebar(&self.state, route, accent, peers, paired, cx))
+                    .child(sidebar(&self.state, route, accent, peers, paired, &theme, cx))
                     .child(
                         div()
                             .id("page")
@@ -122,9 +123,9 @@ impl Render for Shell {
                     .items_center()
                     .justify_between()
                     .border_t_1()
-                    .border_color(rgba(BORDER))
+                    .border_color(theme.line)
                     .text_xs()
-                    .text_color(rgb(FAINT))
+                    .text_color(theme.faint)
                     .child(format!("{peers} live · {paired} paired · {screens} screen(s)"))
                     .child(status),
             )
@@ -137,6 +138,7 @@ fn sidebar(
     accent: Rgba,
     peers: usize,
     paired: usize,
+    theme: &theme::Theme,
     cx: &Context<Shell>,
 ) -> Stateful<Div> {
     div()
@@ -150,34 +152,34 @@ fn sidebar(
         .p_3()
         .overflow_y_scroll()
         .border_r_1()
-        .border_color(rgba(BORDER))
-        .bg(rgb(SURFACE))
-        .child(section_label("Nearby"))
-        .child(nav_item(state, Route::Home, route, format!("Home · {peers} live"), accent, cx))
-        .child(nav_item(state, Route::Devices, route, "Devices".into(), accent, cx))
-        .child(nav_item(state, Route::Pairing, route, "Pairing".into(), accent, cx))
-        .child(section_label("This computer"))
-        .child(nav_item(state, Route::Checks, route, "Checks".into(), accent, cx))
-        .child(nav_item(state, Route::Calibrate, route, "Calibrate".into(), accent, cx))
-        .child(nav_item(state, Route::Mark, route, "Marks".into(), accent, cx))
-        .child(nav_item(state, Route::Portal, route, "Portal".into(), accent, cx))
-        .child(section_label("Across the link"))
-        .child(nav_item(state, Route::Transfers, route, "Transfers".into(), accent, cx))
-        .child(nav_item(state, Route::Remote, route, "Remote".into(), accent, cx))
-        .child(nav_item(state, Route::Terminal, route, "Terminal".into(), accent, cx))
-        .child(nav_item(state, Route::ClipHistory, route, "Clip history".into(), accent, cx))
-        .child(nav_item(state, Route::Outbox, route, "Outbox".into(), accent, cx))
-        .child(section_label("This app"))
-        .child(nav_item(state, Route::Sharing, route, "Sharing".into(), accent, cx))
-        .child(nav_item(state, Route::Pointer, route, "Pointer".into(), accent, cx))
-        .child(nav_item(state, Route::About, route, "About".into(), accent, cx))
-        .child(nav_item(state, Route::UpdatePrompt, route, "Update".into(), accent, cx))
+        .border_color(theme.line)
+        .bg(theme.raised)
+        .child(section_label("Nearby", theme))
+        .child(nav_item(state, Route::Home, route, format!("Home · {peers} live"), accent, theme, cx))
+        .child(nav_item(state, Route::Devices, route, "Devices".into(), accent, theme, cx))
+        .child(nav_item(state, Route::Pairing, route, "Pairing".into(), accent, theme, cx))
+        .child(section_label("This computer", theme))
+        .child(nav_item(state, Route::Checks, route, "Checks".into(), accent, theme, cx))
+        .child(nav_item(state, Route::Calibrate, route, "Calibrate".into(), accent, theme, cx))
+        .child(nav_item(state, Route::Mark, route, "Marks".into(), accent, theme, cx))
+        .child(nav_item(state, Route::Portal, route, "Portal".into(), accent, theme, cx))
+        .child(section_label("Across the link", theme))
+        .child(nav_item(state, Route::Transfers, route, "Transfers".into(), accent, theme, cx))
+        .child(nav_item(state, Route::Remote, route, "Remote".into(), accent, theme, cx))
+        .child(nav_item(state, Route::Terminal, route, "Terminal".into(), accent, theme, cx))
+        .child(nav_item(state, Route::ClipHistory, route, "Clip history".into(), accent, theme, cx))
+        .child(nav_item(state, Route::Outbox, route, "Outbox".into(), accent, theme, cx))
+        .child(section_label("This app", theme))
+        .child(nav_item(state, Route::Sharing, route, "Sharing".into(), accent, theme, cx))
+        .child(nav_item(state, Route::Pointer, route, "Pointer".into(), accent, theme, cx))
+        .child(nav_item(state, Route::About, route, "About".into(), accent, theme, cx))
+        .child(nav_item(state, Route::UpdatePrompt, route, "Update".into(), accent, theme, cx))
         .child(div().flex_1())
-        .child(div().text_xs().text_color(rgb(FAINT)).child(format!("{paired} paired · GPUI shell A2")))
+        .child(div().text_xs().text_color(theme.faint).child(format!("{paired} paired · GPUI shell A2")))
 }
 
-fn section_label(text: &'static str) -> Div {
-    div().px_2().pt_3().pb_1().text_xs().text_color(rgb(FAINT)).child(text)
+fn section_label(text: &'static str, theme: &theme::Theme) -> Div {
+    div().px_2().pt_3().pb_1().text_xs().text_color(theme.faint).child(text)
 }
 
 fn nav_item(
@@ -186,6 +188,7 @@ fn nav_item(
     current: Route,
     label: String,
     accent: Rgba,
+    theme: &theme::Theme,
     cx: &Context<Shell>,
 ) -> Stateful<Div> {
     let active = target == current;
@@ -197,8 +200,8 @@ fn nav_item(
         .rounded_md()
         .text_sm()
         .cursor_pointer()
-        .when(active, |d| d.bg(accent.alpha(0.16)).text_color(accent))
-        .when(!active, |d| d.text_color(rgb(MUTED)).hover(|s| s.bg(rgba(0xffffff10)).text_color(rgb(TEXT))))
+        .when(active, |d| d.bg(accent.alpha(0.16)).text_color(theme.accent_text))
+        .when(!active, |d| d.text_color(theme.muted).hover(|s| s.bg(theme.wash(0.06)).text_color(theme.fg)))
         .child(label)
         .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
             entity.update(cx, |state, cx| {
