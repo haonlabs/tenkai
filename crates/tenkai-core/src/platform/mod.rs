@@ -2,6 +2,8 @@
 //! OS abstraction for the Bezel Portal. All coordinates are global physical pixels,
 //! top-left origin of the primary display, in the same space as the monitor list.
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use raw_window_handle::{RawWindowHandle, WindowHandle};
 use serde::{Deserialize, Serialize};
 use std::ffi::c_void;
 use tokio::sync::mpsc::UnboundedSender;
@@ -30,14 +32,58 @@ pub use vdrag_windows::{start as drag_start, start_files as drag_start_files};
 pub trait OverlayWindow {
     /// Click-through on (`ignore`) or off; the window keeps receiving events when off.
     fn set_ignore_cursor_events(&self, ignore: bool) -> Result<(), String>;
-    /// The AppKit `NSWindow` / `NSView` behind the window (macOS).
+    /// The native window as a raw-window-handle 0.6 handle. Hosts with a `HasWindowHandle` implement this
+    /// (Tauri: `WebviewWindow::window_handle()`); the default below serves the A0 spike in
+    /// `crates/tenkai-app`, which still reports its legacy pointers.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn window_handle(&self) -> Result<WindowHandle<'_>, String> {
+        #[cfg(target_os = "macos")]
+        {
+            let view = std::ptr::NonNull::new(self.ns_view()?).ok_or("the window has no NSView")?;
+            // SAFETY: the host owns the view and keeps it alive while the window is up.
+            Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::AppKit(raw_window_handle::AppKitWindowHandle::new(view))) })
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let hwnd = std::num::NonZeroIsize::new(self.hwnd()? as isize).ok_or("the window has no HWND")?;
+            // SAFETY: the host owns the window and keeps it alive while it is up.
+            Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::Win32(raw_window_handle::Win32WindowHandle::new(hwnd))) })
+        }
+    }
+
+    // Legacy host-side pointers, only for hosts that do not speak raw-window-handle yet (A0's
+    // `crates/tenkai-app`). `ponytail:` delete these and the default `window_handle` above once that
+    // spike implements `HasWindowHandle`.
     #[cfg(target_os = "macos")]
-    fn ns_window(&self) -> Result<*mut c_void, String>;
+    fn ns_window(&self) -> Result<*mut c_void, String> {
+        Err("this host reports no NSWindow".into())
+    }
     #[cfg(target_os = "macos")]
-    fn ns_view(&self) -> Result<*mut c_void, String>;
-    /// The Win32 `HWND` behind the window (Windows).
+    fn ns_view(&self) -> Result<*mut c_void, String> {
+        Err("this host reports no NSView".into())
+    }
     #[cfg(target_os = "windows")]
-    fn hwnd(&self) -> Result<*mut c_void, String>;
+    fn hwnd(&self) -> Result<*mut c_void, String> {
+        Err("this host reports no HWND".into())
+    }
+}
+
+/// The AppKit `NSView` behind a raw handle (macOS).
+#[cfg(target_os = "macos")]
+fn ns_view(handle: &WindowHandle<'_>) -> Result<*mut c_void, String> {
+    match handle.as_raw() {
+        RawWindowHandle::AppKit(h) => Ok(h.ns_view.as_ptr()),
+        other => Err(format!("not an AppKit window: {other:?}")),
+    }
+}
+
+/// The Win32 `HWND` behind a raw handle (Windows).
+#[cfg(target_os = "windows")]
+fn hwnd(handle: &WindowHandle<'_>) -> Result<*mut c_void, String> {
+    match handle.as_raw() {
+        RawWindowHandle::Win32(h) => Ok(h.hwnd.get() as *mut c_void),
+        other => Err(format!("not a Win32 window: {other:?}")),
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -622,5 +668,42 @@ mod tests {
         let mut p = Portal { start: 0.0, end: 1.0, ..p };
         assert!(off_corners(&mut p));
         assert!((p.start - c).abs() < 1e-9 && (p.end - (1.0 - c)).abs() < 1e-9);
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+mod handle_tests {
+    use super::*;
+
+    /// A host still on the legacy getters (A0's `NativeWindow`): its pointer must come out as the
+    /// matching raw-window-handle without the platform layer ever seeing a Tauri/GPUI type.
+    struct Legacy(*mut c_void);
+
+    impl OverlayWindow for Legacy {
+        fn set_ignore_cursor_events(&self, _: bool) -> Result<(), String> {
+            Ok(())
+        }
+        #[cfg(target_os = "macos")]
+        fn ns_view(&self) -> Result<*mut c_void, String> {
+            Ok(self.0)
+        }
+        #[cfg(target_os = "windows")]
+        fn hwnd(&self) -> Result<*mut c_void, String> {
+            Ok(self.0)
+        }
+    }
+
+    #[test]
+    fn legacy_getters_are_converted_to_a_raw_handle() {
+        let ptr = std::ptr::NonNull::<c_void>::dangling().as_ptr();
+        let legacy = Legacy(ptr);
+        let handle = legacy.window_handle().expect("a legacy getter still yields a handle");
+        match handle.as_raw() {
+            #[cfg(target_os = "macos")]
+            RawWindowHandle::AppKit(h) => assert_eq!(h.ns_view.as_ptr(), ptr),
+            #[cfg(target_os = "windows")]
+            RawWindowHandle::Win32(h) => assert_eq!(h.hwnd.get() as *mut c_void, ptr),
+            other => panic!("unexpected handle: {other:?}"),
+        }
     }
 }

@@ -1,6 +1,6 @@
 // Modified for Tenkai (2026): rebrand from LOKA, plus the Retina right-edge and slow-trackpad fixes from LOKA PRs #3 and #4 by albarmuzaqi, fine-grained trackpad scroll capture, and pixel-unit smooth scroll injection. Original: LOKA by Aufa Nirsad.
 use super::{Captured, CursorSample, Gesture, Injected, InputEvent, OverlayWindow, SpatialPlatformEngine, Typed};
-use objc2_app_kit::{NSMainMenuWindowLevel, NSWindow, NSWindowCollectionBehavior};
+use objc2_app_kit::{NSMainMenuWindowLevel, NSView, NSWindowCollectionBehavior};
 use std::{
     ffi::c_void,
     ptr::{null, null_mut},
@@ -419,9 +419,11 @@ impl SpatialPlatformEngine for MacEngine {
     }
 
     fn prepare_overlay(&self, window: &dyn OverlayWindow) -> Result<(), String> {
-        let ns = window.ns_window()? as *const NSWindow;
-        // SAFETY: called from the setup hook (main thread); tauri keeps the NSWindow alive.
-        let ns = unsafe { &*ns };
+        let handle = window.window_handle()?;
+        let view = super::ns_view(&handle)? as *const NSView;
+        // SAFETY: called from the setup hook (main thread); the host keeps the view and its window alive.
+        let view = unsafe { &*view };
+        let ns = view.window().ok_or("the overlay has no NSWindow")?;
         ns.setLevel(NSMainMenuWindowLevel + 1);
         ns.setCollectionBehavior(
             NSWindowCollectionBehavior::CanJoinAllSpaces
