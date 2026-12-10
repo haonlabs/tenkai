@@ -28,6 +28,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
                     entity.update(cx, |state, cx| {
                         let look = Look { color, ..state.look };
                         state.set_look(look);
+                        tenkai_app::theme::set_accent(cx, super::rgba_from_hex(color.hex()));
                         cx.notify();
                     });
                 })),

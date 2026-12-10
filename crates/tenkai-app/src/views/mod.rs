@@ -40,14 +40,25 @@ pub const OK: u32 = 0x6ee7a8;
 pub const WARN: u32 = 0xf2b24f;
 pub const BORDER: u32 = 0xffffff14;
 
-/// The accent follows `settings.look`.
-pub fn accent(state: &AppState) -> u32 {
-    hex_color(state.look.color.hex())
+/// The accent comes from the theme global, which the app seeds from `settings.look`.
+pub fn accent(cx: &App) -> Rgba {
+    tenkai_app::theme::accent(cx)
 }
 
 /// `#rrggbb` → `0xrrggbb`.
 pub fn hex_color(hex: &str) -> u32 {
     u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0xffb23e)
+}
+
+/// `#rrggbb` → the `Rgba` the theme and widgets take.
+pub fn rgba_from_hex(hex: &str) -> Rgba {
+    let n = hex_color(hex);
+    Rgba {
+        r: ((n >> 16) & 0xff) as f32 / 255.0,
+        g: ((n >> 8) & 0xff) as f32 / 255.0,
+        b: (n & 0xff) as f32 / 255.0,
+        a: 1.0,
+    }
 }
 
 /// The main window: title bar, sidebar, and whichever page `state.route` names.
@@ -65,7 +76,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
-        let accent = accent(state);
+        let accent = accent(cx);
         let route = state.route;
         let peers = state.live_peers().len();
         let paired = state.device.paired.len();
@@ -123,7 +134,7 @@ impl Render for Shell {
 fn sidebar(
     state: &Entity<AppState>,
     route: Route,
-    accent: u32,
+    accent: Rgba,
     peers: usize,
     paired: usize,
     cx: &Context<Shell>,
@@ -174,7 +185,7 @@ fn nav_item(
     target: Route,
     current: Route,
     label: String,
-    accent: u32,
+    accent: Rgba,
     cx: &Context<Shell>,
 ) -> Stateful<Div> {
     let active = target == current;
@@ -186,7 +197,7 @@ fn nav_item(
         .rounded_md()
         .text_sm()
         .cursor_pointer()
-        .when(active, |d| d.bg(rgb(accent).alpha(0.16)).text_color(rgb(accent)))
+        .when(active, |d| d.bg(accent.alpha(0.16)).text_color(accent))
         .when(!active, |d| d.text_color(rgb(MUTED)).hover(|s| s.bg(rgba(0xffffff10)).text_color(rgb(TEXT))))
         .child(label)
         .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {

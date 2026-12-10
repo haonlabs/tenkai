@@ -131,6 +131,18 @@ fn main() {
 
         let app_state = cx.new(|_| AppState::new(core.clone(), download_dir(), rects));
         STATE.with(|s| s.borrow_mut().replace(app_state.clone()));
+
+        // A1's theme, fonts and click sound: seed them from settings before any window opens.
+        if let Err(e) = tenkai_app::fonts::install(cx) {
+            log::warn!("fonts: {e}");
+        }
+        let (look, sound) = {
+            let state = app_state.read(cx);
+            (state.look.color.hex(), state.sound)
+        };
+        tenkai_app::theme::set_accent(cx, views::rgba_from_hex(look));
+        tenkai_app::sound::set_enabled(sound);
+
         spawn_event_drain(cx, app_state.clone(), &core);
         spawn_host_loop(cx, link, app_state.clone(), core.clone());
 

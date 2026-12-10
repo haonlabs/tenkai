@@ -9,7 +9,7 @@ use crate::state::{AppState, Route};
 
 pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
     let s = state.read(cx);
-    let accent_color = accent(s);
+    let accent_color = accent(cx);
     let peers = s.live_peers();
     let live = peers.len();
     let paired = s.device.paired.len();
@@ -69,7 +69,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
                                 .flex_row()
                                 .items_center()
                                 .gap_2()
-                                .child(div().size_2().rounded_full().bg(rgb(accent_color)))
+                                .child(div().size_2().rounded_full().bg(accent_color))
                                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!("Nearby · {live} live"))),
                         )
                         .child(div().text_xs().text_color(rgb(MUTED)).child(format!("{paired} paired · {screens} screen(s)"))),
@@ -86,7 +86,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn peer_row(peer: &Peer, paired: bool, accent: u32) -> Div {
+fn peer_row(peer: &Peer, paired: bool, accent: gpui::Rgba) -> Div {
     let status = if paired { OK } else { WARN };
     div()
         .flex()
@@ -96,7 +96,7 @@ fn peer_row(peer: &Peer, paired: bool, accent: u32) -> Div {
         .p_3()
         .rounded_lg()
         .bg(rgb(RAISED))
-        .child(div().size_2().rounded_full().bg(rgb(if paired { accent } else { OK })))
+        .child(div().size_2().rounded_full().bg(if paired { accent } else { rgb(OK) }))
         .child(
             div()
                 .flex()

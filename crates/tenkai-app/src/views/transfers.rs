@@ -8,7 +8,7 @@ use crate::state::{AppState, Route, TransferState};
 
 pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
     let s = state.read(cx);
-    let accent_color = accent(s);
+    let accent_color = accent(cx);
 
     let mut rows = div().flex().flex_col().gap_2();
     if s.transfers.is_empty() {
@@ -20,9 +20,9 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
         let (status, color) = match &row.state {
             TransferState::Active if row.total > 0 => (format!("{}%", row.done * 100 / row.total), accent_color),
             TransferState::Active => ("starting".to_string(), accent_color),
-            TransferState::Sent => ("sent".to_string(), OK),
-            TransferState::Saved(path) => (format!("saved to {}", path.display()), OK),
-            TransferState::Failed(error) => (error.clone(), WARN),
+            TransferState::Sent => ("sent".to_string(), rgb(OK)),
+            TransferState::Saved(path) => (format!("saved to {}", path.display()), rgb(OK)),
+            TransferState::Failed(error) => (error.clone(), rgb(WARN)),
         };
         let direction = if row.outgoing { "outgoing" } else { "incoming" };
         rows = rows.child(
@@ -48,7 +48,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
                             row.id, row.done, row.total
                         ))),
                 )
-                .child(div().text_xs().text_color(rgb(color)).child(status)),
+                .child(div().text_xs().text_color(color).child(status)),
         );
     }
 

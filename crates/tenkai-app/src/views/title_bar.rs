@@ -8,7 +8,7 @@ use crate::state::AppState;
 
 pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
     let s = state.read(cx);
-    let accent_color = accent(s);
+    let accent_color = accent(cx);
     let sound = s.sound;
 
     let toggle = state.clone();
@@ -33,7 +33,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
                 .flex_row()
                 .items_center()
                 .gap_3()
-                .child(div().size_2().rounded_full().bg(rgb(accent_color)))
+                .child(div().size_2().rounded_full().bg(accent_color))
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Tenkai"))
                 .child(div().text_xs().text_color(rgb(MUTED)).child("GPUI shell · A2")),
         )
@@ -59,6 +59,8 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
                             toggle.update(cx, |state, cx| {
                                 let next = !state.sound;
                                 state.set_sound(next);
+                                tenkai_app::sound::set_enabled(next);
+                                tenkai_app::sound::tick();
                                 cx.notify();
                             });
                         })),

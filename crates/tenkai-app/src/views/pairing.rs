@@ -11,7 +11,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
     if s.prompts.is_empty() {
         return stub_page(Route::Pairing, "The 6-digit code sheet, badges and notes for both sides of a pairing.", state, cx);
     }
-    let accent_color = accent(s);
+    let accent_color = accent(cx);
     let mut prompts = div().flex().flex_col().gap_2();
     for prompt in &s.prompts {
         prompts = prompts.child(
@@ -37,9 +37,9 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
                         .px_4()
                         .py_2()
                         .rounded_lg()
-                        .bg(rgb(accent_color).alpha(0.18))
+                        .bg(accent_color.alpha(0.18))
                         .text_lg()
-                        .text_color(rgb(accent_color))
+                        .text_color(accent_color)
                         .child(prompt.code.clone()),
                 ),
         );
