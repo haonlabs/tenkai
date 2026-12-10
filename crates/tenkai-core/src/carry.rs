@@ -9,7 +9,7 @@
 use crate::network::transfer::Promised;
 use std::{collections::HashMap, path::PathBuf};
 
-use crate::platform; // the native drag code itself lives in tenkai-core now
+use crate::platform;
 
 #[derive(Debug, PartialEq)]
 pub enum Step {

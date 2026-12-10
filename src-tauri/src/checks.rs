@@ -12,7 +12,6 @@ use crate::{
     platform::{self, Rect, SpatialPlatformEngine},
     portals::place_overlay,
     portal_label,
-    session::free_driven,
     AppState, DRIVING, PORTS,
 };
 use std::{
@@ -20,13 +19,13 @@ use std::{
     net::SocketAddr,
     sync::{
         atomic::Ordering,
-        Arc, Mutex,
+        Arc,
     },
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
+use tenkai_core::{journal, last_crossing, Core, PROBE};
 use tokio::sync::watch;
-use tenkai_core::journal;
 
 #[derive(serde::Serialize)]
 pub struct Probe {
@@ -122,8 +121,8 @@ pub(crate) fn report(app: &AppHandle) -> String {
         let _ = writeln!(r, "Cursor: {:.0}, {:.0}", c.x, c.y);
     }
     let _ = writeln!(r, "Start with computer: {}", yes(!s.settings.manual_start));
-    if let Some((e, at)) = &*LAST_CROSSING.lock().unwrap() {
-        let _ = writeln!(r, "Last crossing error ({} s ago): {e}", at.elapsed().as_secs());
+    if let Some((e, at)) = last_crossing() {
+        let _ = writeln!(r, "Last crossing error ({} s ago): {e}", at.as_secs());
     }
     let _ = write!(r, "Log (UTC):\n{}\n", journal::tail(300));
     r
@@ -212,7 +211,7 @@ pub async fn troubleshoot(app: AppHandle, fingerprint: String) -> Vec<Step> {
             Ok(c) => break 'checks step("Connection", "failed", format!("{} {}", c.kvm.error.unwrap_or_default(), c.hint.unwrap_or_default())),
             Err(e) => break 'checks step("Connection", "failed", e),
         };
-        match free_driven(&app, &state) {
+        match app.state::<Arc<Core>>().inner().free_driven() {
             Some(by) => step("This computer is free", "fixed", format!("it was still being controlled by {by}, which blocks every crossing from here: freed it")),
             None => step("This computer is free", "ok", "not being controlled by another device".into()),
         };
@@ -288,7 +287,7 @@ pub async fn troubleshoot(app: AppHandle, fingerprint: String) -> Vec<Step> {
                 }
             }
             _ => {
-                let e = LAST_CROSSING.lock().unwrap().as_ref().filter(|(_, at)| at.elapsed() <= since.elapsed() + Duration::from_secs(30)).map(|(e, _)| e.clone());
+                let e = last_crossing().filter(|(_, at)| *at <= since.elapsed() + Duration::from_secs(30)).map(|(e, _)| e);
                 step("Crossing", "failed", e.unwrap_or_else(|| format!("the cursor at {alias}'s edge didn't cross: copy the diagnostics (About) and send them")))
             }
         };
@@ -407,24 +406,3 @@ pub fn open_url(app: AppHandle, url: String) -> Result<(), String> {
     let r = std::process::Command::new("open").arg(&url).spawn();
     r.map(drop).map_err(|e| e.to_string())
 }
-
-/// The last crossing that failed and when, for `diagnostics`.
-static LAST_CROSSING: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
-
-/// `troubleshoot`'s live test: while set, the tracker sees the cursor at this point (button up) instead of the real one.
-#[cfg(desktop)]
-pub(crate) static PROBE: Mutex<Option<(f64, f64)>> = Mutex::new(None);
-
-/// The reason a crossing failed, as a notification: the main window showing it is usually hidden.
-/// The same reason again within 30 s stays quiet (the cursor keeps pushing the edge).
-pub(crate) fn crossing_failed(app: &AppHandle, error: String) {
-    use tauri_plugin_notification::NotificationExt;
-    let mut last = LAST_CROSSING.lock().unwrap();
-    if last.as_ref().is_some_and(|(e, at)| *e == error && at.elapsed() < Duration::from_secs(30)) {
-        return;
-    }
-    journal!("couldn't cross: {error}");
-    let _ = app.notification().builder().title("Tenkai couldn't move over").body(&error).show();
-    *last = Some((error, std::time::Instant::now()));
-}
-

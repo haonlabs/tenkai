@@ -1,0 +1,38 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+//! Turns `tenkai_core::Event`s into the `app.emit` names and payloads the React UI already listens to,
+//! so the frontend needs no change until the GPUI app replaces the fan-out.
+
+use tenkai_core::Event;
+use tauri::{AppHandle, Emitter};
+
+/// One task drains Core's channel and fans it out; order is the order Core emitted it in.
+pub(crate) fn spawn(app: AppHandle, core: &tenkai_core::Core) {
+    let Some(mut events) = core.take_events() else { return };
+    tauri::async_runtime::spawn(async move {
+        while let Some(event) = events.recv().await {
+            forward(&app, event);
+        }
+    });
+}
+
+fn forward(app: &AppHandle, event: Event) {
+    match event {
+        Event::Device => drop(app.emit("device", ())),
+        Event::Peer(peer) => drop(app.emit("peer", peer)),
+        Event::Paired => drop(app.emit("paired", ())),
+        Event::KvmStarted { y, device } => {
+            drop(app.emit("kvm", serde_json::json!({ "active": true, "y": y, "device": device })))
+        }
+        Event::KvmEnded { error } => drop(app.emit("kvm", serde_json::json!({ "active": false, "error": error }))),
+        Event::Lock(locked) => drop(app.emit("lock", locked)),
+        Event::PortalEdge { window, edge } => drop(app.emit_to(window, "portal", edge)),
+        Event::Hover { window, y, proximity } => drop(app.emit_to(window, "hover", (y, proximity))),
+        Event::Spatial { window, packet } => drop(app.emit_to(window, "spatial", packet)),
+        Event::Notify { title, body } => {
+            use tauri_plugin_notification::NotificationExt;
+            let _ = app.notification().builder().title(title).body(body).show();
+        }
+        Event::Transfer(e) => drop(app.emit("transfer", e)),
+        Event::Update { done, total } => drop(app.emit("update", serde_json::json!({ "done": done, "total": total }))),
+    }
+}

@@ -4,7 +4,6 @@
 
 use crate::{
     kvm,
-    session::control,
     AppState, DRIVING, MAIN_WINDOW, REAL_QUIT,
 };
 #[cfg(target_os = "windows")]
@@ -158,7 +157,8 @@ pub(crate) fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 if let Some(fp) = id.strip_prefix("control:") {
                     let (app, fp) = (app.clone(), fp.to_string());
                     tauri::async_runtime::spawn(async move {
-                        if let Err(error) = control(app.clone(), fp).await {
+                        let core = app.state::<std::sync::Arc<tenkai_core::Core>>().inner().clone();
+                        if let Err(error) = core.control(fp).await {
                             let _ = app.emit("kvm", serde_json::json!({ "active": false, "error": error }));
                         }
                     });

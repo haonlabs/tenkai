@@ -384,6 +384,14 @@ Sizes: **light** is under 2 hours, **medium** is half a day to a day, **substant
 | C3 | Raw window handles in the platform layer | `platform/{mod,macos,windows,vdrag_*}.rs`, `carry.rs` signatures → `raw-window-handle` 0.6; Tauri passes `window.window_handle()` | C1 | Overlays click-through, file drag out on both OSes | medium | WT, with C2b, C2c, C2d |
 | R0 | Ship 0.9.13 on the extracted core (optional) | `CHANGES.md`, versions | C2*, C3 | Normal release | light | n/a |
 
+#### C2a deviations (as landed)
+
+- `carry.rs` moved into `tenkai-core` in C2a (the table puts it in C2c): the shared state `Core` owns holds a `Carry`, so the type has to live next to it.
+- The event channel is a `tokio::sync::mpsc` channel, not `async_channel`: tokio is already a dependency and the UI needs the same single point to drain.
+- Domains still in `src-tauri` and called from sessions go through a temporary `tenkai_core::Host` trait (windows, tray, pairing prompts, portals, remote services, drags). C2b–C2d and C3 delete those methods as each domain moves into `Core`.
+- `watch_controllable` (this computer's `controllable` flag) moved into `Core` with the receiver, and `PROBE` / `LAST_CROSSING` moved with the tracker; `checks.rs` reads them from `tenkai_core`.
+- Session events (device, kvm, lock, portal edge, hover, spatial, notifications) now flow through `Event`. Peers, pairing prompts, transfers and the updater still `app.emit` from `src-tauri` until C2b–C2d move them onto the same channel.
+
 ### Phase 3: GPUI app, built alongside (not released)
 
 | ID | Piece | Touches / creates | Needs first | Verify | Size | Parallel |

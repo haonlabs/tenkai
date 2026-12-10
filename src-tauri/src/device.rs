@@ -8,20 +8,19 @@ use crate::{
         discovery::{self, DeviceInfo, Peer},
         secure::{self, Tls},
     },
-    platform::{self, Portal, Rect, SpatialPlatformEngine},
+    platform::{self, Portal, Rect},
     portal_label,
     portals::place_overlay,
-    session::free_driven,
     settings::{CursorPrefs, PairedDevice},
     transfers::received_dir,
     tray::refresh_tray,
-    AppState, Shared, BAND,
+    AppState, BAND,
 };
 #[cfg(target_os = "macos")]
 use crate::DRIVING;
 use std::{
     collections::HashMap,
-    net::{IpAddr, SocketAddr},
+    net::IpAddr,
     path::PathBuf,
     sync::{
         atomic::Ordering,
@@ -31,6 +30,7 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tenkai_core::journal;
+use tenkai_core::Core;
 use tokio::sync::watch;
 
 /// A stream to paired device `fingerprint`'s `service` (it must share it). Err = user-readable message.
@@ -44,21 +44,6 @@ pub(crate) async fn open_service(app: &AppHandle, fingerprint: &str, service: kv
 pub(crate) fn explain(app: &AppHandle, fp: &str, e: &std::io::Error) -> String {
     let (alias, os, heard) = app.state::<AppState>().lock().unwrap().who(fp);
     kvm::explain(e, &alias, &os, &kvm::hint(std::env::consts::OS, &os, &alias, heard))
-}
-
-/// Keeps `controllable` in what discovery announces current: a granted input permission can be taken away
-/// while Tenkai runs. `on_change` runs when it flips.
-pub(crate) async fn watch_controllable(engine: Arc<dyn SpatialPlatformEngine>, me: watch::Sender<DeviceInfo>, on_change: impl Fn() + Send) {
-    let mut tick = tokio::time::interval(Duration::from_secs(2));
-    loop {
-        tick.tick().await;
-        let e = engine.clone();
-        let now = tokio::task::spawn_blocking(move || e.can_inject()).await.unwrap_or(false);
-        if me.send_if_modified(|i| std::mem::replace(&mut i.controllable, now) != now) {
-            journal!("controllable: {now}");
-            on_change();
-        }
-    }
 }
 
 /// Wake-on-LAN: the magic packet (6×0xFF, then the MAC 16 times) to every local broadcast address.
@@ -82,31 +67,6 @@ pub async fn wake(state: State<'_, AppState>, fingerprint: String) -> Result<(),
         }
     }
     Ok(())
-}
-
-impl Shared {
-    pub(crate) fn live_peers(&self) -> impl Iterator<Item = &Peer> {
-        self.peers.values().filter(|p| p.seen.elapsed() < discovery::STALE)
-    }
-
-    /// A paired device we know an address for (not only live ones: a few lost heartbeats must not
-    /// lock it out mid-use).
-    pub(crate) fn paired_peer(&self, fp: &str) -> Option<&Peer> {
-        self.peers.get(fp).filter(|_| self.settings.is_paired(fp))
-    }
-
-    pub(crate) fn addr(&self, fp: &str, port: impl Fn(&DeviceInfo) -> u16) -> Option<SocketAddr> {
-        self.paired_peer(fp).map(|p| SocketAddr::new(p.addr, port(&p.info)))
-    }
-
-    /// Name and OS of device `fp` for messages, and whether its announcements still arrive.
-    pub(crate) fn who(&self, fp: &str) -> (String, String, bool) {
-        if let Some(p) = self.peers.get(fp) {
-            return (p.info.alias.clone(), p.info.os.clone(), p.seen.elapsed() < discovery::STALE);
-        }
-        let alias = self.settings.paired.iter().find(|d| d.fingerprint == fp).map_or_else(|| "The other device".into(), |d| d.alias.clone());
-        (alias, String::new(), false)
-    }
 }
 
 #[derive(serde::Serialize)]
@@ -245,7 +205,7 @@ pub(crate) fn spawn_watchdog(app: AppHandle, state: AppState) {
             tick.tick().await;
             if kvm::beat_age() > Duration::from_secs(10) && state.lock().unwrap().session.is_some() {
                 let age = kvm::beat_age().as_secs();
-                if let Some(by) = free_driven(&app, &state) {
+                if let Some(by) = app.state::<Arc<Core>>().inner().free_driven() {
                     journal!("watchdog: cleared the session driven by {by}: its loop hasn't run for {age} s");
                 }
             }

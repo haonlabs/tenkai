@@ -1,10 +1,14 @@
 // Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 #[cfg(desktop)]
 mod audio;
-mod carry;
 #[cfg(desktop)]
 mod checks;
+#[cfg(desktop)]
+mod clip;
 mod device;
+mod events;
+mod host;
+mod notify;
 mod overlay;
 mod pairing;
 mod portals;
@@ -13,23 +17,22 @@ mod session;
 mod transfers;
 mod tray;
 #[cfg(desktop)]
-mod clip;
-mod notify;
-
-// tenkai-core holds the app logic with no Tauri in it. Re-exported at this crate's root so the code
-// still here (lib.rs, carry.rs, clip.rs…) keeps its `crate::kvm` / `crate::platform` paths.
-pub use tenkai_core::{journal, kvm, network, platform, settings};
-#[cfg(desktop)]
 mod share;
 #[cfg(desktop)]
 mod shell;
 #[cfg(desktop)]
 mod update;
 
+// tenkai-core holds the app logic with no Tauri in it. Re-exported at this crate's root so the code
+// still here (lib.rs, transfers.rs, clip.rs…) keeps its `crate::kvm` / `crate::platform` paths.
+pub use tenkai_core::{
+    carry, journal, kvm, network, platform, portal_label, settings, SharedState, BAND, DRIVER_UPS, DRIVING, MAIN_WINDOW, PORTS,
+};
+use tenkai_core::{Core, State};
+
 use crate::{
     device::{alias, spawn_discovery, spawn_watchdog},
-    platform::Portal,
-    session::setup_overlays,
+    host::TauriHost,
     settings::Settings,
     transfers::{paste_recent, receive_outbox, send_args, spawn_transfer_server},
     tray::{set_autostart, setup_tray, show_main},
@@ -43,72 +46,30 @@ use crate::tray::spawn_hang_watchdog;
 // Modules outside the split still call this through `crate::open_service`.
 pub(crate) use crate::device::open_service;
 use network::{
-    discovery::{DeviceInfo, DeviceType, Peer},
+    discovery::{DeviceInfo, DeviceType},
     secure::{Identity, Tls},
-    telemetry, transfer,
+    telemetry,
 };
+use platform::SpatialPlatformEngine;
 use std::{
     collections::HashMap,
-    path::PathBuf,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
 };
 use tauri::{Emitter, Manager};
-use tokio::sync::{oneshot, watch};
+use tokio::sync::watch;
 
-/// While another device drives this one: the band on the edge leading back to it.
-const BAND: &str = "edge-overlay";
-const MAIN_WINDOW: &str = "main";
-
-/// Telemetry, transfer and kvm ports this device listens on.
-const PORTS: (u16, u16, u16) = (telemetry::PORT, transfer::PORT, kvm::PORT);
-
-/// Overlay window of the portal leading to device `fp`.
-fn portal_label(fp: &str) -> String {
-    format!("portal-{}", &fp[..fp.len().min(24)])
-}
-
-struct Shared {
-    settings: Settings,
-    peers: HashMap<String, Peer>,
-    last_y: f32,
-    /// while another device drives this one: its fingerprint and our band on the edge leading back to it
-    session: Option<(String, Portal)>,
-    /// files of an OS drag hovering one of our overlays right now
-    hover: Option<Vec<PathBuf>>,
-    /// the next Drop on an overlay is our own hand-off of a drag to the other device, not a transfer
-    handoff: bool,
-    /// file drags carried across the edge, waiting for their files or the held cursor
-    carry: carry::Carry,
-    /// overlay the carried drag starts from (the one under the cursor)
-    carry_window: String,
-    /// pairing prompts waiting for the user's answer
-    pending: HashMap<u64, oneshot::Sender<bool>>,
-    next_request: u64,
-    /// files that arrived in the last burst, for Ctrl+Alt+V
-    recent: Vec<PathBuf>,
-    /// files handed to Tenkai by Send to / Open With, waiting for the user to pick a device
-    outbox: Vec<PathBuf>,
-}
-
-type AppState = Arc<Mutex<Shared>>;
-
-/// This computer's mouse & keyboard are on another device right now.
-static DRIVING: AtomicBool = AtomicBool::new(false);
+/// The shared state, cloned into every Tauri command as `State<AppState>`; `Core` owns the same `Arc`.
+pub(crate) type AppState = SharedState;
 
 /// The event loop is running its exit pass: the Windows hang watchdog must not mistake shutdown for a hang.
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
 /// A real quit (the tray's Quit, or the updater restarting): the macOS guard must let the exit through
 /// instead of hiding to the tray.
-static REAL_QUIT: AtomicBool = AtomicBool::new(false);
-
-/// Driver left-button-ups injected by a driven session. A file drag's button-down is posted to the main
-/// thread while the up is injected at once by the session task; this lets the closure notice an up that
-/// raced past it and lift the button again instead of leaving it stuck.
-static DRIVER_UPS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static REAL_QUIT: AtomicBool = AtomicBool::new(false);
 
 pub fn run() {
     // before any monitor query: Windows has to be per-monitor-v2 DPI aware for rects and cursor px to agree
@@ -261,7 +222,7 @@ pub fn run() {
                 controllable: true,
                 text: true,
             };
-            let state: AppState = Arc::new(Mutex::new(Shared {
+            let state: AppState = Arc::new(Mutex::new(State {
                 settings,
                 peers: HashMap::new(),
                 last_y: 0.0,
@@ -275,14 +236,20 @@ pub fn run() {
                 recent: Vec::new(),
                 outbox: send_args(&std::env::args().collect::<Vec<_>>()),
             }));
+            let (me_tx, me_rx) = watch::channel(me);
+            let core = Arc::new(Core::new(Arc::new(TauriHost(handle.clone())), state.clone(), me_tx.clone(), tls.clone()));
+            events::spawn(handle.clone(), &core);
+            // the same handles, for the Tauri commands and modules still outside the Core API
+            app.manage(core.clone());
             app.manage(state.clone());
             app.manage(tls.clone());
-            let (me_tx, me_rx) = watch::channel(me);
             app.manage(me_tx);
+            let engine: Arc<dyn SpatialPlatformEngine> = core.engine();
+            app.manage(engine);
 
             spawn_discovery(handle.clone(), state.clone(), me_rx);
             spawn_watchdog(handle.clone(), state.clone());
-            spawn_transfer_server(&handle, state.clone(), tls.clone())?;
+            spawn_transfer_server(&handle, state.clone(), tls)?;
             let h = handle.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = telemetry::listen(PORTS.0, |p| {
@@ -297,7 +264,7 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 platform::keep_running();
-                setup_overlays(app, state.clone(), tls)?;
+                core.start();
                 setup_tray(app)?;
                 #[cfg(target_os = "macos")]
                 install_quit_guard();

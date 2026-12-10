@@ -1,0 +1,38 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+//! Everything the app logic tells the UI, in one channel with no UI toolkit in it.
+//!
+//! The host drains it once and fans it out to its own windows (Tauri's `app.emit` names today, GPUI's
+//! `Entity<AppState>` later). Pieces C2b–C2d add their variants here as those domains move into `Core`.
+
+use crate::{
+    network::{discovery::Peer, telemetry::SpatialPacket, transfer::TransferEvent},
+    platform::Edge,
+};
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// this computer, its permissions or the device map changed (React's `device`)
+    Device,
+    /// a nearby device arrived or changed
+    Peer(Peer),
+    /// a pairing was made or dropped, either way
+    Paired,
+    /// a crossing started
+    KvmStarted { y: f32, device: String },
+    /// the session ended, with why if it failed
+    KvmEnded { error: Option<String> },
+    /// cursor lock on or off (Scroll Lock / F14)
+    Lock(bool),
+    /// overlay `window` draws a portal leaving on `edge`
+    PortalEdge { window: String, edge: Edge },
+    /// the cursor is `proximity` of the way into overlay `window` at `y`
+    Hover { window: String, y: f32, proximity: f32 },
+    /// glow/drop effects for overlay `window`
+    Spatial { window: String, packet: SpatialPacket },
+    /// a native notification the user should see
+    Notify { title: String, body: String },
+    /// file transfer progress or result
+    Transfer(TransferEvent),
+    /// updater download progress
+    Update { done: u64, total: u64 },
+}
