@@ -13,9 +13,10 @@ pub mod platform;
 pub mod settings;
 pub mod state;
 
+pub use api::device::alias;
 pub use api::session::{last_crossing, PROBE};
 pub use event::Event;
-pub use host::{Host, Prompt};
+pub use host::Host;
 pub use state::{portal_label, SharedState, State, BAND, DRIVER_UPS, DRIVING, MAIN_WINDOW, PORTS};
 
 use crate::{
@@ -94,7 +95,7 @@ impl Core {
 mod tests {
     use super::*;
     use crate::{
-        network::discovery::{DeviceType, Peer},
+        network::discovery::DeviceType,
         platform::{Edge, Portal, Rect},
         settings::Settings,
     };
@@ -116,13 +117,6 @@ mod tests {
         fn hide_window(&self, _: &str) {}
         fn show_main(&self) {}
         fn refresh_tray(&self) {}
-        fn ask_pair(&self, _: Peer, _: String) -> Prompt {
-            Box::pin(async { kvm::PairAnswer::NoAnswer })
-        }
-        fn mirror_portal(&self, _: &str, _: Option<Edge>) -> bool {
-            false
-        }
-        fn forget(&self, _: &str) {}
         fn allows_service(&self, _: kvm::Service, _: &str) -> bool {
             false
         }
@@ -132,6 +126,7 @@ mod tests {
             None
         }
         fn hold_drag(&self, _: &str, _: u64) {}
+        fn close_window(&self, _: &str) {}
     }
 
     fn harness() -> (Arc<Core>, tokio::sync::mpsc::UnboundedReceiver<Event>) {

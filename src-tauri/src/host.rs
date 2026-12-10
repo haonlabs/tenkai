@@ -1,16 +1,13 @@
 // Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 //! What `tenkai_core::Core` still needs from Tauri: windows, the tray and the domains not yet moved
-//! (C2b–C2d). Each method is a one-line call into the module that will itself move into Core later.
+//! (C2c–C2d). Each method is a one-line call into the module that will itself move into Core later.
 
 use crate::{
     device::screens,
     kvm,
-    network::{
-        discovery::Peer,
-        secure::Stream,
-    },
+    network::secure::Stream,
     platform::{Edge, Portal, Rect},
-    AppState, MAIN_WINDOW,
+    AppState,
 };
 use std::sync::Arc;
 use tauri::{AppHandle, Manager};
@@ -59,22 +56,6 @@ impl tenkai_core::Host for TauriHost {
         crate::tray::refresh_tray(&self.0)
     }
 
-    fn ask_pair(&self, from: Peer, code: String) -> tenkai_core::Prompt {
-        let app = self.0.clone();
-        Box::pin(async move {
-            let state = state!(app);
-            crate::pairing::ask_user(&app, &state, MAIN_WINDOW, &from, code).await
-        })
-    }
-
-    fn mirror_portal(&self, fp: &str, edge: Option<Edge>) -> bool {
-        crate::portals::mirror_portal(&self.0, fp, edge)
-    }
-
-    fn forget(&self, fp: &str) {
-        crate::pairing::forget(&self.0, fp)
-    }
-
     fn allows_service(&self, service: kvm::Service, fp: &str) -> bool {
         crate::remote::allow_service(&state!(self.0), service, fp)
     }
@@ -96,5 +77,15 @@ impl tenkai_core::Host for TauriHost {
 
     fn hold_drag(&self, label: &str, batch: u64) {
         crate::transfers::hold_drag(&self.0, label, batch)
+    }
+
+    fn close_window(&self, label: &str) {
+        let app = self.0.clone();
+        let label = label.to_string();
+        let _ = self.0.run_on_main_thread(move || {
+            if let Some(w) = app.get_webview_window(&label) {
+                let _ = w.close();
+            }
+        });
     }
 }

@@ -35,4 +35,10 @@ pub enum Event {
     Transfer(TransferEvent),
     /// updater download progress
     Update { done: u64, total: u64 },
+    /// ask this computer's user to pair a nearby device (React's `pair-request`)
+    PairRequest { id: u64, peer: Peer, code: String },
+    /// that prompt was answered or timed out (React's `pair-request-closed`)
+    PairRequestClosed(u64),
+    /// the code both screens show while pairing with `fingerprint` (React's `pair-code`)
+    PairCode { fingerprint: String, code: String },
 }

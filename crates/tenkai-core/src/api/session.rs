@@ -11,7 +11,6 @@ use crate::{
         telemetry::{self, PacketType, PayloadKind, SpatialPacket},
     },
     platform::{self, CursorSample, Edge, Injected, Portal, Rect, SpatialPlatformEngine},
-    settings::PairedDevice,
     state::{portal_label, BAND, DRIVER_UPS, DRIVING, PORTS},
     Core,
 };
@@ -124,31 +123,16 @@ impl Core {
             // or it unpaired: forget it here too
             let c = core.clone();
             let on_place = move |fp: &str, l: kvm::Layout| match l {
-                kvm::Layout::Place(edge) => c.host.mirror_portal(fp, edge.map(Edge::opposite)),
+                kvm::Layout::Place(edge) => c.mirror_portal(fp, edge.map(Edge::opposite)),
                 kvm::Layout::Unpair => {
-                    c.host.forget(fp);
+                    c.forget(fp);
                     true
                 }
             };
             let c = core.clone();
             let ask = move |_: IpAddr, fp: String, code: String| {
                 let core = c.clone();
-                async move {
-                    // the fingerprint is proven by the connection; its address may differ from the one discovery
-                    // heard (several interfaces, VPN, vEthernet), and a peer a few heartbeats stale still counts
-                    let from = core.state.lock().unwrap().peers.get(&fp).cloned();
-                    let Some(from) = from else { return kvm::PairAnswer::Unknown };
-                    // a prompt hidden in the tray would just time out
-                    core.host.show_main();
-                    core.emit(Event::Notify { title: "Tenkai".into(), body: format!("{} wants to pair · open Tenkai to answer", from.info.alias) });
-                    let answer = core.host.ask_pair(from.clone(), code).await;
-                    if answer == kvm::PairAnswer::Accepted {
-                        core.state.lock().unwrap().settings.pair(PairedDevice { fingerprint: fp, alias: from.info.alias.clone() });
-                        core.emit(Event::Paired);
-                        core.host.refresh_tray();
-                    }
-                    answer
-                }
+                async move { core.ask_pair(&fp, code).await }
             };
             let c = core.clone();
             let allow_service = move |service: kvm::Service, fp: &str| c.host.allows_service(service, fp);
@@ -170,7 +154,7 @@ impl Core {
                 };
                 // no way to the driver yet: it goes on the entry edge, editable in the layout
                 if !placed {
-                    c.host.mirror_portal(fp, Some(edge));
+                    c.mirror_portal(fp, Some(edge));
                 }
                 c.host.refresh_tray();
                 c.emit(Event::PortalEdge { window: BAND.into(), edge });
@@ -238,7 +222,7 @@ impl Core {
             core.emit(Event::KvmEnded { error: error.clone() });
             // it unpaired while this one was away (its certificate is pinned, so it really is that device)
             if r.as_ref().err().and_then(|e| e.get_ref()?.downcast_ref::<kvm::Refusal>()) == Some(&kvm::Refusal::NotPaired) {
-                core.host.forget(&fp);
+                core.forget(&fp);
             }
             if let Some(e) = &error {
                 crossing_failed(&core, e.clone());
@@ -249,12 +233,6 @@ impl Core {
             DRIVING.store(false, Ordering::SeqCst);
         });
         Ok(())
-    }
-
-    /// `e` from talking to device `fp`, as a message the user can act on (`kvm::explain`).
-    fn explain(&self, fp: &str, e: &std::io::Error) -> String {
-        let (alias, os, heard) = self.state.lock().unwrap().who(fp);
-        kvm::explain(e, &alias, &os, &kvm::hint(std::env::consts::OS, &os, &alias, heard))
     }
 }
 
