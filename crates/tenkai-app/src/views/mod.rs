@@ -141,6 +141,8 @@ impl Render for Shell {
                     .child(format!("{peers} live · {paired} paired · {screens} screen(s)"))
                     .child(status),
             )
+            // A pairing request covers the whole window, sidebar included, wherever the user is.
+            .when_some(pairing::prompt_modal(&self.state, &theme, cx), |shell, prompt| shell.child(prompt))
     }
 }
 
@@ -244,8 +246,8 @@ fn page(
         Route::Devices => devices::render(state, cx),
         Route::AddHost => add_host::render(state, cx),
         Route::Mark => mark::render(state, theme, cx),
-        Route::Pairing => pairing::render(state, cx),
-        Route::Checks => checks::render(state, cx),
+        Route::Pairing => pairing::render(state, theme, cx),
+        Route::Checks => checks::render(state, theme, cx),
         Route::Calibrate => calibrate::render(state, window, cx),
         Route::Portal => portal::render(state, cx),
         Route::Transfers => transfers::render(state, cx),

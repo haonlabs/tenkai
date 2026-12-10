@@ -25,28 +25,28 @@ use std::{
     time::Duration,
 };
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Probe {
-    ok: bool,
+    pub ok: bool,
     /// round trip
-    ms: Option<u32>,
-    error: Option<String>,
+    pub ms: Option<u32>,
+    pub error: Option<String>,
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Check {
-    kvm: Probe,
-    transfer: Probe,
+    pub kvm: Probe,
+    pub transfer: Probe,
     /// what to do about a failed probe
-    hint: Option<String>,
+    pub hint: Option<String>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Step {
-    title: &'static str,
+    pub title: &'static str,
     /// "ok", "fixed" (was wrong, put right here) or "failed"
-    result: &'static str,
-    detail: String,
+    pub result: &'static str,
+    pub detail: String,
 }
 
 impl Core {

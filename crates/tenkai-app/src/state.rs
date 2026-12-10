@@ -112,12 +112,30 @@ impl Route {
     }
 }
 
+/// Debug builds can open straight on a screen (`TENKAI_ROUTE=pairing|checks`), for screenshots
+/// without a second device to click through the sidebar. Release builds always take the normal route.
+#[cfg(debug_assertions)]
+fn demo_route() -> Option<Route> {
+    match std::env::var("TENKAI_ROUTE").as_deref() {
+        Ok("pairing") => Some(Route::Pairing),
+        Ok("checks") => Some(Route::Checks),
+        _ => None,
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn demo_route() -> Option<Route> {
+    None
+}
+
 /// One pairing prompt waiting for this user's answer (`Event::PairRequest`).
 #[derive(Clone, Debug)]
 pub struct PairPrompt {
     pub id: u64,
     pub alias: String,
     pub os: String,
+    /// the address the request came from, quoted in the sheet
+    pub addr: String,
     pub code: String,
 }
 
@@ -243,7 +261,7 @@ impl AppState {
             device,
             peers: HashMap::new(),
             screens,
-            route,
+            route: demo_route().unwrap_or(route),
             overlays: HashMap::new(),
             prompts: Vec::new(),
             pair_codes: HashMap::new(),
@@ -307,7 +325,7 @@ impl AppState {
             }
             Event::PairRequest { id, peer, code } => {
                 self.prompts.retain(|p| p.id != id);
-                self.prompts.push(PairPrompt { id, alias: peer.info.alias, os: peer.info.os, code });
+                self.prompts.push(PairPrompt { id, alias: peer.info.alias, os: peer.info.os, addr: peer.addr.to_string(), code });
                 self.route = Route::Pairing;
             }
             Event::PairRequestClosed(id) => self.prompts.retain(|p| p.id != id),
@@ -320,6 +338,9 @@ impl AppState {
     /// Refresh everything that lives in `Core`'s shared state rather than in an event payload.
     pub fn sync(&mut self) {
         self.device = self.core.device(self.downloads.clone());
+        // a code that finished pairing is no longer shown as waiting
+        let paired: Vec<String> = self.device.paired.iter().map(|p| p.fingerprint.clone()).collect();
+        self.pair_codes.retain(|fp, _| !paired.contains(fp));
         let s = self.core.state.lock().unwrap();
         self.look = s.settings.look;
         self.sound = s.settings.sound;
