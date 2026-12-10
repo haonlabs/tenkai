@@ -74,7 +74,10 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Screens colour themselves from the window's appearance; the page area behind them has to
+        // follow the same palette (the rest of this shell still carries A2's temporary dark tokens).
+        let page_theme = tenkai_app::theme::current(window, cx);
         let state = self.state.read(cx);
         let accent = accent(cx);
         let route = state.route;
@@ -109,6 +112,8 @@ impl Render for Shell {
                             .flex_1()
                             .min_w_0()
                             .overflow_y_scroll()
+                            .bg(page_theme.ink)
+                            .text_color(page_theme.fg)
                             .p_6()
                             .child(page(route, &self.state, cx)),
                     ),
@@ -209,7 +214,9 @@ fn nav_item(
 }
 
 /// Dispatch one page; adding a `Route` without a view is a compile error here.
-fn page(route: Route, state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
+///
+/// `&mut` so a screen can create a widget entity during its first paint (Home's add-by-IP field).
+fn page(route: Route, state: &Entity<AppState>, cx: &mut Context<Shell>) -> AnyElement {
     match route {
         Route::Home => home::render(state, cx),
         Route::Devices => devices::render(state, cx),

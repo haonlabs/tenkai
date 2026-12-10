@@ -7,12 +7,19 @@
 //! from the Dock hides it to the menu bar (no Dock icon) while discovery and sessions keep running;
 //! Quit in the menu-bar menu is the one exit, and logout/restart/shutdown are never intercepted.
 
+mod autostart;
 mod host;
+mod hotkey;
+mod instance;
 mod native;
 mod notify;
 mod state;
 mod tray;
 mod views;
+// The update prompt (S11) will call this; until then only the debug-only
+// TENKAI_UPDATE hook below does, so a release build would call it dead.
+#[allow(dead_code)]
+mod updater;
 
 use std::{
     cell::RefCell,
@@ -46,7 +53,6 @@ actions!(tenkai, [HideMain]);
 thread_local! {
     static MAIN: RefCell<Option<AnyWindowHandle>> = const { RefCell::new(None) };
     static OVERLAYS: RefCell<HashMap<String, Overlay>> = RefCell::new(HashMap::new());
-    static HOTKEY: RefCell<Option<global_hotkey::GlobalHotKeyManager>> = const { RefCell::new(None) };
 }
 
 /// A live overlay window and the native handle `tenkai_core::platform` needs for it.
@@ -65,25 +71,30 @@ fn main() {
         .with_assets(());
 
     app.on_reopen(open_main_window);
-    app.on_open_urls(|urls| {
-        // Send To / Open With files land here in I2
-        log::info!("open urls: {urls:?}");
-    });
 
-    app.run(|cx| {
-        let data = data_dir();
+    // One Tenkai per computer. A second launch hands its files over and never reaches GPUI;
+    // trying before `run` also means a duplicate launch cannot flash a window.
+    let data = data_dir();
+    let Some(inbox) = instance::claim(&app, &data) else {
+        return;
+    };
+
+    app.run(move |cx| {
         let migration = tenkai_core::settings::migrate_data_dir(&data);
         tenkai_core::journal::init(&data);
         for line in migration {
             tenkai_core::journal!("{line}");
         }
+        let autostarted = std::env::args().any(|a| a == "--autostart");
         tenkai_core::journal!(
-            "Tenkai app (GPUI A2) starting on {} {}",
+            "Tenkai app (GPUI A2) starting on {} {}{}",
             std::env::consts::OS,
-            std::env::consts::ARCH
+            std::env::consts::ARCH,
+            if autostarted { ", with the computer" } else { "" }
         );
 
         let settings = Settings::load(&data);
+        let manual_start = settings.manual_start;
         let tls = Arc::new(Tls::new(&Identity::load_or_create(&data)));
         let screens = native::screens();
         let aspect_ratio = screens
@@ -117,7 +128,7 @@ fn main() {
             pending: HashMap::new(),
             next_request: 0,
             recent: Vec::new(),
-            outbox: Vec::new(),
+            outbox: instance::own_files(),
         }));
         let (me_tx, _me_rx) = tokio::sync::watch::channel(me);
 
@@ -169,11 +180,48 @@ fn main() {
             Err(e) => log::warn!("tray setup failed: {e}"),
         }
         tray::install_quit_guard();
-        if let Err(e) = setup_hotkey() {
+        if let Err(e) = hotkey::install() {
             log::warn!("global-hotkey failed: {e}");
         }
+        autostart::apply(!manual_start);
 
-        // tray and hotkey callbacks arrive on the main run loop; forward them into GPUI from here
+        // tray, hotkey and hand-off events arrive on the main run loop; act on them from here
+        let core = core.clone();
+
+        // U1 only wires the updater to the environment so a local feed can
+        // drive a real update before S11 adds the prompt. Debug builds only:
+        // a release build must not accept update configuration from its
+        // environment. The download is blocking, hence the thread.
+        #[cfg(debug_assertions)]
+        if let Ok(mode) = std::env::var("TENKAI_UPDATE") {
+            std::thread::spawn(move || {
+                let result = match mode.as_str() {
+                    "check" => updater::check().map(|update| {
+                        match update {
+                            Some(update) => eprintln!(
+                                "update available: {} ({})",
+                                update.version,
+                                update.notes.as_deref().unwrap_or("no notes")
+                            ),
+                            None => eprintln!("up to date"),
+                        }
+                        None
+                    }),
+                    "install" => updater::check_and_install(|done, total| {
+                        eprintln!(
+                            "update: {done} bytes{}",
+                            total.map(|t| format!(" / {t}")).unwrap_or_default()
+                        );
+                    }),
+                    other => Err(format!("unknown TENKAI_UPDATE={other}")),
+                };
+                if let Err(e) = result {
+                    eprintln!("update failed: {e}");
+                }
+            });
+        }
+
+        // tray, hotkey and hand-off callbacks arrive on the main run loop; act on them from here
         let loop_state = app_state.clone();
         let loop_core = core.clone();
         cx.spawn(async move |cx| {
@@ -187,6 +235,7 @@ fn main() {
                 let mut quit = false;
                 let mut disconnect = false;
                 let mut control = None;
+                let mut paste = false;
                 while let Ok(event) = muda::MenuEvent::receiver().try_recv() {
                     match tray::action(event.id.as_ref()) {
                         Some(tray::Action::Open) => open = true,
@@ -207,9 +256,16 @@ fn main() {
                         open = true;
                     }
                 }
-                while let Ok(event) = global_hotkey::GlobalHotKeyEvent::receiver().try_recv() {
-                    if event.state == global_hotkey::HotKeyState::Pressed {
+                if hotkey::take_release() {
+                    paste = true;
+                }
+                // a second launch or Finder's Open With: files go to the Outbox; no files just
+                // bring the window back, like reopening the app
+                while let Some(files) = inbox.try_recv() {
+                    if files.is_empty() {
                         open = true;
+                    } else {
+                        core.receive_outbox(files);
                     }
                 }
 
@@ -251,6 +307,10 @@ fn main() {
                     cx.update(|cx| cx.quit());
                     break;
                 }
+                if paste {
+                    log::info!("Ctrl+Alt+V: pasting the files that arrived last");
+                    core.paste_recent();
+                }
                 if open {
                     cx.update(open_main_window);
                 }
@@ -258,7 +318,10 @@ fn main() {
         })
         .detach();
 
-        open_main_window(cx);
+        // started with the computer: stay in the menu bar until the tray or a launch shows us
+        if !autostarted {
+            open_main_window(cx);
+        }
 
         // Screenshot hook (A0 style): `TENKAI_DEMO=tray|tray-light|tray-dark|notify|hidden|close|
         // cycle|dock-quit|quit` exercises one visible state a few seconds after launch, so a capture
@@ -602,15 +665,6 @@ fn sync_visibility_policy(cx: &mut App) {
         #[cfg(target_os = "macos")]
         cx.set_activation_policy(ActivationPolicy::Accessory);
     }
-}
-
-fn setup_hotkey() -> Result<(), String> {
-    use global_hotkey::hotkey::{Code, HotKey, Modifiers};
-    let manager = global_hotkey::GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
-    let hotkey = HotKey::new(Some(Modifiers::ALT | Modifiers::CONTROL), Code::KeyV);
-    manager.register(hotkey).map_err(|e| e.to_string())?;
-    HOTKEY.with(|h| h.borrow_mut().replace(manager));
-    Ok(())
 }
 
 fn home_dir() -> PathBuf {
