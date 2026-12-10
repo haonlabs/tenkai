@@ -51,5 +51,5 @@ windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_UI_HiDp
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSWindow", "NSResponder", "NSPasteboard", "NSFilePromiseProvider", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSView", "NSApplication", "NSImage", "NSGraphicsContext"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSWindow", "NSResponder", "NSPasteboard", "NSFilePromiseProvider", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSView", "NSApplication", "NSImage", "NSGraphicsContext", "NSRunningApplication"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSEnumerator", "NSURL", "NSError", "NSOperation", "NSGeometry", "NSData", "NSDictionary", "NSProcessInfo"] }

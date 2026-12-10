@@ -80,6 +80,10 @@ static DRIVING: AtomicBool = AtomicBool::new(false);
 /// The event loop is running its exit pass: the Windows hang watchdog must not mistake shutdown for a hang.
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
+/// A real quit (the tray's Quit, or the updater restarting): the macOS guard must let the exit through
+/// instead of hiding to the tray.
+static REAL_QUIT: AtomicBool = AtomicBool::new(false);
+
 /// Driver left-button-ups injected by a driven session. A file drag's button-down is posted to the main
 /// thread while the up is injected at once by the session task; this lets the closure notice an up that
 /// raced past it and lift the button again instead of leaving it stuck.
@@ -476,11 +480,63 @@ fn receive_outbox(app: &AppHandle, paths: Vec<PathBuf>) {
 }
 
 fn show_main(app: &AppHandle) {
+    // a menu bar app: opening the window brings its Dock icon back too
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     if let Some(w) = app.get_webview_window(MAIN_WINDOW) {
         #[cfg(desktop)]
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+    }
+}
+
+/// macOS menu bar app: hide every window and drop the Dock icon without ending the process. The tray icon,
+/// networking and any session keep running; `show_main` (tray Open/click, Dock reopen, a second launch)
+/// brings the window and the Dock icon back. Only the tray's Quit really exits.
+#[cfg(target_os = "macos")]
+fn hide_to_tray(app: &AppHandle) {
+    for w in app.webview_windows().values() {
+        let _ = w.hide();
+    }
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+}
+
+/// macOS: Dock's Quit and Cmd+Q send `terminate:` to NSApplication, which tao does not route through
+/// `RunEvent::ExitRequested`. Add the delegate method that cancels that termination and hides to the tray.
+/// The tray's Quit (`app.exit`) and the updater (`app.restart`) still take the run-loop path and really exit.
+#[cfg(target_os = "macos")]
+fn install_quit_guard() {
+    use objc2::runtime::{AnyObject, Imp, Sel};
+
+    /// `-applicationShouldTerminate:`: (self, _cmd, NSApplication*) -> NSApplicationTerminateReply (NSUInteger)
+    unsafe extern "C-unwind" fn should_terminate(_: *mut AnyObject, _: Sel, _: *mut AnyObject) -> usize {
+        use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+        // AppKit calls delegate methods on the main thread.
+        let mtm = unsafe { objc2::MainThreadMarker::new_unchecked() };
+        let ns = NSApplication::sharedApplication(mtm);
+        for window in ns.windows().iter() {
+            window.orderOut(None);
+        }
+        let _ = ns.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+        0 // NSTerminateCancel
+    }
+
+    let Some(mtm) = objc2::MainThreadMarker::new() else { return };
+    let ns = objc2_app_kit::NSApplication::sharedApplication(mtm);
+    let Some(delegate) = ns.delegate() else { return };
+    // SAFETY: `delegate` is a live object; this only reads its class.
+    let class = unsafe { objc2::ffi::object_getClass(objc2::rc::Retained::as_ptr(&delegate).cast()) };
+    let Some(class) = (unsafe { class.as_ref() }) else { return };
+    let sel = objc2::sel!(applicationShouldTerminate:);
+    if class.instance_method(sel).is_some() {
+        return; // already installed
+    }
+    let imp: Imp = unsafe { std::mem::transmute::<unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> usize, Imp>(should_terminate) };
+    // SAFETY: the IMP has exactly the selector's ABI (`Q@:@`: NSUInteger, self, _cmd, id) and lives for the process.
+    let added = unsafe { objc2::ffi::class_addMethod(class as *const _ as *mut _, sel, imp, c"Q@:@".as_ptr()) };
+    if !added.as_bool() {
+        journal!("quit guard: could not install applicationShouldTerminate:");
     }
 }
 
@@ -1214,6 +1270,9 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == MAIN_WINDOW {
                     api.prevent_close();
+                    #[cfg(target_os = "macos")]
+                    hide_to_tray(window.app_handle());
+                    #[cfg(not(target_os = "macos"))]
                     let _ = window.hide();
                 }
             }
@@ -1296,6 +1355,8 @@ pub fn run() {
                 platform::keep_running();
                 setup_overlays(app, state.clone(), tls)?;
                 setup_tray(app)?;
+                #[cfg(target_os = "macos")]
+                install_quit_guard();
                 clip::watch(handle.clone());
                 #[cfg(target_os = "windows")]
                 spawn_hang_watchdog(handle.clone());
@@ -1307,10 +1368,22 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Tenkai");
     app.run(|app, e| {
-        // macOS: files dropped on the Dock icon or opened with Tenkai from Finder
         #[cfg(target_os = "macos")]
-        if let tauri::RunEvent::Opened { urls } = &e {
-            receive_outbox(app, urls.iter().filter_map(|u| u.to_file_path().ok()).collect());
+        match &e {
+            // files dropped on the Dock icon or opened with Tenkai from Finder
+            tauri::RunEvent::Opened { urls } => {
+                receive_outbox(app, urls.iter().filter_map(|u| u.to_file_path().ok()).collect());
+            }
+            // Cmd+Q and the Dock's Quit: stay in the menu bar, like a menu bar app (the tray's Quit sets REAL_QUIT)
+            tauri::RunEvent::ExitRequested { api, code, .. }
+                if !REAL_QUIT.load(Ordering::SeqCst) && *code != Some(tauri::RESTART_EXIT_CODE) =>
+            {
+                api.prevent_exit();
+                hide_to_tray(app);
+            }
+            // the Dock icon was clicked with no window showing, or Tenkai was opened again
+            tauri::RunEvent::Reopen { .. } => show_main(app),
+            _ => {}
         }
         if let tauri::RunEvent::Exit = e {
             QUITTING.store(true, Ordering::SeqCst);
@@ -1610,6 +1683,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
             }
             "quit" => {
                 journal!("quit from the tray");
+                REAL_QUIT.store(true, Ordering::SeqCst);
                 app.exit(0)
             }
             "autostart" => {

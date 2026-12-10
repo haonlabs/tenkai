@@ -38,5 +38,7 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
         )
         .await
         .map_err(|e| e.to_string())?;
+    // a restart must not be mistaken for Cmd+Q and hidden to the tray by the macOS exit guard
+    crate::REAL_QUIT.store(true, std::sync::atomic::Ordering::SeqCst);
     app.restart();
 }
