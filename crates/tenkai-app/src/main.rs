@@ -633,58 +633,54 @@ fn sync_visibility_policy(cx: &mut App) {
     }
 }
 
-fn home_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default()
-}
-
 /// The same folder the Tauri build uses (`app_data_dir`), so pairings and settings carry over.
 fn data_dir() -> PathBuf {
-    #[cfg(target_os = "macos")]
-    {
-        home_dir().join("Library/Application Support/id.haonlabs.tenkai")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_default()
-            .join("id.haonlabs.tenkai")
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        home_dir().join(".local/share/id.haonlabs.tenkai")
-    }
+    // `dirs` reads USERPROFILE on Windows, HOME (or XDG_DATA_HOME) elsewhere, like Tauri did.
+    dirs::data_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("id.haonlabs.tenkai")
 }
 
 fn cache_dir() -> PathBuf {
-    #[cfg(target_os = "macos")]
-    {
-        home_dir().join("Library/Caches/id.haonlabs.tenkai")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_default()
-            .join("id.haonlabs.tenkai")
-            .join("cache")
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        home_dir().join(".cache/id.haonlabs.tenkai")
+    let dir = dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("id.haonlabs.tenkai");
+    if cfg!(target_os = "windows") {
+        dir.join("cache")
+    } else {
+        dir
     }
 }
 
+/// Where received files go when the user hasn't picked a folder: Downloads/Tenkai. `dirs` finds the
+/// shell's known Downloads folder (`FOLDERID_Downloads` on Windows), so files keep the 0.9.12 place.
 fn download_dir() -> PathBuf {
-    home_dir().join("Downloads")
+    dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+        .unwrap_or_else(|| {
+            let data = data_dir();
+            tenkai_core::journal!(
+                "no Downloads folder found; received files go to {}",
+                data.display()
+            );
+            data
+        })
 }
 
 /// The pixel mapping A0 pinned, still the one overlays and KVM space use.
 #[cfg(test)]
 mod tests {
+    use super::{cache_dir, data_dir, download_dir};
     use crate::native;
+
+    #[test]
+    fn folders_for_received_files_are_absolute() {
+        // An empty HOME used to make "Downloads" relative, so files landed in the process cwd.
+        for dir in [download_dir(), data_dir(), cache_dir()] {
+            assert!(dir.is_absolute(), "not absolute: {}", dir.display());
+            assert!(!dir.as_os_str().is_empty());
+        }
+    }
 
     #[test]
     fn logical_to_kvm_physical() {

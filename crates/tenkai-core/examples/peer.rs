@@ -200,6 +200,17 @@ fn main() {
                     return;
                 }
             };
+            let px = |x: usize, y: usize| -> u32 {
+                let i = (y * w + x) * 4;
+                let b = &rgba[i..i + 4];
+                ((b[3] as u32) << 24) | ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32
+            };
+            println!(
+                "IMG_SRC={w}x{h} P0={:#x} P128={:#x} P255={:#x}",
+                px(0, 0),
+                px(128, 128),
+                px(w - 1, h - 1)
+            );
             platform::set_clipboard_image(w, h, rgba);
             let to = addr(&core, &paired, |i| i.transfer_port);
             let Some(to) = to else {
@@ -253,6 +264,58 @@ fn main() {
                 return;
             }
             println!("TEST mirroring on for {secs} s");
+            std::thread::sleep(Duration::from_secs(secs));
+            let _ = rt.block_on(core.set_mirroring(paired.clone(), false));
+            println!("TEST mirroring off");
+        }
+        // mirroring on, then raise a toast on the peer from inside the same run
+        "notify" => {
+            let secs: u64 = rest.first().and_then(|s| s.parse().ok()).unwrap_or(25);
+            if let Err(e) = rt.block_on(core.set_mirroring(paired.clone(), true)) {
+                println!("TEST mirroring failed: {e}");
+                return;
+            }
+            println!("TEST mirroring on for {secs} s");
+            if let Some(path) = rest.get(1) {
+                let script = std::fs::read_to_string(path).unwrap_or_default();
+                let nonce = nonce();
+                let full = format!("{script}\nWrite-Output ('__END_' + '{nonce}')\n");
+                let utf16: Vec<u8> = full.encode_utf16().flat_map(u16::to_le_bytes).collect();
+                let b64 = base64::engine::general_purpose::STANDARD.encode(utf16);
+                let (core2, fp2, marker) = (core.clone(), paired.clone(), format!("__END_{nonce}"));
+                core.handle().spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(4)).await;
+                    let Some((id, mut out)) = shell_open(&core2, &fp2).await else {
+                        return;
+                    };
+                    tenkai_core::shell::write(
+                        id,
+                        format!("powershell -NoProfile -NonInteractive -EncodedCommand {b64}\r"),
+                    );
+                    let (mut seen, mut answered) = (Vec::new(), false);
+                    let _ = tokio::time::timeout(Duration::from_secs(25), async {
+                        while let Some(chunk) = out.recv().await {
+                            if chunk.is_empty() {
+                                break;
+                            }
+                            if !answered && chunk.windows(4).any(|w| w == b"\x1b[6n") {
+                                answered = true;
+                                tenkai_core::shell::write(id, "\x1b[1;1R".into());
+                            }
+                            seen.extend_from_slice(&chunk);
+                            if count(&seen, marker.as_bytes()) > 0 {
+                                break;
+                            }
+                        }
+                    })
+                    .await;
+                    println!(
+                        "NOTIFY SHELL begin\n{}\nNOTIFY SHELL end",
+                        String::from_utf8_lossy(&seen)
+                    );
+                    tenkai_core::shell::close(id);
+                });
+            }
             std::thread::sleep(Duration::from_secs(secs));
             let _ = rt.block_on(core.set_mirroring(paired.clone(), false));
             println!("TEST mirroring off");
