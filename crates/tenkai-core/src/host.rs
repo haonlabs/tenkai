@@ -1,19 +1,12 @@
 // Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
-//! What `Core` still needs from its host UI: windows, the tray, native notifications' neighbours and the
-//! domains not yet moved into `tenkai-core` (pairing prompts, portals, transfers, remote services).
+//! What `Core` still needs from its host UI: windows, the tray and the domains not yet moved into
+//! `tenkai-core` (checks, C2d).
 //!
-//! Every method here is a seam a later piece (C2b–C2d, C3) deletes by moving that domain into `Core`.
+//! Every method here is a seam a later piece (C2d, C3) deletes by moving that domain into `Core`.
 //! The Tauri app implements it today; the GPUI app will implement it later, unchanged.
 
-use crate::{
-    kvm,
-    network::discovery::Peer,
-    platform::{Edge, Portal, Rect},
-};
-use std::{future::Future, path::PathBuf, pin::Pin};
-
-/// A pairing prompt's answer, awaited by the KVM receiver.
-pub type Prompt = Pin<Box<dyn Future<Output = kvm::PairAnswer> + Send>>;
+use crate::platform::{Edge, Portal, Rect};
+use std::path::PathBuf;
 
 pub trait Host: Send + Sync + 'static {
     /// Every monitor of this computer, global physical px (the host knows its own windows/monitors).
@@ -31,13 +24,6 @@ pub trait Host: Send + Sync + 'static {
     /// Pairings or portals changed: the tray's device list follows.
     fn refresh_tray(&self);
 
-    /// Ask this computer's user to pair `from`, showing `code`; resolves with their answer.
-    fn ask_pair(&self, from: Peer, code: String) -> Prompt;
-    /// Put `fp` on `edge` here (`None`: off this computer's screens). `false`: not paired, or no room.
-    fn mirror_portal(&self, fp: &str, edge: Option<Edge>) -> bool;
-    /// Drop `fp`: pairing, portal and its overlay.
-    fn forget(&self, fp: &str);
-
     /// Cache files (clipboard history, transfer staging). Defaults to the OS temp folder.
     fn cache_dir(&self) -> PathBuf {
         std::env::temp_dir()
@@ -50,6 +36,8 @@ pub trait Host: Send + Sync + 'static {
     fn diagnostics(&self) -> String {
         String::new()
     }
+    /// Close window `label` for good (a portal whose device went away).
+    fn close_window(&self, label: &str);
 }
 
 impl<T: Host + ?Sized> Host for std::sync::Arc<T> {
@@ -74,15 +62,6 @@ impl<T: Host + ?Sized> Host for std::sync::Arc<T> {
     fn refresh_tray(&self) {
         (**self).refresh_tray()
     }
-    fn ask_pair(&self, from: Peer, code: String) -> Prompt {
-        (**self).ask_pair(from, code)
-    }
-    fn mirror_portal(&self, fp: &str, edge: Option<Edge>) -> bool {
-        (**self).mirror_portal(fp, edge)
-    }
-    fn forget(&self, fp: &str) {
-        (**self).forget(fp)
-    }
     fn cache_dir(&self) -> PathBuf {
         (**self).cache_dir()
     }
@@ -91,5 +70,8 @@ impl<T: Host + ?Sized> Host for std::sync::Arc<T> {
     }
     fn diagnostics(&self) -> String {
         (**self).diagnostics()
+    }
+    fn close_window(&self, label: &str) {
+        (**self).close_window(label)
     }
 }

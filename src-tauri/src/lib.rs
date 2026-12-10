@@ -22,7 +22,7 @@ pub use tenkai_core::{
 use tenkai_core::{Core, State};
 
 use crate::{
-    device::{alias, spawn_discovery, spawn_watchdog},
+    device::alias,
     host::TauriHost,
     settings::Settings,
     tray::{set_autostart, setup_tray, show_main},
@@ -227,7 +227,7 @@ pub fn run() {
                 recent: Vec::new(),
                 outbox: send_args(&std::env::args().collect::<Vec<_>>()),
             }));
-            let (me_tx, me_rx) = watch::channel(me);
+            let (me_tx, _) = watch::channel(me);
             let core = Arc::new(Core::new(Arc::new(TauriHost(handle.clone())), state.clone(), me_tx.clone(), tls.clone()));
             events::spawn(handle.clone(), &core);
             // the same handles, for the Tauri commands and modules still outside the Core API
@@ -238,8 +238,8 @@ pub fn run() {
             let engine: Arc<dyn SpatialPlatformEngine> = core.engine();
             app.manage(engine);
 
-            spawn_discovery(handle.clone(), state.clone(), me_rx);
-            spawn_watchdog(handle.clone(), state.clone());
+            core.start_discovery();
+            core.start_watchdog();
             core.spawn_transfer_server()?;
             let h = handle.clone();
             tauri::async_runtime::spawn(async move {

@@ -2,7 +2,7 @@
 //! Turns `tenkai_core::Event`s into the `app.emit` names and payloads the React UI already listens to,
 //! so the frontend needs no change until the GPUI app replaces the fan-out.
 
-use tenkai_core::Event;
+use tenkai_core::{Event, MAIN_WINDOW};
 use tauri::{AppHandle, Emitter};
 
 /// One task drains Core's channel and fans it out; order is the order Core emitted it in.
@@ -43,5 +43,8 @@ fn forward(app: &AppHandle, event: Event) {
         Event::MirrorStopped { device, error } => drop(app.emit("mirror", serde_json::json!({ "device": device, "on": false, "error": error }))),
         Event::Drag { window, step } => crate::drag::start(app, &window, step),
         Event::HoldDrag { window, step } => crate::drag::hold(app, &window, step),
+        Event::PairRequest { id, peer, code } => drop(app.emit_to(MAIN_WINDOW, "pair-request", serde_json::json!({ "id": id, "peer": peer, "code": code }))),
+        Event::PairRequestClosed(id) => drop(app.emit_to(MAIN_WINDOW, "pair-request-closed", id)),
+        Event::PairCode { fingerprint, code } => drop(app.emit_to(MAIN_WINDOW, "pair-code", serde_json::json!({ "fingerprint": fingerprint, "code": code }))),
     }
 }

@@ -48,4 +48,10 @@ pub enum Event {
     Drag { window: String, step: Step },
     /// host-internal: hold the carried drag's button on overlay `window`, then start it
     HoldDrag { window: String, step: Step },
+    /// ask this computer's user to pair a nearby device (React's `pair-request`)
+    PairRequest { id: u64, peer: Peer, code: String },
+    /// that prompt was answered or timed out (React's `pair-request-closed`)
+    PairRequestClosed(u64),
+    /// the code both screens show while pairing with `fingerprint` (React's `pair-code`)
+    PairCode { fingerprint: String, code: String },
 }
