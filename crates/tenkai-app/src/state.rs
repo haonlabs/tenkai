@@ -353,9 +353,14 @@ impl AppState {
                 self.remote.mirror_stopped(&device, &error);
                 self.notice(format!("Mirroring to {device} stopped: {error}"))
             }
-            // the overlay windows own these two; the app only records them
-            Event::Drag { window, .. } | Event::HoldDrag { window, .. } => {
+            // a carried drag: hold the button where the cursor came back, or start what arrived after
+            Event::Drag { window, step } => {
                 self.overlay(&window);
+                crate::windows::overlay::carry_out(&window, step);
+            }
+            Event::HoldDrag { window, step } => {
+                self.overlay(&window);
+                crate::windows::overlay::hold_drag(&window, step);
             }
             Event::PairRequest { id, peer, code } => {
                 self.prompts.retain(|p| p.id != id);

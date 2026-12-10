@@ -163,6 +163,65 @@ pub fn set_click_through(_cx: &mut AsyncApp, label: &str, ignore: bool) {
     });
 }
 
+/// The native handle of live overlay `label`, for the drag that starts inside it.
+pub fn native(label: &str) -> Option<NativeWindow> {
+    STORE.with(|store| store.borrow().live.get(label).map(|live| live.native))
+}
+
+/// The cursor came back carrying a drag: catch input on overlay `window`, press there, then start
+/// what `step` carries. The driver's button-up ends it; if that already arrived, lift it again.
+pub fn hold_drag(window: &str, step: tenkai_core::carry::Step) {
+    use std::sync::atomic::Ordering;
+    let Some(native) = native(window) else {
+        tenkai_core::journal!("drag: no overlay {window}");
+        return;
+    };
+    let engine = tenkai_core::platform::engine();
+    let pressed_at = tenkai_core::DRIVER_UPS.load(Ordering::SeqCst);
+    if let Err(e) = engine.set_click_through(&native, false) {
+        tenkai_core::journal!("drag: {e}");
+    }
+    engine.inject(tenkai_core::platform::Injected::Button {
+        button: 1,
+        down: true,
+    });
+    carry_out(window, step);
+    // the driver let go while this down was being set up: its up already ran first
+    if tenkai_core::DRIVER_UPS.load(Ordering::SeqCst) != pressed_at {
+        engine.inject(tenkai_core::platform::Injected::Button {
+            button: 1,
+            down: false,
+        });
+    }
+}
+
+/// Start the native drag `step` carries from overlay `window`.
+pub fn carry_out(window: &str, step: tenkai_core::carry::Step) {
+    use tenkai_core::carry::Step;
+    let Some(native) = native(window) else {
+        tenkai_core::journal!("drag: no overlay {window}");
+        return;
+    };
+    let r = match step {
+        Step::Stream(batch, files) => {
+            tenkai_core::journal!(
+                "drag: streaming batch {batch} ({} files) from {window}",
+                files.len()
+            );
+            tenkai_core::carry::stream_drag(&native, batch, files)
+        }
+        Step::Start(files) => {
+            tenkai_core::journal!("drag: {} complete files from {window}", files.len());
+            tenkai_core::carry::start_files(&native, files)
+        }
+        // `Save` is done beside the transfer server, `Wait` has nothing to show yet
+        Step::Wait | Step::Save(_) => return,
+    };
+    if let Err(e) = r {
+        tenkai_core::journal!("drag: {e}");
+    }
+}
+
 /// Hide overlay `label` for now (the band between sessions); its spec stays, so the next
 /// `place` rebuilds it instead of re-registering it.
 pub fn hide(cx: &mut AsyncApp, label: &str) {
