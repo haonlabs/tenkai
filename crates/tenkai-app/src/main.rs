@@ -7,6 +7,7 @@
 
 mod native;
 mod ui;
+mod updater;
 
 use std::cell::RefCell;
 use std::time::Duration;
@@ -91,6 +92,37 @@ fn main() {
         match setup_hotkey() {
             Ok(()) => note(cx, "global-hotkey Ctrl+Alt+V registered"),
             Err(e) => note(cx, format!("global-hotkey failed: {e}")),
+        }
+
+        // U1 only wires the updater to the environment so a local feed can
+        // drive a real update before S11 adds the prompt. The download is
+        // blocking, hence the thread; the process is replaced on success.
+        if let Ok(mode) = std::env::var("TENKAI_UPDATE") {
+            std::thread::spawn(move || {
+                let result = match mode.as_str() {
+                    "check" => updater::check().map(|update| {
+                        match update {
+                            Some(update) => eprintln!(
+                                "update available: {} ({})",
+                                update.version,
+                                update.notes.as_deref().unwrap_or("no notes")
+                            ),
+                            None => eprintln!("up to date"),
+                        }
+                        None
+                    }),
+                    "install" => updater::check_and_install(|done, total| {
+                        eprintln!(
+                            "update: {done} bytes{}",
+                            total.map(|t| format!(" / {t}")).unwrap_or_default()
+                        );
+                    }),
+                    other => Err(format!("unknown TENKAI_UPDATE={other}")),
+                };
+                if let Err(e) = result {
+                    eprintln!("update failed: {e}");
+                }
+            });
         }
 
         // One main-thread poll loop forwards Cocoa menu/tray/hotkey callbacks

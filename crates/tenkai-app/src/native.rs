@@ -74,9 +74,7 @@ impl NativeWindow {
                 })
             }
             #[cfg(target_os = "windows")]
-            RawWindowHandle::Win32(h) => Ok(Self {
-                hwnd: h.hwnd.get() as isize,
-            }),
+            RawWindowHandle::Win32(h) => Ok(Self { hwnd: h.hwnd.get() }),
             other => Err(format!("unsupported raw window handle: {other:?}")),
         }
     }
