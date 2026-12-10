@@ -64,12 +64,14 @@ pub fn rgba_from_hex(hex: &str) -> Rgba {
 /// The main window: title bar, sidebar, and whichever page `state.route` names.
 pub struct Shell {
     state: Entity<AppState>,
+    terminal: Entity<terminal::TerminalView>,
 }
 
 impl Shell {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        Self { state }
+        let terminal = cx.new(|cx| terminal::TerminalView::new(state.clone(), cx));
+        Self { state, terminal }
     }
 }
 
@@ -110,7 +112,7 @@ impl Render for Shell {
                             .min_w_0()
                             .overflow_y_scroll()
                             .p_6()
-                            .child(page(route, &self.state, cx)),
+                            .child(page(route, &self.state, &self.terminal, cx)),
                     ),
             )
             .child(
@@ -209,7 +211,12 @@ fn nav_item(
 }
 
 /// Dispatch one page; adding a `Route` without a view is a compile error here.
-fn page(route: Route, state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
+fn page(
+    route: Route,
+    state: &Entity<AppState>,
+    terminal: &Entity<terminal::TerminalView>,
+    cx: &Context<Shell>,
+) -> AnyElement {
     match route {
         Route::Home => home::render(state, cx),
         Route::Devices => devices::render(state, cx),
@@ -225,7 +232,7 @@ fn page(route: Route, state: &Entity<AppState>, cx: &Context<Shell>) -> AnyEleme
         Route::Outbox => outbox::render(state, cx),
         Route::ClipHistory => clip_history::render(state, cx),
         Route::Remote => remote::render(state, cx),
-        Route::Terminal => terminal::render(state, cx),
+        Route::Terminal => terminal.clone().into_any_element(),
         Route::About => about::render(state, cx),
         Route::UpdatePrompt => update_prompt::render(state, cx),
     }

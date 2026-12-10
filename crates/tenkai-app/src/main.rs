@@ -143,6 +143,24 @@ fn main() {
         tenkai_app::theme::set_accent(cx, views::rgba_from_hex(look));
         tenkai_app::sound::set_enabled(sound);
 
+        // Capture hooks for the terminal piece: force an appearance and/or land
+        // straight on Terminal with a local PTY. Both are opt-in environment
+        // variables and do nothing in normal use.
+        if let Ok(appearance) = std::env::var("TENKAI_APPEARANCE") {
+            let mode = match appearance.as_str() {
+                "light" => tenkai_app::theme::Mode::Light,
+                "dark" => tenkai_app::theme::Mode::Dark,
+                _ => tenkai_app::theme::Mode::System,
+            };
+            tenkai_app::theme::set_mode(cx, mode);
+        }
+        if std::env::var_os("TENKAI_TERMINAL_DEMO").is_some() {
+            app_state.update(cx, |state, cx| {
+                state.go(state::Route::Terminal);
+                cx.notify();
+            });
+        }
+
         spawn_event_drain(cx, app_state.clone(), &core);
         spawn_host_loop(cx, link, app_state.clone(), core.clone());
 
