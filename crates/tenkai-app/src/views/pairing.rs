@@ -3,7 +3,7 @@
 //! door in `checks.rs`, which shares this file's tiny result cache.
 //!
 //! Behaviour is ported from `src/Pairing.tsx`; the words are Tenkai's own. Every colour comes from
-//! `theme::current`, so the screen follows Aqua and Dark Aqua.
+//! the theme the shell resolves, so the screen follows Aqua and Dark Aqua.
 
 use std::{
     collections::HashMap,
@@ -15,7 +15,7 @@ use std::{
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, BorrowAppContext, ClickEvent, Context, Div, ElementId, Entity, FontWeight,
-    Global, Hsla, Role, Window, div, px, rgba,
+    Global, Hsla, Role, div, px, rgba,
 };
 use tenkai_core::{
     api::checks::{Check, Probe},
@@ -27,7 +27,7 @@ use super::Shell;
 use crate::state::{AppState, PairPrompt, Route};
 use tenkai_app::{
     fonts,
-    theme::{self, Theme},
+    theme::Theme,
     ui::{Badge, Button, Section, Tone},
 };
 
@@ -186,13 +186,12 @@ pub(crate) fn live_peer<'a>(state: &'a AppState, fingerprint: &str) -> Option<&'
 /// backdrop dismiss: the answer is Pair or Not now.
 pub fn prompt_modal(
     state: &Entity<AppState>,
-    window: &mut Window,
+    theme: &Theme,
     cx: &Context<Shell>,
 ) -> Option<AnyElement> {
     let s = state.read(cx);
     let demo = demo_prompt();
     let prompt = s.prompts.first().or(demo.as_ref())?;
-    let theme = theme::current(window, cx);
     let id = prompt.id;
     let core = s.core.clone();
 
@@ -279,7 +278,7 @@ pub fn prompt_modal(
                 .child(
                     Button::new(ElementId::Name(format!("pair-accept-{id}").into()), "Pair")
                         .on_click(move |_event: &ClickEvent, _window, _cx| core.answer_pair(id, true))
-                        .render(&theme),
+                        .render(theme),
                 )
                 .child(
                     Button::new(ElementId::Name(format!("pair-decline-{id}").into()), "Not now")
@@ -288,7 +287,7 @@ pub fn prompt_modal(
                             let core = s.core.clone();
                             move |_event: &ClickEvent, _window, _cx| core.answer_pair(id, false)
                         })
-                        .render(&theme),
+                        .render(theme),
                 ),
         );
 
@@ -353,8 +352,7 @@ fn device_tile(initial: &str, text: gpui::Rgba, ring: gpui::Rgba) -> Div {
 
 /// The Pairing page: incoming requests, requests this computer sent, and each paired device's
 /// connection check.
-pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>) -> AnyElement {
-    let theme = theme::current(window, cx);
+pub fn render(state: &Entity<AppState>, theme: &Theme, cx: &Context<Shell>) -> AnyElement {
     let s = state.read(cx);
     let ui = cx.try_global::<DiagnoseUi>();
 
@@ -419,7 +417,7 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
                             Button::new(ElementId::Name(format!("pair-list-accept-{id}").into()), "Pair")
                                 .small()
                                 .on_click(move |_event: &ClickEvent, _window, _cx| core.answer_pair(id, true))
-                                .render(&theme),
+                                .render(theme),
                         )
                         .child(
                             Button::new(ElementId::Name(format!("pair-list-decline-{id}").into()), "Not now")
@@ -429,7 +427,7 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
                                     let core = s.core.clone();
                                     move |_event: &ClickEvent, _window, _cx| core.answer_pair(id, false)
                                 })
-                                .render(&theme),
+                                .render(theme),
                         ),
                 ),
         );
@@ -544,7 +542,7 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
                                         .text_color(theme.fg)
                                         .child(device.alias.clone()),
                                 )
-                                .children(state_badge(state_now, &theme))
+                                .children(state_badge(state_now, theme))
                                 .child(
                                     div()
                                         .text_size(px(11.5))
@@ -552,7 +550,7 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
                                         .child(if os.is_empty() { "not heard".into() } else { os_label(os).to_string() }),
                                 ),
                         )
-                        .child(check_block(state, &device.fingerprint, index, &theme, cx, ui)),
+                        .child(check_block(state, &device.fingerprint, index, theme, cx, ui)),
                 )
                 .when_some(
                     device_note(
@@ -562,7 +560,7 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
                         os,
                         state_now,
                         wakeable,
-                        &theme,
+                        theme,
                         cx,
                     ),
                     |el, note| el.child(note),
@@ -577,24 +575,24 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
         .min_h_full()
         .bg(theme.ink)
         .text_color(theme.fg)
-        .child(page_heading(&theme))
+        .child(page_heading(theme))
         .child(
             Section::new("Waiting for this user")
                 .subtitle("Answer from the sheet; it closes itself when the other side gives up.")
                 .child(waiting)
-                .render(&theme),
+                .render(theme),
         )
         .child(
             Section::new("Asking someone else")
                 .subtitle("Both screens must show the same six digits before either side accepts.")
                 .child(asking)
-                .render(&theme),
+                .render(theme),
         )
         .child(
             Section::new("Paired devices")
                 .subtitle("Test whether mouse, keyboard and files get through to a device.")
                 .child(paired)
-                .render(&theme),
+                .render(theme),
         )
         .into_any_element()
 }

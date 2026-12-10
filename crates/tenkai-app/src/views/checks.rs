@@ -3,12 +3,11 @@
 //! The per-device "Troubleshoot" is Core's real walk (paired, heard, same protocol, controllable,
 //! connection, cursor lock, portal, a crossing through the portal and back), ported from
 //! `src/Pairing.tsx`. The permissions below are the one-time fixes `src/About.tsx` offered.
-//! Colours come from `theme::current`, so Aqua and Dark Aqua both work.
+//! Colours come from the theme the shell resolves, so Aqua and Dark Aqua both work.
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, BorrowAppContext, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Window,
-    div, px,
+    AnyElement, BorrowAppContext, ClickEvent, Context, Div, ElementId, Entity, FontWeight, div, px,
 };
 use tenkai_core::api::checks::Step;
 
@@ -22,12 +21,11 @@ use super::{
 use crate::state::{AppState, Route};
 use tenkai_app::{
     fonts,
-    theme::{self, Theme},
+    theme::Theme,
     ui::{Button, Section},
 };
 
-pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>) -> AnyElement {
-    let theme = theme::current(window, cx);
+pub fn render(state: &Entity<AppState>, theme: &Theme, cx: &Context<Shell>) -> AnyElement {
     let s = state.read(cx);
     let ui = cx.try_global::<DiagnoseUi>();
 
@@ -85,7 +83,7 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
                                     .text_color(theme.fg)
                                     .child(device.alias.clone()),
                             )
-                            .children(state_badge(state_now, &theme))
+                            .children(state_badge(state_now, theme))
                             .child(
                                 div()
                                     .text_size(px(11.5))
@@ -117,11 +115,11 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
                                     },
                                 );
                             })
-                            .render(&theme),
+                            .render(theme),
                     ),
             );
 
-        if let Some(note) = device_note(state, &device.fingerprint, &device.alias, os, state_now, wakeable, &theme, cx) {
+        if let Some(note) = device_note(state, &device.fingerprint, &device.alias, os, state_now, wakeable, theme, cx) {
             card = card.child(note);
         }
 
@@ -136,7 +134,7 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
                 );
             }
             Some(StepState::Done(steps)) => {
-                card = card.child(steps_list(steps, &theme));
+                card = card.child(steps_list(steps, theme));
             }
             None => {}
         }
@@ -151,14 +149,14 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
         .min_h_full()
         .bg(theme.ink)
         .text_color(theme.fg)
-        .child(page_heading(&theme))
+        .child(page_heading(theme))
         .child(
             Section::new("Paired devices")
                 .subtitle("Every reason the cursor might not cross, then a real crossing through the portal.")
                 .child(devices)
-                .render(&theme),
+                .render(theme),
         )
-        .child(own_permissions(state, &theme, cx, ui))
+        .child(own_permissions(state, theme, cx, ui))
         .into_any_element()
 }
 
