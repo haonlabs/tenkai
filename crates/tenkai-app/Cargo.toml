@@ -1,0 +1,22 @@
+# A0 spike: proves the GPUI-only desktop shell on macOS, checks on Windows.
+[package]
+name = "tenkai-app"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[dependencies]
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["runtime_shaders", "font-kit"] }
+tenkai-core = { path = "../tenkai-core" }
+raw-window-handle = "0.6"
+tray-icon = { version = "0.28", default-features = false }
+muda = { version = "0.22", default-features = false }
+global-hotkey = "0.11"
+image = { version = "0.25", default-features = false, features = ["png"] }
+env_logger = "0.11"
+log = "0.4"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry"] }
