@@ -7707,6 +7707,7 @@ dependencies = [
  "tar",
  "tempfile",
  "tenkai-core",
+ "tokio",
  "tray-icon 0.28.0",
  "unicode-segmentation",
  "ureq",

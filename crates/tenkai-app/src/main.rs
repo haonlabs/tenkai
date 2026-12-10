@@ -1,100 +1,179 @@
-//! Tenkai A0: a go/no-go GPUI skeleton. Pure Rust, no WebView.
+//! Tenkai on GPUI: the app shell with the real Core behind it. Pure Rust, no WebView.
 //!
-//! Run with `cargo run -p tenkai-app`. It is an Accessory app: no Dock icon,
-//! a menu-bar icon instead. Closing the window (red light, Cmd+W, Cmd+Q) only
-//! removes the window; Quit in the menu-bar menu is the one exit. Logout,
-//! restart and shutdown are never intercepted.
+//! A2 scope: build `Core`, implement `Host`, drain Core's `Event` channel into `Entity<AppState>`,
+//! open the main window on the GPUI view stubs. Session receiver, tray contents and the screens
+//! themselves come with their own pieces (S1–S11, I1, T1).
+//!
+//! Run with `cargo run -p tenkai-app`. Accessory app: no Dock icon, a menu-bar icon instead.
+//! Closing the window (red light, Cmd+W, Cmd+Q) only removes the window; Quit in the menu-bar menu
+//! is the one exit, and logout/restart/shutdown are never intercepted.
 
+mod host;
 mod native;
-mod spike;
+mod state;
+mod views;
 // The update prompt (S11) will call this; until then only the debug-only
 // TENKAI_UPDATE hook below does, so a release build would call it dead.
 #[allow(dead_code)]
 mod updater;
 
-use std::cell::RefCell;
-use std::time::Duration;
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use gpui::prelude::*;
 use gpui::*;
 use gpui_platform::application;
+use tenkai_core::{
+    api::device::alias,
+    kvm,
+    network::{
+        discovery::{DeviceInfo, DeviceType},
+        secure::{Identity, Tls},
+    },
+    platform::{Edge, OverlayWindow, Rect},
+    settings::Settings,
+    Core, SharedState, State,
+};
 
-use spike::{MainView, OverlayView, SpikeState};
+use host::{GeometryMap, HostLink, HostRequest};
+use state::{spawn_event_drain, AppState};
+use views::{portal::OverlayView, Shell};
 
-actions!(tenkai, [HideMain, OpenTray, ShowContext]);
+actions!(tenkai, [HideMain]);
 
 thread_local! {
-    static STATE: RefCell<Option<Entity<SpikeState>>> = const { RefCell::new(None) };
+    static MAIN: RefCell<Option<AnyWindowHandle>> = const { RefCell::new(None) };
+    static OVERLAYS: RefCell<HashMap<String, Overlay>> = RefCell::new(HashMap::new());
     static TRAY: RefCell<Option<tray_icon::TrayIcon>> = const { RefCell::new(None) };
     static HOTKEY: RefCell<Option<global_hotkey::GlobalHotKeyManager>> = const { RefCell::new(None) };
-    static CONTEXT_MENU: RefCell<Option<muda::Menu>> = const { RefCell::new(None) };
-    static MAIN_NATIVE: RefCell<Option<native::NativeWindow>> = const { RefCell::new(None) };
 }
 
-fn state() -> Entity<SpikeState> {
-    STATE
-        .with(|s| s.borrow().clone())
-        .expect("SpikeState is created at launch")
-}
-
-pub fn with_context_menu<R>(f: impl FnOnce(&muda::Menu) -> R) -> R {
-    CONTEXT_MENU.with(|m| {
-        let m = m.borrow();
-        f(m.as_ref().expect("context menu is created at launch"))
-    })
-}
-
-fn note(cx: &mut App, text: impl Into<String>) {
-    let state = state();
-    let text = text.into();
-    state.update(cx, |s, cx| {
-        s.last_event = text;
-        cx.notify();
-    });
+/// A live overlay window and the native handle `tenkai_core::platform` needs for it.
+struct Overlay {
+    handle: AnyWindowHandle,
+    native: native::NativeWindow,
 }
 
 fn main() {
     env_logger::init();
 
     let app = application()
-        // macOS headless == ActivationPolicy::Accessory: no Dock icon, no app
-        // menu. The GPUI run loop is still windowed, so windows work.
+        // macOS headless == ActivationPolicy::Accessory: no Dock icon, no app menu.
         .with_windowing(WindowingRequest::Headless)
         .with_quit_mode(QuitMode::Explicit)
         .with_assets(());
 
     app.on_reopen(open_main_window);
     app.on_open_urls(|urls| {
+        // Send To / Open With files land here in I2
         log::info!("open urls: {urls:?}");
     });
 
     app.run(|cx| {
-        let state = cx.new(|_| SpikeState::default());
-        STATE.with(|s| s.borrow_mut().replace(state.clone()));
-        state.update(cx, |s, _| {
-            s.screens = native::screens();
-        });
+        let data = data_dir();
+        let migration = tenkai_core::settings::migrate_data_dir(&data);
+        tenkai_core::journal::init(&data);
+        for line in migration {
+            tenkai_core::journal!("{line}");
+        }
+        tenkai_core::journal!(
+            "Tenkai app (GPUI A2) starting on {} {}",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        );
+
+        let settings = Settings::load(&data);
+        let tls = Arc::new(Tls::new(&Identity::load_or_create(&data)));
+        let screens = native::screens();
+        let aspect_ratio = screens
+            .first()
+            .map(|s| (s.width / s.height) as f32)
+            .unwrap_or(16.0 / 9.0);
+        let me = DeviceInfo {
+            alias: alias(),
+            device_type: DeviceType::Desktop,
+            os: std::env::consts::OS.into(),
+            fingerprint: tls.me.clone(),
+            aspect_ratio,
+            telemetry_port: tenkai_core::PORTS.0,
+            transfer_port: tenkai_core::PORTS.1,
+            kvm_port: tenkai_core::PORTS.2,
+            proto: kvm::PROTOCOL,
+            // See To / Open With carries the address in I2; discovery then lets paired devices wake this one
+            mac: None,
+            controllable: true,
+            text: true,
+        };
+        let shared: SharedState = Arc::new(Mutex::new(State {
+            settings,
+            peers: HashMap::new(),
+            last_y: 0.0,
+            session: None,
+            hover: None,
+            handoff: false,
+            carry: Default::default(),
+            carry_window: tenkai_core::BAND.into(),
+            pending: HashMap::new(),
+            next_request: 0,
+            recent: Vec::new(),
+            outbox: Vec::new(),
+        }));
+        let (me_tx, _me_rx) = tokio::sync::watch::channel(me);
+
+        let (gpui_host, link) = host::new(cache_dir(), download_dir());
+        let core = Arc::new(Core::new(Arc::new(gpui_host), shared, me_tx, tls));
+
+        // The host answers monitors and window geometry from these caches, because Core asks on
+        // background threads. The first fill happens here, on the main thread.
+        let rects: Vec<Rect> = screens.iter().map(|s| s.rect()).collect();
+        *link.screens.lock().unwrap() = rects.clone();
+
+        let app_state = cx.new(|_| AppState::new(core.clone(), download_dir(), rects));
+        STATE.with(|s| s.borrow_mut().replace(app_state.clone()));
+
+        // A1's theme, fonts and click sound: seed them from settings before any window opens.
+        if let Err(e) = tenkai_app::fonts::install(cx) {
+            log::warn!("fonts: {e}");
+        }
+        let (look, sound) = {
+            let state = app_state.read(cx);
+            (state.look.color.hex(), state.sound)
+        };
+        tenkai_app::theme::set_accent(cx, views::rgba_from_hex(look));
+        tenkai_app::sound::set_enabled(sound);
+
+        spawn_event_drain(cx, app_state.clone(), &core);
+        spawn_host_loop(cx, link, app_state.clone(), core.clone());
+
+        // Discovery is what this piece verifies; the session receiver, tracker and overlay boot
+        // land with S6/T1, which own the overlay windows' hidden-until-used lifecycle.
+        core.start_discovery();
+        core.start_watchdog();
+        if let Err(e) = core.spawn_transfer_server() {
+            tenkai_core::journal!("transfer server: {e}");
+            app_state.update(cx, |state, cx| {
+                state.notices.push(format!("transfer server: {e}"));
+                cx.notify();
+            });
+        }
 
         cx.bind_keys([
             KeyBinding::new("cmd-q", HideMain, None),
             KeyBinding::new("cmd-w", HideMain, None),
             KeyBinding::new("ctrl-q", HideMain, None),
-            KeyBinding::new("cmd-shift-t", OpenTray, None),
-            KeyBinding::new("ctrl-shift-t", OpenTray, None),
-            KeyBinding::new("cmd-shift-m", ShowContext, None),
-            KeyBinding::new("ctrl-shift-m", ShowContext, None),
         ]);
 
-        if let Err(e) = setup_context_menu() {
-            note(cx, format!("context menu setup failed: {e}"));
-        }
         match setup_tray() {
-            Ok(rect) => note(cx, format!("tray-icon ready (muda menu); rect {rect:?}")),
-            Err(e) => note(cx, format!("tray setup failed: {e}")),
+            Ok(()) => log::info!("tray-icon + muda menu ready"),
+            Err(e) => log::warn!("tray setup failed: {e}"),
         }
-        match setup_hotkey() {
-            Ok(()) => note(cx, "global-hotkey Ctrl+Alt+V registered"),
-            Err(e) => note(cx, format!("global-hotkey failed: {e}")),
+        if let Err(e) = setup_hotkey() {
+            log::warn!("global-hotkey failed: {e}");
         }
 
         // U1 only wires the updater to the environment so a local feed can
@@ -130,28 +209,19 @@ fn main() {
             });
         }
 
-        // One main-thread poll loop forwards Cocoa menu/tray/hotkey callbacks
-        // into GPUI. tray-icon and muda deliver on the main run loop, so this
-        // avoids touching app state from inside a platform callback.
-        let state_for_poll = state.clone();
+        // tray and hotkey callbacks arrive on the main run loop; forward them into GPUI from here
+
         cx.spawn(async move |cx| {
-            let mut last_hotkey = 0u32;
-            let mut last_frame: Option<String> = None;
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(100))
-                    .await;
+                cx.background_executor().timer(Duration::from_millis(100)).await;
 
                 let mut open = false;
                 let mut quit = false;
-                let mut events = Vec::new();
-
                 while let Ok(event) = muda::MenuEvent::receiver().try_recv() {
-                    let id = event.id.as_ref().to_string();
-                    match id.as_str() {
+                    match event.id.as_ref() {
                         "quit" => quit = true,
                         "open" => open = true,
-                        other => events.push(format!("muda: {other}")),
+                        _ => {}
                     }
                 }
                 while let Ok(event) = tray_icon::TrayIconEvent::receiver().try_recv() {
@@ -166,32 +236,8 @@ fn main() {
                 }
                 while let Ok(event) = global_hotkey::GlobalHotKeyEvent::receiver().try_recv() {
                     if event.state == global_hotkey::HotKeyState::Pressed {
-                        last_hotkey = last_hotkey.wrapping_add(1);
                         open = true;
-                        events.push(format!("global-hotkey Ctrl+Alt+V; press #{last_hotkey}"));
                     }
-                }
-
-                let tray_rect = TRAY.with(|t| t.borrow().as_ref().and_then(|t| t.rect()));
-                let tray_rect = tray_rect.map(|r| format!("{:?}", r.position));
-
-                let changed = !events.is_empty() || last_frame != tray_rect;
-                if changed {
-                    last_frame = tray_rect.clone();
-                    let events = events.clone();
-                    state_for_poll.update(cx, |s, cx| {
-                        s.hotkey_presses = last_hotkey.max(s.hotkey_presses);
-                        if let Some(rect) = tray_rect {
-                            s.tray_rect = rect;
-                        }
-                        if !events.is_empty() {
-                            s.last_event = events.join(" · ");
-                        }
-                        if open {
-                            s.app_hidden_once = true;
-                        }
-                        cx.notify();
-                    });
                 }
 
                 if quit {
@@ -205,205 +251,186 @@ fn main() {
         })
         .detach();
 
-        // Spike-only screenshot hooks: A0_DEMO=tray|context|picker opens one
-        // proof a few seconds after launch, so a capture does not need to fight
-        // the window manager for focus.
-        if let Ok(demo) = std::env::var("A0_DEMO") {
-            cx.spawn(async move |cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(2500))
-                    .await;
-                match demo.as_str() {
-                    "tray" => cx.update(|_cx| open_tray_menu()),
-                    "context" | "drag" | "interactive" => {
-                        // Demo only: an Accessory app's window does not take key
-                        // focus from an automated click, so flip to Regular
-                        // for the interactive capture.
-                        cx.update(|cx| {
-                            cx.set_activation_policy(ActivationPolicy::Regular);
-                            cx.activate(true);
-                            if let Some(handle) = cx
-                                .windows()
-                                .into_iter()
-                                .find(|h| h.root_entity_type_name().contains("MainView"))
-                            {
-                                handle
-                                    .update(cx, |_, window, _| window.activate_window())
-                                    .ok();
-                            }
-                        });
-                        cx.background_executor()
-                            .timer(Duration::from_millis(600))
-                            .await;
-                        if demo == "interactive" {
-                            // activated only: used by the drag-out capture
-                        } else if demo == "context" {
-                            MAIN_NATIVE.with(|main| {
-                                if let Some(main) = main.borrow().as_ref() {
-                                    let shown = with_context_menu(|menu| {
-                                        main.show_context_menu_at(menu, 420.0, 300.0)
-                                    });
-                                    eprintln!("demo context menu returned {shown}");
-                                }
-                            });
-                        } else {
-                            MAIN_NATIVE.with(|main| {
-                                if let Some(main) = main.borrow().as_ref() {
-                                    let file = native::drag_demo_file();
-                                    if let Err(e) = main.start_drag(&file) {
-                                        eprintln!("demo drag failed: {e}");
-                                    }
-                                }
-                            });
-                        }
-                    }
-                    "hide" => {
-                        cx.update(|cx| {
-                            if let Some(handle) = cx
-                                .windows()
-                                .into_iter()
-                                .find(|h| h.root_entity_type_name().contains("MainView"))
-                            {
-                                handle
-                                    .update(cx, |_, window, _| window.remove_window())
-                                    .ok();
-                            }
-                        });
-                    }
-                    "picker" => {
-                        let receiver = cx.update(|cx| {
-                            cx.prompt_for_paths(PathPromptOptions {
-                                files: true,
-                                directories: true,
-                                multiple: true,
-                                prompt: Some("A0 picker (env hook)".into()),
-                            })
-                        });
-                        cx.spawn(async move |_cx| {
-                            let _ = receiver.await;
-                        })
-                        .detach();
-                    }
-                    _ => {}
-                }
-            })
-            .detach();
-        }
-
-        // The overlay is a separate PopUp window; place it after the first
-        // frame so NSScreen geometry is final.
-        cx.spawn(async move |cx| {
-            let screens = native::screens();
-            let target = screens.iter().find(|s| !s.main).or_else(|| screens.first());
-            let (x, y, h) = match target {
-                Some(s) => (s.origin_x + s.width - 230.0, s.origin_y, s.height),
-                None => (1200.0, 0.0, 900.0),
-            };
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(x as f32), px(y as f32)),
-                    size(px(230.), px(h as f32)),
-                ))),
-                titlebar: None,
-                focus: false,
-                show: true,
-                kind: WindowKind::PopUp,
-                is_movable: false,
-                is_resizable: false,
-                is_minimizable: false,
-                window_background: WindowBackgroundAppearance::Transparent,
-                ..Default::default()
-            };
-            let result = cx
-                .open_window(options, |_window, cx| cx.new(|_| OverlayView::new()))
-                .await;
-            match result {
-                Ok(handle) => {
-                    cx.update(|cx| {
-                        handle
-                            .update(cx, |_view, window, cx| {
-                                let native = match native::NativeWindow::from_window(window) {
-                                    Ok(native) => native,
-                                    Err(e) => {
-                                        note(cx, format!("overlay raw handle failed: {e}"));
-                                        return;
-                                    }
-                                };
-                                let engine = tenkai_core::platform::engine();
-                                let prepared = engine.prepare_overlay(&native);
-                                let click_through = native.ignores_mouse_events();
-                                state_update(cx, |s| {
-                                    s.overlay_click_through = click_through;
-                                    s.overlay_handles = native.describe();
-                                    if let Err(e) = prepared {
-                                        s.last_event = format!("prepare_overlay failed: {e}");
-                                    }
-                                });
-                            })
-                            .ok();
-                    });
-                }
-                Err(e) => cx.update(|cx| note(cx, format!("overlay window failed: {e}"))),
-            }
-
-            cx.update(open_main_window);
-        })
-        .detach();
+        open_main_window(cx);
     });
 }
 
-/// Open the tray's own muda menu without needing a visible menu bar. This is
-/// the same `NSStatusBarButton` click the OS performs; it proves the tray menu
-/// works even when another app covers the menu bar.
-pub fn open_tray_menu() {
-    #[cfg(target_os = "macos")]
-    TRAY.with(|tray| {
-        let tray = tray.borrow();
-        let Some(tray) = tray.as_ref() else { return };
-        let Some(item) = tray.ns_status_item() else { return };
-        let item_ptr: *mut objc2::runtime::AnyObject = (&**item as *const _ as *mut std::ffi::c_void).cast();
-        unsafe {
-            let button: *mut objc2::runtime::AnyObject = objc2::msg_send![item_ptr, button];
-            if !button.is_null() {
-                let _: () = objc2::msg_send![button, performClick: std::ptr::null_mut::<objc2::runtime::AnyObject>()];
+/// Core's window requests, handled on the main loop. Everything here owns windows; nothing here
+/// ever runs on a tokio thread.
+fn spawn_host_loop(cx: &mut App, link: HostLink, state: Entity<AppState>, core: Arc<Core>) {
+    cx.spawn(async move |cx| {
+        let mut last_refresh = Instant::now() - Duration::from_secs(5);
+        loop {
+            while let Ok(request) = link.requests.try_recv() {
+                handle_host_request(cx, &link.geometry, request).await;
+            }
+
+            if last_refresh.elapsed() >= Duration::from_secs(2) {
+                last_refresh = Instant::now();
+                let rects: Vec<Rect> = native::screens().iter().map(|s| s.rect()).collect();
+                *link.screens.lock().unwrap() = rects.clone();
+                let peers = core.peers();
+                state.update(cx, |state, cx| {
+                    let changed = state.screens != rects;
+                    state.screens = rects;
+                    let before: Vec<String> = state.live_peers().iter().map(|p| p.info.fingerprint.clone()).collect();
+                    state.refresh_peers(peers);
+                    let after: Vec<String> = state.live_peers().iter().map(|p| p.info.fingerprint.clone()).collect();
+                    if changed || before != after {
+                        cx.notify();
+                    }
+                });
+            }
+
+            cx.background_executor().timer(Duration::from_millis(100)).await;
+        }
+    })
+    .detach();
+}
+
+async fn handle_host_request(
+    cx: &mut AsyncApp,
+    geometry: &Arc<Mutex<GeometryMap>>,
+    request: HostRequest,
+) {
+    match request {
+        HostRequest::OpenOverlay { label, to, edge } => open_overlay(cx, label, to, edge).await,
+        HostRequest::PlaceOverlay { label, portal } => {
+            let band = portal.hit_box();
+            let screens = native::screens();
+            let Some(screen) = screens.iter().find(|s| {
+                let r = s.rect();
+                band.x >= r.x && band.x < r.x + r.w && band.y >= r.y && band.y < r.y + r.h
+            }) else {
+                log::warn!("overlay {label}: its band {:?} is on no screen", band);
+                return;
+            };
+            let (x, y, w, h) = screen.to_logical(band.x, band.y, band.w, band.h);
+            place_overlay(cx, &label, x, y, w, h);
+            // diagnostics reads this back through Host::window_geometry
+            geometry.lock().unwrap().insert(
+                label.clone(),
+                (band.x as i32, band.y as i32, band.w.max(1.0) as u32, band.h.max(1.0) as u32),
+            );
+        }
+        HostRequest::SetClickThrough { label, ignore } => {
+            OVERLAYS.with(|map| {
+                if let Some(overlay) = map.borrow().get(&label)
+                    && let Err(e) = overlay.native.set_ignore_cursor_events(ignore)
+                {
+                    log::warn!("overlay {label} click-through: {e}");
+                }
+            });
+        }
+        HostRequest::HideWindow(label) | HostRequest::CloseWindow(label) => {
+            let overlay = OVERLAYS.with(|map| map.borrow_mut().remove(&label));
+            if let Some(overlay) = overlay {
+                let handle = overlay.handle;
+                let _ = cx.update_window(handle, |_, window, _| window.remove_window());
+                geometry.lock().unwrap().remove(&label);
             }
         }
-    });
-    #[cfg(target_os = "windows")]
-    {
-        // On Windows the menu is attached to the notification-area icon; the
-        // tray-icon crate exposes no programmatic click, so the A0 action is a
-        // no-op there. Clicking the icon opens the same menu.
+        HostRequest::ShowMain => cx.update(open_main_window),
     }
 }
 
-fn state_update(cx: &mut App, f: impl FnOnce(&mut SpikeState)) {
-    let state = state();
-    state.update(cx, |s, cx| {
-        f(s);
-        cx.notify();
-    });
-}
-
-fn open_main_window(cx: &mut App) {
-    let existing = cx
-        .windows()
-        .into_iter()
-        .find(|h| h.root_entity_type_name().contains("MainView"));
-    if let Some(handle) = existing {
-        cx.activate(true);
-        handle
-            .update(cx, |_, window, _| window.activate_window())
-            .ok();
+async fn open_overlay(cx: &mut AsyncApp, label: String, to: Option<String>, edge: Edge) {
+    if OVERLAYS.with(|map| map.borrow().contains_key(&label)) {
         return;
     }
-    state_update(cx, |s| s.app_hidden_once = true);
+    let bounds = default_band(edge);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: None,
+        focus: false,
+        show: true,
+        kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..Default::default()
+    };
+    let shown = label.clone();
+    match cx
+        .open_window(options, move |_window, cx| {
+            let (label, to) = (shown.clone(), to.clone());
+            cx.new(|_| OverlayView::new(label, to, edge))
+        })
+        .await
+    {
+        Ok(handle) => {
+            cx.update(|cx| {
+                let _ = handle.update(cx, |_view, window, _cx| {
+                    let native = native::NativeWindow::from_window(window).unwrap_or_else(|e| {
+                        log::warn!("overlay {label} has no raw handle: {e}");
+                        native::NativeWindow::null()
+                    });
+                    if !native.is_null() {
+                        if let Err(e) = tenkai_core::platform::engine().prepare_overlay(&native) {
+                            log::warn!("overlay {label}: prepare_overlay failed: {e}");
+                        }
+                        // a portal band never eats the user's clicks
+                        let _ = native.set_ignore_cursor_events(true);
+                    }
+                    OVERLAYS.with(|map| {
+                        map.borrow_mut().insert(label.clone(), Overlay { handle: handle.into(), native });
+                    });
+                });
+            });
+        }
+        Err(e) => log::warn!("overlay {label} failed: {e}"),
+    }
+}
 
-    let state = state();
+fn place_overlay(cx: &mut AsyncApp, label: &str, x: f64, y: f64, w: f64, h: f64) {
+    let handle = OVERLAYS.with(|map| map.borrow().get(label).map(|o| o.handle));
+    let Some(handle) = handle else { return };
+    let _ = cx.update_window(handle, |_, window, _cx| {
+        match native::NativeWindow::from_window(window) {
+            Ok(native) => native.set_logical_frame(x, y, w, h),
+            Err(e) => log::warn!("overlay {label} has no raw handle: {e}"),
+        }
+    });
+}
+
+/// Where an overlay starts before Core places it on its portal band: the middle of the edge, not
+/// too wide. Placement then moves it to the real band.
+fn default_band(edge: Edge) -> Bounds<Pixels> {
+    let screens = native::screens();
+    let Some(screen) = screens.first() else {
+        return Bounds::new(point(px(0.), px(0.)), size(px(90.), px(600.)));
+    };
+    let band = 90.0_f32.min(screen.width as f32 / 3.0).max(24.0);
+    let (x, y, w, h) = match edge {
+        Edge::Left => (screen.origin_x, screen.origin_y, band as f64, screen.height),
+        Edge::Right => (screen.origin_x + screen.width - band as f64, screen.origin_y, band as f64, screen.height),
+        Edge::Top => (screen.origin_x, screen.origin_y, screen.width, band as f64),
+        Edge::Bottom => (screen.origin_x, screen.origin_y + screen.height - band as f64, screen.width, band as f64),
+    };
+    Bounds::new(point(px(x as f32), px(y as f32)), size(px(w as f32), px(h as f32)))
+}
+
+/// Open the shell window, or bring the live one back after a hide.
+fn open_main_window(cx: &mut App) {
+    if let Some(handle) = MAIN.with(|m| *m.borrow()) {
+        let live = handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok();
+        if live {
+            cx.activate(true);
+            return;
+        }
+        MAIN.with(|m| m.borrow_mut().take());
+    }
+
+    let state = STATE
+        .with(|s| s.borrow().clone())
+        .expect("AppState is created at launch");
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
             point(px(72.), px(96.)),
-            size(px(940.), px(800.)),
+            size(px(1000.), px(780.)),
         ))),
         titlebar: Some(TitlebarOptions {
             title: Some("Tenkai".into()),
@@ -411,34 +438,21 @@ fn open_main_window(cx: &mut App) {
             traffic_light_position: Some(point(px(16.), px(18.))),
         }),
         window_background: WindowBackgroundAppearance::Transparent,
-        window_min_size: Some(size(px(760.), px(560.))),
+        window_min_size: Some(size(px(820.), px(560.))),
         window_decorations: Some(WindowDecorations::Client),
         ..Default::default()
     };
     cx.spawn(async move |cx| {
-        let opened = cx
-            .open_window(options, move |window, cx| {
-                let native = native::NativeWindow::from_window(window).unwrap_or_else(|e| {
-                    eprintln!("main window has no raw handle: {e}");
-                    native::NativeWindow::null()
-                });
-                MAIN_NATIVE.with(|main| {
-                    *main.borrow_mut() = Some(
-                        native::NativeWindow::from_window(window)
-                            .unwrap_or_else(|_| native::NativeWindow::null()),
-                    );
-                });
-                let bounds = window.bounds();
-                let scale = window.scale_factor();
-                cx.new(|cx| MainView::new(state.clone(), native, bounds, scale, window, cx))
-            })
-            .await;
-        match opened {
+        match cx
+            .open_window(options, move |_window, cx| cx.new(|cx| Shell::new(state, cx)))
+            .await
+        {
             Ok(handle) => {
-                cx.update(|cx| cx.activate(true));
-                handle
-                    .update(cx, |_, window, _| window.activate_window())
-                    .ok();
+                MAIN.with(|m| m.borrow_mut().replace(handle.into()));
+                cx.update(|cx| {
+                    cx.activate(true);
+                    let _ = handle.update(cx, |_, window, _| window.activate_window());
+                });
             }
             Err(e) => eprintln!("main window failed: {e}"),
         }
@@ -446,18 +460,11 @@ fn open_main_window(cx: &mut App) {
     .detach();
 }
 
-fn setup_context_menu() -> Result<(), String> {
-    let menu = muda::Menu::new();
-    menu.append_items(&[
-        &muda::MenuItem::with_id("ctx-copy", "Copy device name", true, None),
-        &muda::MenuItem::with_id("ctx-forget", "Forget device…", true, None),
-    ])
-    .map_err(|e| e.to_string())?;
-    CONTEXT_MENU.with(|m| m.borrow_mut().replace(menu));
-    Ok(())
+thread_local! {
+    static STATE: RefCell<Option<Entity<AppState>>> = const { RefCell::new(None) };
 }
 
-fn setup_tray() -> Result<Option<String>, String> {
+fn setup_tray() -> Result<(), String> {
     let menu = muda::Menu::new();
     menu.append_items(&[
         &muda::MenuItem::with_id("open", "Open Tenkai", true, None),
@@ -466,6 +473,7 @@ fn setup_tray() -> Result<Option<String>, String> {
     ])
     .map_err(|e| e.to_string())?;
 
+    // the same template tray PNG the Tauri build ships
     let image = image::load_from_memory(include_bytes!("../../../src-tauri/icons/tray@2x.png"))
         .map_err(|e| e.to_string())?
         .to_rgba8();
@@ -482,9 +490,8 @@ fn setup_tray() -> Result<Option<String>, String> {
     #[cfg(not(target_os = "macos"))]
     let builder = builder.with_icon(icon);
     let tray = builder.build().map_err(|e| e.to_string())?;
-    let rect = tray.rect().map(|r| format!("{:?}", r.position));
     TRAY.with(|t| t.borrow_mut().replace(tray));
-    Ok(rect)
+    Ok(())
 }
 
 fn setup_hotkey() -> Result<(), String> {
@@ -496,8 +503,46 @@ fn setup_hotkey() -> Result<(), String> {
     Ok(())
 }
 
-/// A cheap check that the pixel mapping used by the docs is the one the code
-/// uses: logical points times the backing scale, with the primary origin.
+fn home_dir() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+}
+
+/// The same folder the Tauri build uses (`app_data_dir`), so pairings and settings carry over.
+fn data_dir() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        home_dir().join("Library/Application Support/id.haonlabs.tenkai")
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join("id.haonlabs.tenkai")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        home_dir().join(".local/share/id.haonlabs.tenkai")
+    }
+}
+
+fn cache_dir() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        home_dir().join("Library/Caches/id.haonlabs.tenkai")
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default().join("id.haonlabs.tenkai").join("cache")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        home_dir().join(".cache/id.haonlabs.tenkai")
+    }
+}
+
+fn download_dir() -> PathBuf {
+    home_dir().join("Downloads")
+}
+
+/// The pixel mapping A0 pinned, still the one overlays and KVM space use.
 #[cfg(test)]
 mod tests {
     use crate::native;
@@ -515,6 +560,7 @@ mod tests {
             main: true,
         };
         assert_eq!(screen.physical(10.0, 20.0), (20.0, 40.0, 3024.0, 1964.0));
+        assert_eq!(screen.to_logical(20.0, 40.0, 100.0, 200.0), (10.0, 20.0, 50.0, 100.0));
 
         let second = native::ScreenInfo {
             origin_x: 1512.0,
@@ -523,5 +569,6 @@ mod tests {
             ..screen
         };
         assert_eq!(second.physical(0.0, 0.0), (1512.0, 0.0, 1512.0, 982.0));
+        assert_eq!(second.to_logical(1512.0, 0.0, 100.0, 100.0), (1512.0, 0.0, 100.0, 100.0));
     }
 }

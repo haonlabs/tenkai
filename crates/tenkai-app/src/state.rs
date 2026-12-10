@@ -1,0 +1,507 @@
+//! The one place the UI state lives: Core's `Event` channel is drained here into
+//! `Entity<AppState>`, and every view observes that entity.
+//!
+//! Rule: views never poll Core. They read this snapshot and call a Core method for actions;
+//! Core tells them what changed through [`AppState::apply`].
+
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
+
+use gpui::{App, Entity};
+use tenkai_core::{
+    api::device::Device,
+    network::{
+        discovery::{Peer, STALE},
+        transfer::TransferEvent,
+    },
+    platform::{Edge, Rect},
+    settings::{Look, Motion},
+    Core, Event,
+};
+
+/// The main window's page. One variant per screen in the plan, so a missing view is a compile error.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Route {
+    #[default]
+    Home,
+    Devices,
+    AddHost,
+    Mark,
+    Pairing,
+    Checks,
+    Calibrate,
+    Portal,
+    Transfers,
+    Sharing,
+    Pointer,
+    Outbox,
+    ClipHistory,
+    Remote,
+    Terminal,
+    About,
+    UpdatePrompt,
+}
+
+impl Route {
+    #[cfg(test)]
+    pub const ALL: [Route; 17] = [
+        Route::Home,
+        Route::Devices,
+        Route::AddHost,
+        Route::Mark,
+        Route::Pairing,
+        Route::Checks,
+        Route::Calibrate,
+        Route::Portal,
+        Route::Transfers,
+        Route::Sharing,
+        Route::Pointer,
+        Route::Outbox,
+        Route::ClipHistory,
+        Route::Remote,
+        Route::Terminal,
+        Route::About,
+        Route::UpdatePrompt,
+    ];
+
+    /// The screen's name in the sidebar and as a page title.
+    pub fn title(self) -> &'static str {
+        match self {
+            Route::Home => "Home",
+            Route::Devices => "Devices",
+            Route::AddHost => "Add by IP",
+            Route::Mark => "Marks",
+            Route::Pairing => "Pairing",
+            Route::Checks => "Checks",
+            Route::Calibrate => "Calibrate",
+            Route::Portal => "Portal",
+            Route::Transfers => "Transfers",
+            Route::Sharing => "Sharing",
+            Route::Pointer => "Pointer",
+            Route::Outbox => "Outbox",
+            Route::ClipHistory => "Clip history",
+            Route::Remote => "Remote",
+            Route::Terminal => "Terminal",
+            Route::About => "About",
+            Route::UpdatePrompt => "Update",
+        }
+    }
+
+    /// The piece that fills this stub in.
+    pub fn piece(self) -> &'static str {
+        match self {
+            Route::Home => "S2",
+            Route::Devices => "S2",
+            Route::AddHost => "S2",
+            Route::Mark => "S3",
+            Route::Pairing => "S4",
+            Route::Checks => "S4",
+            Route::Calibrate => "S5",
+            Route::Portal => "S6",
+            Route::Transfers => "S7",
+            Route::Sharing | Route::Pointer => "S8",
+            Route::Outbox | Route::ClipHistory => "S9",
+            Route::Remote => "S10",
+            Route::Terminal => "T1",
+            Route::About | Route::UpdatePrompt => "S11",
+        }
+    }
+}
+
+/// One pairing prompt waiting for this user's answer (`Event::PairRequest`).
+#[derive(Clone, Debug)]
+pub struct PairPrompt {
+    pub id: u64,
+    pub alias: String,
+    pub os: String,
+    pub code: String,
+}
+
+/// What the overlay windows have been told, per window label. S6 renders from this.
+#[derive(Clone, Debug, Default)]
+pub struct OverlayState {
+    pub edge: Option<Edge>,
+    pub hover: Option<(f32, f32)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TransferState {
+    Active,
+    Sent,
+    Saved(PathBuf),
+    Failed(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct TransferRow {
+    pub id: u64,
+    pub outgoing: bool,
+    pub name: String,
+    pub done: u64,
+    pub total: u64,
+    pub state: TransferState,
+}
+
+/// A crossing in progress, for the title bar and Home.
+#[derive(Clone, Debug)]
+pub struct Kvm {
+    pub y: f32,
+    pub device: String,
+}
+
+pub struct AppState {
+    /// actions call Core through this; the snapshot below is only for rendering
+    pub core: Arc<Core>,
+    /// where received files go, quoted in views and passed to `Core::device`
+    pub downloads: PathBuf,
+    /// this computer, its pairings, portals, sharing and cursor prefs
+    pub device: Device,
+    pub peers: HashMap<String, Peer>,
+    pub screens: Vec<Rect>,
+    pub route: Route,
+    pub overlays: HashMap<String, OverlayState>,
+    pub prompts: Vec<PairPrompt>,
+    pub pair_codes: HashMap<String, String>,
+    pub transfers: Vec<TransferRow>,
+    pub kvm: Option<Kvm>,
+    pub locked: bool,
+    pub notices: Vec<String>,
+    pub update: Option<(u64, u64)>,
+    /// bumped on every clipboard-history event; S9 refetches when it changes
+    pub clip_revision: u64,
+    /// files handed to Tenkai, waiting for a device
+    pub outbox: Vec<PathBuf>,
+    pub look: Look,
+    pub sound: bool,
+}
+
+impl AppState {
+    pub fn new(core: Arc<Core>, downloads: PathBuf, screens: Vec<Rect>) -> Self {
+        let device = core.device(downloads.clone());
+        let (look, sound, outbox) = {
+            let s = core.state.lock().unwrap();
+            (s.settings.look, s.settings.sound, s.outbox.clone())
+        };
+        Self {
+            core,
+            downloads,
+            device,
+            peers: HashMap::new(),
+            screens,
+            route: Route::Home,
+            overlays: HashMap::new(),
+            prompts: Vec::new(),
+            pair_codes: HashMap::new(),
+            transfers: Vec::new(),
+            kvm: None,
+            locked: false,
+            notices: Vec::new(),
+            update: None,
+            clip_revision: 0,
+            outbox,
+            look,
+            sound,
+        }
+    }
+
+    /// One Core event, applied. The caller notifies the views once per batch.
+    pub fn apply(&mut self, event: Event) {
+        match event {
+            // pairings, portals, sharing, hosts and the outbox are all in `Core::device`
+            Event::Device | Event::Paired => self.sync(),
+            Event::Peer(peer) => {
+                self.peers.insert(peer.info.fingerprint.clone(), peer);
+            }
+            Event::KvmStarted { y, device } => self.kvm = Some(Kvm { y, device }),
+            Event::KvmEnded { error } => {
+                self.kvm = None;
+                if let Some(error) = error {
+                    self.notice(error);
+                }
+            }
+            Event::Lock(locked) => self.locked = locked,
+            Event::PortalEdge { window, edge } => self.overlay(&window).edge = Some(edge),
+            Event::Hover { window, y, proximity } => self.overlay(&window).hover = Some((y, proximity)),
+            Event::Spatial { window, .. } => {
+                self.overlay(&window);
+            }
+            Event::Notify { title, body } => self.notice(format!("{title}: {body}")),
+            Event::Transfer(event) => self.transfer(event),
+            Event::Update { done, total } => self.update = Some((done, total)),
+            Event::Outbox => {
+                self.sync();
+                self.route = Route::Outbox;
+            }
+            Event::ClipHistory => self.clip_revision = self.clip_revision.wrapping_add(1),
+            Event::AudioStopped { mic, device, error } => {
+                self.notice(format!("{} on {device} stopped: {error}", if mic { "Microphone" } else { "Sound" }))
+            }
+            Event::MirrorStopped { device, error } => self.notice(format!("Mirroring to {device} stopped: {error}")),
+            // the overlay windows own these two; the app only records them
+            Event::Drag { window, .. } | Event::HoldDrag { window, .. } => {
+                self.overlay(&window);
+            }
+            Event::PairRequest { id, peer, code } => {
+                self.prompts.retain(|p| p.id != id);
+                self.prompts.push(PairPrompt { id, alias: peer.info.alias, os: peer.info.os, code });
+                self.route = Route::Pairing;
+            }
+            Event::PairRequestClosed(id) => self.prompts.retain(|p| p.id != id),
+            Event::PairCode { fingerprint, code } => {
+                self.pair_codes.insert(fingerprint, code);
+            }
+        }
+    }
+
+    /// Refresh everything that lives in `Core`'s shared state rather than in an event payload.
+    pub fn sync(&mut self) {
+        self.device = self.core.device(self.downloads.clone());
+        let s = self.core.state.lock().unwrap();
+        self.look = s.settings.look;
+        self.sound = s.settings.sound;
+        self.outbox = s.outbox.clone();
+    }
+
+    /// Replace the cached list with Core's current one. Core emits `Peer` only on an arrival or a
+    /// change, so heartbeats (`seen`) are refreshed from `Core::peers()` on the display tick.
+    pub fn refresh_peers(&mut self, peers: Vec<Peer>) {
+        self.peers = peers.into_iter().map(|peer| (peer.info.fingerprint.clone(), peer)).collect();
+    }
+
+    /// Peers heard within `STALE`, newest name order.
+    pub fn live_peers(&self) -> Vec<&Peer> {
+        let mut peers: Vec<&Peer> = self.peers.values().filter(|p| p.seen.elapsed() < STALE).collect();
+        peers.sort_by_key(|p| p.info.alias.to_lowercase());
+        peers
+    }
+
+    pub fn is_paired(&self, fingerprint: &str) -> bool {
+        self.device.paired.iter().any(|p| p.fingerprint == fingerprint)
+    }
+
+    pub fn go(&mut self, route: Route) {
+        self.route = route;
+    }
+
+    /// The click tick; persisted with the rest of the settings.
+    pub fn set_sound(&mut self, on: bool) {
+        self.sound = on;
+        let mut s = self.core.state.lock().unwrap();
+        s.settings.sound = on;
+        s.settings.save();
+    }
+
+    /// Accent, motion and glow strength (Calibrate's controls).
+    pub fn set_look(&mut self, look: Look) {
+        self.look = look;
+        let mut s = self.core.state.lock().unwrap();
+        s.settings.look = look;
+        s.settings.save();
+    }
+
+    fn overlay(&mut self, window: &str) -> &mut OverlayState {
+        self.overlays.entry(window.to_string()).or_default()
+    }
+
+    fn notice(&mut self, text: String) {
+        self.notices.push(text);
+        if self.notices.len() > 40 {
+            self.notices.remove(0);
+        }
+    }
+
+    fn transfer(&mut self, event: TransferEvent) {
+        match event {
+            TransferEvent::Progress { id, outgoing, name, done, total } => {
+                let row = self.row(id);
+                *row = TransferRow { id, outgoing, name, done, total, state: TransferState::Active };
+            }
+            TransferEvent::Sent { id } => {
+                if let Some(row) = self.transfers.iter_mut().find(|r| r.id == id) {
+                    row.state = TransferState::Sent;
+                }
+            }
+            TransferEvent::File { id, path } => {
+                if let Some(row) = self.transfers.iter_mut().find(|r| r.id == id) {
+                    row.state = TransferState::Saved(path);
+                }
+            }
+            TransferEvent::Failed { id, outgoing, name, error } => {
+                let row = self.row(id);
+                *row = TransferRow { id, outgoing, name, done: 0, total: 0, state: TransferState::Failed(error) };
+            }
+            // clipboard payloads and drag manifests are for other pieces
+            TransferEvent::Text { .. } | TransferEvent::ClipImage { .. } | TransferEvent::ClipFiles { .. } | TransferEvent::Manifest { .. } => {}
+        }
+    }
+
+    fn row(&mut self, id: u64) -> &mut TransferRow {
+        let at = match self.transfers.iter().position(|r| r.id == id) {
+            Some(at) => at,
+            None => {
+                self.transfers.push(TransferRow { id, outgoing: true, name: String::new(), done: 0, total: 0, state: TransferState::Active });
+                self.transfers.len() - 1
+            }
+        };
+        &mut self.transfers[at]
+    }
+
+    /// The whole look in one line, for the stub pages that only report it.
+    pub fn look_line(&self) -> String {
+        format!(
+            "{} · {} · opacity {:.2} · width {:.1} · {}",
+            self.look.color.hex(),
+            match self.look.motion {
+                Motion::Ripple => "ripple",
+                Motion::Pulse => "pulse",
+                Motion::Calm => "calm",
+            },
+            self.look.opacity,
+            self.look.width,
+            if self.look.auto_hide { "auto-hide" } else { "always visible" },
+        )
+    }
+}
+
+/// One task drains Core's channel into the state entity; order is the order Core emitted it.
+pub fn spawn_event_drain(cx: &mut App, state: Entity<AppState>, core: &Arc<Core>) {
+    let Some(mut events) = core.take_events() else { return };
+    cx.spawn(async move |cx| {
+        while let Some(event) = events.recv().await {
+            state.update(cx, |state, cx| {
+                state.apply(event);
+                cx.notify();
+            });
+        }
+    })
+    .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{sync::Mutex, time::Instant};
+    use tenkai_core::{
+        kvm,
+        network::{discovery::DeviceType, secure::Identity},
+        platform::{Portal, Rect},
+        settings::Settings,
+        Host, SharedState, State,
+    };
+    use tokio::sync::watch;
+
+    struct TestHost;
+
+    impl Host for TestHost {
+        fn screens(&self) -> Vec<Rect> {
+            Vec::new()
+        }
+        fn open_overlay(&self, _: &str, _: Option<String>, _: Edge) -> Result<(), String> {
+            Ok(())
+        }
+        fn place_overlay(&self, _: &str, _: &Portal) -> Result<(), String> {
+            Ok(())
+        }
+        fn set_click_through(&self, _: &str, _: bool) {}
+        fn hide_window(&self, _: &str) {}
+        fn show_main(&self) {}
+        fn refresh_tray(&self) {}
+        fn close_window(&self, _: &str) {}
+    }
+
+    fn harness() -> AppState {
+        let tls = Arc::new(tenkai_core::network::secure::Tls::new(&Identity::generate()));
+        let me = tenkai_core::network::discovery::DeviceInfo {
+            alias: "this mac".into(),
+            device_type: DeviceType::Desktop,
+            os: "macos".into(),
+            fingerprint: tls.me.clone(),
+            aspect_ratio: 1.6,
+            telemetry_port: 1,
+            transfer_port: 2,
+            kvm_port: 3,
+            proto: kvm::PROTOCOL,
+            mac: None,
+            controllable: true,
+            text: true,
+        };
+        let state: SharedState = Arc::new(Mutex::new(State {
+            settings: Settings::default(),
+            peers: HashMap::new(),
+            last_y: 0.0,
+            session: None,
+            hover: None,
+            handoff: false,
+            carry: Default::default(),
+            carry_window: String::new(),
+            pending: HashMap::new(),
+            next_request: 0,
+            recent: Vec::new(),
+            outbox: Vec::new(),
+        }));
+        let (me, _) = watch::channel(me);
+        let core = Arc::new(Core::new(Arc::new(TestHost), state, me, tls));
+        AppState::new(core, std::env::temp_dir(), Vec::new())
+    }
+
+    fn peer(alias: &str, seen: Instant) -> Peer {
+        Peer {
+            info: tenkai_core::network::discovery::DeviceInfo {
+                alias: alias.into(),
+                device_type: DeviceType::Desktop,
+                os: "macos".into(),
+                fingerprint: format!("fp-{alias}"),
+                aspect_ratio: 1.6,
+                telemetry_port: 1,
+                transfer_port: 2,
+                kvm_port: 3,
+                proto: kvm::PROTOCOL,
+                mac: None,
+                controllable: true,
+                text: true,
+            },
+            addr: "127.0.0.1".parse().unwrap(),
+            seen,
+        }
+    }
+
+    #[test]
+    fn peer_events_are_live_until_stale_and_prompts_route() {
+        let mut app = harness();
+        app.apply(Event::Peer(peer("beta", Instant::now())));
+        app.apply(Event::Peer(peer("alpha", Instant::now())));
+        assert_eq!(app.live_peers().iter().map(|p| p.info.alias.as_str()).collect::<Vec<_>>(), vec!["alpha", "beta"]);
+
+        app.apply(Event::Peer(peer("gone", Instant::now() - STALE - std::time::Duration::from_secs(1))));
+        assert_eq!(app.live_peers().len(), 2, "a peer silent past STALE disappears from the list");
+
+        app.apply(Event::PairRequest { id: 7, peer: peer("alpha", Instant::now()), code: "123456".into() });
+        assert_eq!(app.route, Route::Pairing, "an incoming prompt brings the window to Pairing");
+        assert_eq!(app.prompts.len(), 1);
+        assert_eq!(app.prompts[0].code, "123456");
+        app.apply(Event::PairRequestClosed(7));
+        assert!(app.prompts.is_empty());
+    }
+
+    #[test]
+    fn transfers_update_one_row_per_id() {
+        let mut app = harness();
+        app.apply(Event::Transfer(TransferEvent::Progress { id: 1, outgoing: true, name: "a.bin".into(), done: 10, total: 100 }));
+        app.apply(Event::Transfer(TransferEvent::Progress { id: 1, outgoing: true, name: "a.bin".into(), done: 60, total: 100 }));
+        assert_eq!(app.transfers.len(), 1, "progress for the same transfer updates its row");
+        assert_eq!(app.transfers[0].done, 60);
+        app.apply(Event::Transfer(TransferEvent::Sent { id: 1 }));
+        assert_eq!(app.transfers[0].state, TransferState::Sent);
+        app.apply(Event::Transfer(TransferEvent::Failed { id: 2, outgoing: false, name: "b.bin".into(), error: "no room".into() }));
+        assert_eq!(app.transfers.len(), 2);
+        assert!(matches!(app.transfers[1].state, TransferState::Failed(_)));
+    }
+
+    #[test]
+    fn route_metadata_covers_every_screen() {
+        for route in Route::ALL {
+            assert!(!route.title().is_empty());
+            assert!(route.piece().starts_with('S') || route.piece() == "T1");
+        }
+        assert_eq!(Route::ALL.len(), 17);
+    }
+}
