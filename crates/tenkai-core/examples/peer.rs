@@ -410,11 +410,7 @@ fn report_transfer(t: &TransferEvent) {
             done,
             total,
         } => {
-            let pct = if *total == 0 {
-                100
-            } else {
-                (*done * 100 / *total) as u64
-            };
+            let pct = (*done * 100).checked_div(*total).unwrap_or(100);
             let decile = pct / 10;
             if decile != LAST_DECILE.swap(decile, Ordering::SeqCst) || done == total {
                 println!(
