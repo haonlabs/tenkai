@@ -1,0 +1,27 @@
+# cargo-about: the third-party licences shipped with the app (About → Open
+# source licences). Generate from the repository root:
+#   cargo about generate --config about.toml about.hbs -o THIRD-PARTY-LICENSES.html
+#
+# `--target` may replace `targets`; both shipped targets are listed here so the
+# page is the same whichever machine builds it.
+targets = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"]
+
+# Licences already present in the dependency graph. Anything new that is not
+# covered here makes the generator fail, which is the point: a new licence gets
+# looked at before it ships.
+accepted = [
+  "Apache-2.0",
+  "MIT",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "ISC",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "Zlib",
+  "OpenSSL",
+  "CDLA-Permissive-2.0",
+  "CC0-1.0",
+  "MPL-2.0",
+  "Unlicense",
+]
