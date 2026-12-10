@@ -63,13 +63,14 @@ pub struct Look {
 
 impl Default for Look {
     fn default() -> Self {
-        // the readable amber, which was the WebView UI's default accent
+        // the readable amber, which was the WebView UI's default accent; the edge stays dark until
+        // the cursor comes near, so a glow is only drawn when it can be used
         Self {
             color: LookColor::Amber,
             motion: Motion::Ripple,
             opacity: 1.0,
             width: 1.0,
-            auto_hide: false,
+            auto_hide: true,
         }
     }
 }
@@ -496,6 +497,10 @@ mod tests {
         let mut s = Settings::load(&dir);
         assert_eq!(s.look, Look::default());
         assert_eq!(s.look.color.hex(), "#ffb23e");
+        assert!(
+            s.look.auto_hide,
+            "the edge glow stays dark until the cursor nears it"
+        );
         assert!(s.sound, "the click tick is on until turned off");
 
         s.look = Look {
@@ -503,7 +508,8 @@ mod tests {
             motion: Motion::Calm,
             opacity: 0.6,
             width: 1.5,
-            auto_hide: true,
+            // an explicit "Always" must survive a reload, not fall back to the new default
+            auto_hide: false,
         };
         s.sound = false;
         s.save();
