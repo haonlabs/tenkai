@@ -79,7 +79,7 @@ fn replace(slot: &Mutex<Option<u64>>, h: u64) -> bool {
 fn image_hash(w: usize, h: usize, rgba: &[u8]) -> u64 {
     let mut s = DefaultHasher::new();
     (w, h).hash(&mut s);
-    for px in rgba.chunks_exact(4).step_by(7) {
+    for px in rgba.as_chunks::<4>().0.iter().step_by(7) {
         (px[3] == 255).then_some(&px[..3]).hash(&mut s);
     }
     s.finish()

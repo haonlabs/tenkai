@@ -394,7 +394,7 @@ async fn track(core: Arc<Core>) {
             core.host.refresh_tray();
         }
         ticks = ticks.wrapping_add(1);
-        if busy && ticks % 6 == 0 {
+        if busy && ticks.is_multiple_of(6) {
             // every 100 ms: the lock screen or a UAC prompt; input can neither reach it nor be taken from it, so it goes home
             // (a driven session tells its driver why: Refuse Secure), unless the lock screen service types on it for us
             let sec = platform::secure_desktop() && (driving || !platform::secure_input());

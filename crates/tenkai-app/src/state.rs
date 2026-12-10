@@ -91,6 +91,35 @@ impl Route {
         }
     }
 
+    /// A screen name from the shell's route hook (`TENKAI_ROUTE`), tolerant of case,
+    /// spaces, dashes and underscores. Debug builds only; release builds ignore the hook.
+    pub fn parse(name: &str) -> Option<Self> {
+        let name = name
+            .trim()
+            .to_ascii_lowercase()
+            .replace([' ', '-', '_'], "");
+        Some(match name.as_str() {
+            "home" => Self::Home,
+            "devices" => Self::Devices,
+            "addbyip" | "addhost" => Self::AddHost,
+            "mark" | "marks" => Self::Mark,
+            "pairing" => Self::Pairing,
+            "checks" => Self::Checks,
+            "calibrate" => Self::Calibrate,
+            "portal" => Self::Portal,
+            "transfers" => Self::Transfers,
+            "sharing" => Self::Sharing,
+            "pointer" => Self::Pointer,
+            "outbox" => Self::Outbox,
+            "clip" | "cliphistory" => Self::ClipHistory,
+            "remote" => Self::Remote,
+            "terminal" => Self::Terminal,
+            "about" => Self::About,
+            "update" | "updateprompt" => Self::UpdatePrompt,
+            _ => return None,
+        })
+    }
+
     /// The piece that fills this stub in.
     pub fn piece(self) -> &'static str {
         match self {
@@ -116,11 +145,9 @@ impl Route {
 /// without a second device to click through the sidebar. Release builds always take the normal route.
 #[cfg(debug_assertions)]
 fn demo_route() -> Option<Route> {
-    match std::env::var("TENKAI_ROUTE").as_deref() {
-        Ok("pairing") => Some(Route::Pairing),
-        Ok("checks") => Some(Route::Checks),
-        _ => None,
-    }
+    std::env::var("TENKAI_ROUTE")
+        .ok()
+        .and_then(|name| Route::parse(&name))
 }
 
 #[cfg(not(debug_assertions))]
@@ -620,6 +647,16 @@ mod tests {
         app.remote.select("fp-b");
         app.remote.sound = true;
         assert!(app.remote.sound, "picking the same device keeps the switches");
+    }
+
+    #[test]
+    fn route_names_parse_for_the_screenshot_hook() {
+        assert_eq!(Route::parse("home"), Some(Route::Home));
+        assert_eq!(Route::parse("Add by IP"), Some(Route::AddHost));
+        assert_eq!(Route::parse("clip-history"), Some(Route::ClipHistory));
+        assert_eq!(Route::parse("CLIP_HISTORY"), Some(Route::ClipHistory));
+        assert_eq!(Route::parse("update"), Some(Route::UpdatePrompt));
+        assert_eq!(Route::parse("not-a-screen"), None);
     }
 
     #[test]

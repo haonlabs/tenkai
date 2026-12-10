@@ -28,14 +28,10 @@ thread_local! {
 pub fn render(
     state: &Entity<AppState>,
     theme: &tenkai_app::theme::Theme,
-    cx: &mut Context<Shell>,
+    _cx: &mut Context<Shell>,
 ) -> AnyElement {
-    // one watcher for the process; it feeds Core's in-memory history and raises
-    // Event::ClipHistory, which repaints this page through clip_revision
-    static WATCHING: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    if WATCHING.set(()).is_ok() {
-        tenkai_core::clip::watch(state.read(cx).core.clone());
-    }
+    // The watcher starts with the app (main.rs) and feeds Core's in-memory history,
+    // raising Event::ClipHistory, which repaints this page through clip_revision.
     let entries = tenkai_core::clip::history();
     let ui = UI.with(|ui| ui.borrow().clone());
     let _ = state;

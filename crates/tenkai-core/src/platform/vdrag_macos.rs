@@ -106,7 +106,8 @@ impl DragSource {
 
 pub fn start(window: &dyn OverlayWindow, batch: u64, files: Vec<Promised>) -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("drags start on the main thread")?;
-    let mut roots: Vec<(String, bool, Vec<(String, Promised)>)> = Vec::new();
+    type Root = (String, bool, Vec<(String, Promised)>);
+    let mut roots: Vec<Root> = Vec::new();
     for f in files {
         let (top, below) = f.name.split_once('/').map_or((f.name.clone(), String::new()), |(t, b)| (t.to_string(), b.to_string()));
         match roots.iter_mut().find(|r| r.0 == top) {

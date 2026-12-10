@@ -144,40 +144,35 @@ fn main() {
         };
         tenkai_app::theme::set_accent(cx, views::rgba_from_hex(look));
         tenkai_app::sound::set_enabled(sound);
-        // QA hook for screenshots: TENKAI_MODE=light|dark pins the palette without
-        // touching the system appearance. Unset means "follow the window".
-        if let Ok(mode) = std::env::var("TENKAI_MODE") {
-            let mode = match mode.to_ascii_lowercase().as_str() {
-                "light" => tenkai_app::theme::Mode::Light,
-                "dark" => tenkai_app::theme::Mode::Dark,
-                _ => tenkai_app::theme::Mode::System,
-            };
-            tenkai_app::theme::set_mode(cx, mode);
-        }
-        // QA hook: TENKAI_ROUTE=mark opens a screen straight away (screenshots).
-        if std::env::var("TENKAI_ROUTE").is_ok_and(|route| route.eq_ignore_ascii_case("mark")) {
-            app_state.update(cx, |state, cx| {
-                state.route = Route::Mark;
-                cx.notify();
-            });
-        }
 
-        // Capture hooks for the terminal piece: force an appearance and/or land
-        // straight on Terminal with a local PTY. Both are opt-in environment
-        // variables and do nothing in normal use.
-        if let Ok(appearance) = std::env::var("TENKAI_APPEARANCE") {
-            let mode = match appearance.as_str() {
-                "light" => tenkai_app::theme::Mode::Light,
-                "dark" => tenkai_app::theme::Mode::Dark,
-                _ => tenkai_app::theme::Mode::System,
-            };
-            tenkai_app::theme::set_mode(cx, mode);
-        }
-        if std::env::var_os("TENKAI_TERMINAL_DEMO").is_some() {
-            app_state.update(cx, |state, cx| {
-                state.go(state::Route::Terminal);
-                cx.notify();
-            });
+        // Debug-only QA hooks. Release builds ignore the environment: a normal launch always
+        // follows the system appearance and starts on Home (or the Outbox).
+        //   TENKAI_APPEARANCE=light|dark|system  pin the palette for screenshots
+        //   TENKAI_ROUTE=<screen>                open one screen straight away
+        #[cfg(debug_assertions)]
+        {
+            if let Ok(appearance) = std::env::var("TENKAI_APPEARANCE") {
+                let mode = match appearance.to_ascii_lowercase().as_str() {
+                    "light" => tenkai_app::theme::Mode::Light,
+                    "dark" => tenkai_app::theme::Mode::Dark,
+                    _ => tenkai_app::theme::Mode::System,
+                };
+                tenkai_app::theme::set_mode(cx, mode);
+            }
+            let route = std::env::var("TENKAI_ROUTE")
+                .ok()
+                .and_then(|name| Route::parse(&name))
+                .or_else(|| {
+                    std::env::var_os("TENKAI_TERMINAL_DEMO")
+                        .is_some()
+                        .then_some(Route::Terminal)
+                });
+            if let Some(route) = route {
+                app_state.update(cx, |state, cx| {
+                    state.route = route;
+                    cx.notify();
+                });
+            }
         }
 
         spawn_event_drain(cx, app_state.clone(), &core);
@@ -196,6 +191,9 @@ fn main() {
             });
         }
         core.start();
+        // Clipboard history and sync are always on, as in the Tauri build: watch from launch
+        // instead of waiting for the user to open Clip history.
+        tenkai_core::clip::watch(core.clone());
 
         #[cfg(debug_assertions)]
         if std::env::var_os("TENKAI_OVERLAY_DEMO").is_some() {
@@ -358,7 +356,8 @@ fn main() {
 
         // Screenshot hook (A0 style): `TENKAI_DEMO=tray|tray-light|tray-dark|notify|hidden|close|
         // cycle|dock-quit|quit` exercises one visible state a few seconds after launch, so a capture
-        // does not need to fight the window manager.
+        // does not need to fight the window manager. Debug builds only.
+        #[cfg(debug_assertions)]
         if let Ok(demo) = std::env::var("TENKAI_DEMO") {
             cx.spawn(async move |cx| {
                 cx.background_executor()

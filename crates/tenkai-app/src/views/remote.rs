@@ -45,6 +45,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
     let mut page = div().flex().flex_col().gap_4().child(page_heading(
         Route::Remote,
         "What this computer can use on a paired device, when that device shares it.",
+        &theme,
     ));
 
     if s.device.paired.is_empty() {
@@ -54,7 +55,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
                     "Nothing to use yet. Pair a device first; this panel then shows its sound, microphone, notifications and shared folder.",
                     &theme,
                 ))
-                .child(link(state, Route::Pairing, "Pair a device", cx))
+                .child(link(state, Route::Pairing, "Pair a device", &theme, cx))
                 .render(&theme),
         );
         return page.into_any_element();

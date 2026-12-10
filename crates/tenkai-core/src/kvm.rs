@@ -809,6 +809,7 @@ impl Smooth {
 /// Sender side: capture local input and stream it until the peer returns control, Ctrl+Alt+Esc, or an error.
 /// Local input is always restored before returning. `drag`: a file drag crossing along (its transfer batch).
 /// Returns the batch of a file drag the peer sent back with the cursor, if any.
+#[allow(clippy::too_many_arguments)] // one call per session; the fields are the wire message
 pub async fn send_session(
     tls: &Tls,
     engine: Arc<dyn SpatialPlatformEngine>,

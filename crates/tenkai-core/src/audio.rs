@@ -178,7 +178,7 @@ async fn read_chunk<R: AsyncRead + Unpin>(r: &mut R, channels: u16, bytes: &mut 
     bytes.resize(frames * channels as usize * 2, 0);
     r.read_exact(bytes).await?;
     samples.clear();
-    samples.extend(bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])));
+    samples.extend(bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)));
     Ok(())
 }
 
@@ -358,8 +358,10 @@ fn build_playback<T: SizedSample + FromSample<f32>>(
     )
 }
 
+type Listening = HashMap<(Service, String), (u64, JoinHandle<()>)>;
+
 /// (service, device fingerprint) → (session id, task)
-static LISTENING: Mutex<Option<HashMap<(Service, String), (u64, JoinHandle<()>)>>> = Mutex::new(None);
+static LISTENING: Mutex<Option<Listening>> = Mutex::new(None);
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// Plays paired device `fingerprint`'s sound here (`on`) or stops. Emits `sound`

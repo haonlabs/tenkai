@@ -28,21 +28,6 @@ pub mod title_bar;
 pub mod transfers;
 pub mod update_prompt;
 
-// The palette A1 replaces with `theme.rs` (CSS `--tk-*` tokens). Kept here so the stubs look like
-// the app they stand in for and so no view invents a colour of its own.
-pub const SURFACE: u32 = 0x161c2b;
-#[allow(dead_code)] // the rows still being ported use these
-pub const RAISED: u32 = 0x1d2436;
-pub const TEXT: u32 = 0xe7ebf4;
-pub const MUTED: u32 = 0x8b93a7;
-#[allow(dead_code)] // kept for a stub that a later piece may still fill in
-pub const FAINT: u32 = 0x697189;
-#[allow(dead_code)]
-pub const OK: u32 = 0x6ee7a8;
-#[allow(dead_code)]
-pub const WARN: u32 = 0xf2b24f;
-pub const BORDER: u32 = 0xffffff14;
-
 /// The accent comes from the theme global, which the app seeds from `settings.look`.
 pub fn accent(cx: &App) -> Rgba {
     tenkai_app::theme::accent(cx)
@@ -263,35 +248,11 @@ fn page(
     }
 }
 
-/// Heading shared by every page: screen name, the piece that fills it in, and the plan note.
-#[allow(dead_code)]
-pub fn stub_page(route: Route, note: &str, state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
-    let s = state.read(cx);
-    div()
-        .flex()
-        .flex_col()
-        .gap_4()
-        .child(page_heading(route, note))
-        .child(
-            card()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(TEXT))
-                        .child(format!("Empty page, filled by {}.", route.piece())),
-                )
-                .child(div().text_sm().text_color(rgb(MUTED)).child(
-                    "A2 lays down the shell, the state bridge and this file; the screen's own behaviour comes with its piece. Nothing here is wired to Core yet.",
-                ))
-                .child(link(state, Route::Home, "← Home", cx)),
-        )
-        .child(piece_notes(route, s))
-        .into_any_element()
-}
-
-/// Every page starts with this: what the screen is for and who owns it.
-pub fn page_heading(route: Route, note: &str) -> Div {
+/// Every page starts with this: what the screen is for, in the current appearance.
+pub fn page_heading(route: Route, note: &str, theme: &tenkai_app::theme::Theme) -> Div {
+    let fg = theme.fg;
+    let muted = theme.muted;
+    let wash = theme.wash(0.06);
     div()
         .flex()
         .flex_col()
@@ -302,81 +263,55 @@ pub fn page_heading(route: Route, note: &str) -> Div {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(route.title()))
+                .child(
+                    div()
+                        .text_xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(fg)
+                        .child(route.title()),
+                )
                 .child(
                     div()
                         .px_2()
                         .py_0p5()
                         .rounded_full()
-                        .bg(rgba(0xffffff10))
+                        .bg(wash)
                         .text_xs()
-                        .text_color(rgb(MUTED))
+                        .text_color(muted)
                         .child(route.piece()),
                 ),
         )
-        .child(div().text_sm().text_color(rgb(MUTED)).child(note.to_string()))
+        .child(div().text_sm().text_color(muted).child(note.to_string()))
 }
 
-/// The plan's own one-liner for each screen, so a stub says what belongs there.
-#[allow(dead_code)]
-fn piece_notes(route: Route, state: &AppState) -> Div {
-    let note = match route {
-        Route::Home => "Nearby devices with status labels, the connection check, add-by-IP, and links to the panels.",
-        Route::Devices => "Device rows and the native context menu (copy name, place, control, forget).",
-        Route::AddHost => "Type an address for networks that drop discovery multicast.",
-        Route::Mark => "The Lingkar rings, the Cakrawala device mark and the Bintik mascot slot.",
-        Route::Pairing => "The 6-digit code sheet, badges, notes and the connection check.",
-        Route::Checks => "Troubleshoot steps: permissions, firewall, lock screen, last crossing.",
-        Route::Calibrate => "The desk map: drag each device to an edge, snapping and free spans.",
-        Route::Portal => "The edge overlay: glow, transfer pulse and the blocked-reason pill.",
-        Route::Transfers => "Progress, speed, time left, cancel and reveal.",
-        Route::Sharing => "What paired devices may open here, and where received files go.",
-        Route::Pointer => "Pointer speed, scroll speed and cursor preferences.",
-        Route::Outbox => "Files from Send To / Open With, waiting for a device.",
-        Route::ClipHistory => "Recent clipboard items; click to copy again.",
-        Route::Remote => "Open share, terminal, listen, mic, mirroring, with stopped events.",
-        Route::Terminal => "The full-window remote shell (alacritty_terminal + a GPUI grid).",
-        Route::About => "Version, release notes, permission fixes, diagnostics, licences.",
-        Route::UpdatePrompt => "A newer Tenkai: notes, install with progress, or the download page.",
-    };
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .text_sm()
-        .text_color(rgb(MUTED))
-        .child(div().text_xs().text_color(rgb(FAINT)).child("What goes here (plan §4)"))
-        .child(note)
-        .child(div().text_xs().text_color(rgb(FAINT)).child("Settings.look, mirrored by the state bridge"))
-        .child(div().text_xs().child(state.look_line()))
-}
-
+/// A plain card shell. Callers set the surface and border from the theme.
 pub fn card() -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .p_4()
-        .rounded_xl()
-        .bg(rgb(SURFACE))
-        .border_1()
-        .border_color(rgba(BORDER))
+    div().flex().flex_col().gap_3().p_4().rounded_xl().border_1()
 }
 
 /// A button that goes to `route`. Shared by Home and the panels.
-pub fn link(state: &Entity<AppState>, route: Route, label: impl Into<String>, cx: &Context<Shell>) -> Stateful<Div> {
+pub fn link(
+    state: &Entity<AppState>,
+    route: Route,
+    label: impl Into<String>,
+    theme: &tenkai_app::theme::Theme,
+    cx: &Context<Shell>,
+) -> Stateful<Div> {
     let entity = state.clone();
     let label = label.into();
+    let text = theme.fg;
+    let wash = theme.wash(0.06);
+    let hover = theme.wash(0.12);
     div()
         .id(ElementId::Name(format!("link-{}-{label}", route as usize).into()))
         .px_3()
         .py_1p5()
         .rounded_md()
-        .bg(rgba(0xffffff10))
+        .bg(wash)
         .text_sm()
-        .text_color(rgb(TEXT))
+        .text_color(text)
         .cursor_pointer()
-        .hover(|s| s.bg(rgba(0xffffff1f)))
+        .hover(move |s| s.bg(hover))
         .child(label)
         .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
             entity.update(cx, |state, cx| {

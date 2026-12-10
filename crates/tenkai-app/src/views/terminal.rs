@@ -955,6 +955,21 @@ impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.metrics = Metrics::measure(window.text_system());
         let theme = theme::current(window, cx);
+        // "Open a terminal" on the Remote panel already picked a device. Start on it
+        // instead of asking again; the picker is only for a fresh Terminal visit.
+        if self.model.is_none() && self.status == Status::Picker {
+            let target = {
+                let state = self.state.read(cx);
+                state
+                    .remote
+                    .device
+                    .as_deref()
+                    .and_then(|fp| state.device.paired.iter().find(|p| p.fingerprint == fp).cloned())
+            };
+            if let Some(device) = target {
+                self.begin_remote(device, window, cx);
+            }
+        }
         if self.model.is_some() {
             self.sync_size();
         }
