@@ -40,7 +40,67 @@ impl Default for CursorPrefs {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+/// The portal glow and the UI accent (was `localStorage` "tenkai.look" in the WebView UI).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Look {
+    /// `#rrggbb`; the six readable swatches live in the app's theme
+    pub color: LookColor,
+    pub motion: Motion,
+    /// 0.1–1, how strongly the glow shows over other apps
+    pub opacity: f32,
+    /// line thickness, ×0.5–2
+    pub width: f32,
+    /// invisible until the cursor nears the portal (or crosses, drops, transfers)
+    pub auto_hide: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        // the readable amber, which was the WebView UI's default accent
+        Self { color: LookColor::Amber, motion: Motion::Ripple, opacity: 1.0, width: 1.0, auto_hide: false }
+    }
+}
+
+/// The accent choices; stored by name so a theme change cannot break old settings.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum LookColor {
+    Cyan,
+    Mint,
+    Lime,
+    Amber,
+    Pink,
+    Violet,
+}
+
+impl LookColor {
+    pub const ALL: [LookColor; 6] = [LookColor::Cyan, LookColor::Mint, LookColor::Lime, LookColor::Amber, LookColor::Pink, LookColor::Violet];
+
+    /// `#rrggbb`, all ≥ 7:1 on the raised surface so the accent stays readable as text.
+    pub fn hex(self) -> &'static str {
+        match self {
+            Self::Cyan => "#4cc9ff",
+            Self::Mint => "#5ef0b0",
+            Self::Lime => "#c3f24a",
+            Self::Amber => "#ffb23e",
+            Self::Pink => "#ff6fae",
+            Self::Violet => "#a98bff",
+        }
+    }
+}
+
+/// How the portal glow moves: a liquid bulge with waves, a swelling glow, or a steady line.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Motion {
+    #[default]
+    Ripple,
+    Pulse,
+    Calm,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
     /// Pairings made before devices had certificates have UUID fingerprints that never match: re-pair.
@@ -58,8 +118,30 @@ pub struct Settings {
     pub macs: HashMap<String, String>,
     /// The user turned "Start with computer" off (desktop; on by default).
     pub manual_start: bool,
+    /// Portal glow and accent (was the WebView UI's `localStorage`).
+    pub look: Look,
+    /// the UI click tick; on by default (was the WebView UI's `localStorage`)
+    pub sound: bool,
     #[serde(skip)]
     path: PathBuf,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            paired: Vec::new(),
+            portals: HashMap::new(),
+            hosts: Vec::new(),
+            cursor: CursorPrefs::default(),
+            sharing: Sharing::default(),
+            received: None,
+            macs: HashMap::new(),
+            manual_start: false,
+            look: Look::default(),
+            sound: true,
+            path: PathBuf::new(),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -272,6 +354,29 @@ mod tests {
 
         std::fs::write(dir.join("settings.json"), b"{broken").unwrap();
         assert!(Settings::load(&dir).paired.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn look_and_sound_default_then_persist() {
+        let dir = std::env::temp_dir().join(format!("tenkai-settings-{}", uuid::Uuid::new_v4()));
+        let mut s = Settings::load(&dir);
+        assert_eq!(s.look, Look::default());
+        assert_eq!(s.look.color.hex(), "#ffb23e");
+        assert!(s.sound, "the click tick is on until turned off");
+
+        s.look = Look { color: LookColor::Mint, motion: Motion::Calm, opacity: 0.6, width: 1.5, auto_hide: true };
+        s.sound = false;
+        s.save();
+        let r = Settings::load(&dir);
+        assert_eq!(r.look, s.look);
+        assert!(!r.sound);
+
+        // a settings file from before these keys gets the defaults, not a parse failure
+        std::fs::write(dir.join("settings.json"), br#"{"hosts":[]}"#).unwrap();
+        let old = Settings::load(&dir);
+        assert_eq!(old.look, Look::default());
+        assert!(old.sound);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

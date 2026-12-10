@@ -7697,6 +7697,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "raw-window-handle",
  "tenkai-core",
+ "tokio",
  "tray-icon 0.28.0",
 ]
 

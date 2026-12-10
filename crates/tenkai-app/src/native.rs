@@ -3,7 +3,7 @@
 //! geometry needed to map GPUI logical pixels onto KVM physical pixels.
 
 use std::ffi::c_void;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use gpui::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -23,6 +23,9 @@ pub struct NativeWindow {
 
 // The handles stay on the main thread with the window that owns them.
 
+// The rest (`describe`, the click-through read-back, drag-out, the context menu) is proven by A0 and
+// used by S6/I1/S9; keeping it here avoids re-deriving the ObjC calls when those land.
+#[allow(dead_code)]
 impl NativeWindow {
     pub fn null() -> Self {
         Self {
@@ -142,6 +145,31 @@ impl NativeWindow {
         }
     }
 
+    /// Move and size the window from a GPUI logical frame (top-left origin, points).
+    /// Overlay windows are placed this way because `gpui` 0.3 can set a window's size
+    /// but not its position.
+    pub fn set_logical_frame(&self, x: f64, y: f64, w: f64, h: f64) {
+        if self.is_null() {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        unsafe {
+            // AppKit frames are bottom-left, with the primary screen's origin at (0,0)
+            let main_height = screens().first().map(|s| s.height).unwrap_or(0.0);
+            let frame = objc2_foundation::NSRect::new(
+                objc2_foundation::NSPoint::new(x, main_height - (y + h)),
+                objc2_foundation::NSSize::new(w, h),
+            );
+            let ns = self.ns_window as *mut objc2::runtime::AnyObject;
+            let _: () = objc2::msg_send![ns, setFrame: frame, display: true];
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            // Windows overlay placement lands with S6, which enumerates its monitors.
+            let _ = (self, x, y, w, h);
+        }
+    }
+
     pub fn show_context_menu(&self, menu: &muda::Menu) -> bool {
         if self.is_null() {
             return false;
@@ -210,6 +238,8 @@ impl OverlayWindow for NativeWindow {
 /// with the origin at the primary screen's bottom-left; GPUI windows use a
 /// top-left origin, so the frame here is already flipped.
 #[derive(Clone, Debug)]
+// `name`, `index` and `main` are printed by the display card in Home/About; placement needs only the frame.
+#[allow(dead_code)]
 pub struct ScreenInfo {
     pub index: usize,
     pub name: String,
@@ -231,6 +261,18 @@ impl ScreenInfo {
             self.width * self.scale,
             self.height * self.scale,
         )
+    }
+
+    /// This display's frame in global physical px, as `Rect` (KVM space).
+    pub fn rect(&self) -> tenkai_core::platform::Rect {
+        let (x, y, w, h) = self.physical(0.0, 0.0);
+        tenkai_core::platform::Rect { x, y, w, h }
+    }
+
+    /// A physical rect on this display, in the logical points GPUI windows use.
+    pub fn to_logical(&self, x: f64, y: f64, w: f64, h: f64) -> (f64, f64, f64, f64) {
+        let (sx, sy, _, _) = self.physical(0.0, 0.0);
+        (self.origin_x + (x - sx) / self.scale, self.origin_y + (y - sy) / self.scale, w / self.scale, h / self.scale)
     }
 }
 
@@ -279,17 +321,4 @@ pub fn screens() -> Vec<ScreenInfo> {
     {
         Vec::new()
     }
-}
-
-/// Create the tiny file the drag-out demo promises. A real batch would stream
-/// from the network; `Growing` falls back to a complete local file.
-pub fn drag_demo_file() -> PathBuf {
-    let dir = std::env::temp_dir().join("tenkai-a0");
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("Tenkai A0 drag.txt");
-    let _ = std::fs::write(
-        &path,
-        "This file was dragged out of a GPUI window by tenkai-core.\n",
-    );
-    path
 }
