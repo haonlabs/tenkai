@@ -1,0 +1,36 @@
+# cargo-packager configuration for the GPUI app.
+#
+# cargo-packager reads paths relative to this file's directory, so the
+# workspace root is two levels up:
+#   cargo packager --release -p tenkai-app
+#
+# Versions: keep `version` in step with crates/tenkai-app/Cargo.toml
+# (release.yml checks it after the switch-over, like tauri.conf.json today).
+name = "tenkai-app"
+productName = "Tenkai"
+version = "0.0.0"
+identifier = "id.haonlabs.tenkai"
+description = "Share one keyboard, mouse and clipboard across your computers."
+publisher = "haonlabs"
+copyright = "Copyright © 2026 haonlabs"
+licenseFile = "../../LICENSE"
+authors = ["haonlabs"]
+
+outDir = "../../target/release/bundle"
+binariesDir = "../../target/release"
+binaries = [{ path = "tenkai-app", main = true }]
+beforePackagingCommand = "cargo build -p tenkai-app --release"
+
+# A .icns is copied as-is on macOS; the .ico is the Windows installer icon.
+icons = ["../../src-tauri/icons/icon.icns", "../../src-tauri/icons/icon.ico"]
+
+[macos]
+# Same ad-hoc signature as the Tauri builds (tauri.conf.json: signingIdentity "-").
+signingIdentity = "-"
+entitlements = "entitlements.plist"
+infoPlistPath = "Info.plist"
+
+[nsis]
+# The Tauri NSIS installer's defaults: install into %LOCALAPPDATA%\Tenkai and
+# register under Software\Microsoft\Windows\CurrentVersion\Uninstall\Tenkai.
+installMode = "currentUser"
