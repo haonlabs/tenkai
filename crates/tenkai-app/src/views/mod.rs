@@ -109,6 +109,8 @@ impl Render for Shell {
                             .flex_1()
                             .min_w_0()
                             .overflow_y_scroll()
+                            .bg(theme.ink)
+                            .text_color(theme.fg)
                             .p_6()
                             .child(page(route, &self.state, window, cx)),
                     ),
@@ -213,11 +215,13 @@ fn nav_item(
 }
 
 /// Dispatch one page; adding a `Route` without a view is a compile error here.
+///
+/// `&mut` so a screen can create a widget entity during its first paint (Home's add-by-IP field).
 fn page(
     route: Route,
     state: &Entity<AppState>,
     window: &mut Window,
-    cx: &Context<Shell>,
+    cx: &mut Context<Shell>,
 ) -> AnyElement {
     match route {
         Route::Home => home::render(state, cx),

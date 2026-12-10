@@ -1,0 +1,387 @@
+//! In-app updates for the GPUI app.
+//!
+//! Tenkai keeps the feed it has used since 0.9.10: `latest.json` (Tauri's static
+//! manifest shape) listing one signed artifact per updater target. The artifact
+//! is signed with the same minisign key as the Tauri builds, so an installed
+//! 0.9.x app can move to the GPUI release through the same file. Nothing here
+//! trusts a download until its signature verifies against that key.
+
+use std::collections::HashMap;
+use std::io::Read;
+
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
+
+use minisign_verify::{PublicKey, Signature};
+use serde::Deserialize;
+
+/// The release feed.
+pub const DEFAULT_ENDPOINT: &str =
+    "https://github.com/haonlabs/tenkai/releases/latest/download/latest.json";
+
+/// `TENKAI_UPDATE_URL` and `TENKAI_UPDATE_PUBKEY` exist only so a debug build
+/// can run a local update test. A release build must never let its environment
+/// choose the feed or the trust root: anything that can set the app's
+/// environment could otherwise point it at a malicious update.
+const ENV_OVERRIDES: bool = cfg!(debug_assertions);
+
+/// The Tenkai updater public key from `src-tauri/tauri.conf.json` (base64 of a
+/// whole `minisign.pub` file).
+const PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM5MDFERUExNzQ3OEI1NzEKUldSeHRYaDBvZDRCeWR2Vms4a29JTnNpSUQrSTFyeHRpNEdNZnBlSDlKUHd1cjNBcWYyUlAyQ1cK";
+
+/// Downloading an update keeps the whole artifact in memory (a `.app.tar.gz`
+/// is tens of megabytes), so refuse anything absurd before allocating.
+const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
+
+#[derive(Debug, Clone)]
+pub struct Available {
+    pub version: String,
+    pub notes: Option<String>,
+    url: String,
+    signature: String,
+}
+
+#[derive(Deserialize)]
+struct Manifest {
+    version: String,
+    #[serde(default)]
+    notes: Option<String>,
+    platforms: HashMap<String, Platform>,
+}
+
+#[derive(Deserialize)]
+struct Platform {
+    url: String,
+    signature: String,
+}
+
+/// `darwin-aarch64` or `windows-x86_64`, the keys Tauri's feed already uses.
+fn target_key() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Some("darwin-aarch64"),
+        ("windows", "x86_64") => Some("windows-x86_64"),
+        _ => None,
+    }
+}
+
+fn endpoint() -> String {
+    endpoint_with(|name| std::env::var(name).ok(), ENV_OVERRIDES)
+}
+
+fn endpoint_with(env: impl Fn(&str) -> Option<String>, enabled: bool) -> String {
+    if enabled && let Some(url) = env("TENKAI_UPDATE_URL") {
+        return url;
+    }
+    DEFAULT_ENDPOINT.to_string()
+}
+
+fn public_key() -> Result<PublicKey, String> {
+    PublicKey::decode(&public_key_text(
+        |name| std::env::var(name).ok(),
+        ENV_OVERRIDES,
+    )?)
+    .map_err(|e| format!("unreadable update key: {e}"))
+}
+
+fn public_key_text(env: impl Fn(&str) -> Option<String>, enabled: bool) -> Result<String, String> {
+    if enabled && let Some(text) = env("TENKAI_UPDATE_PUBKEY") {
+        return Ok(text);
+    }
+    use base64::Engine as _;
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(PUBLIC_KEY)
+        .map_err(|e| format!("bundled update key is not base64: {e}"))?;
+    String::from_utf8(decoded).map_err(|e| format!("bundled update key is not text: {e}"))
+}
+
+/// Fetch the feed and return the release when it is newer than this build.
+pub fn check() -> Result<Option<Available>, String> {
+    let Some(target) = target_key() else {
+        return Err(format!(
+            "updates are not published for {}-{}",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        ));
+    };
+
+    let url = endpoint();
+    let mut response = ureq::get(&url)
+        .call()
+        .map_err(|e| format!("could not fetch {url}: {e}"))?;
+    let body = response
+        .body_mut()
+        .with_config()
+        .limit(1024 * 1024)
+        .read_to_string()
+        .map_err(|e| format!("could not read the update feed: {e}"))?;
+    let manifest: Manifest =
+        serde_json::from_str(&body).map_err(|e| format!("malformed update feed: {e}"))?;
+
+    let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))
+        .map_err(|e| format!("this build has an unreadable version: {e}"))?;
+    let next = semver::Version::parse(&manifest.version)
+        .map_err(|e| format!("the feed has an unreadable version: {e}"))?;
+    if next <= current {
+        return Ok(None);
+    }
+
+    let Some(platform) = manifest.platforms.get(target) else {
+        return Ok(None);
+    };
+    Ok(Some(Available {
+        version: manifest.version,
+        notes: manifest.notes,
+        url: platform.url.clone(),
+        signature: platform.signature.clone(),
+    }))
+}
+
+/// Check, download, verify, install and relaunch. Returns `Ok(None)` when this
+/// build is already current; otherwise it never returns because the process is
+/// replaced by the new one (macOS) or exits for the installer (Windows).
+///
+/// `progress` is called with bytes downloaded and the total when the server
+/// supplies one (`Content-Length`).
+pub fn check_and_install(
+    mut progress: impl FnMut(u64, Option<u64>),
+) -> Result<Option<String>, String> {
+    let Some(update) = check()? else {
+        return Ok(None);
+    };
+    let bytes = download(&update, &mut progress)?;
+    verify(&bytes, &update.signature)?;
+    install(&bytes)?;
+    finish();
+}
+
+fn download(
+    update: &Available,
+    progress: &mut impl FnMut(u64, Option<u64>),
+) -> Result<Vec<u8>, String> {
+    let mut response = ureq::get(&update.url)
+        .call()
+        .map_err(|e| format!("could not download {}: {e}", update.url))?;
+    let total = response.body().content_length();
+    if total.is_some_and(|total| total > MAX_DOWNLOAD) {
+        return Err(format!(
+            "the update is {} bytes, larger than the {} byte limit",
+            total.unwrap_or_default(),
+            MAX_DOWNLOAD
+        ));
+    }
+
+    let mut reader = response.body_mut().with_config().reader();
+    let mut bytes = Vec::with_capacity(total.unwrap_or(0).min(MAX_DOWNLOAD) as usize);
+    let mut chunk = [0u8; 64 * 1024];
+    let mut done = 0u64;
+    loop {
+        let read = reader
+            .read(&mut chunk)
+            .map_err(|e| format!("the update download stopped: {e}"))?;
+        if read == 0 {
+            break;
+        }
+        done += read as u64;
+        if done > MAX_DOWNLOAD {
+            return Err(format!("the update is larger than {MAX_DOWNLOAD} bytes"));
+        }
+        bytes.extend_from_slice(&chunk[..read]);
+        progress(done, total);
+    }
+    Ok(bytes)
+}
+
+fn verify(bytes: &[u8], signature: &str) -> Result<(), String> {
+    let signature =
+        Signature::decode(signature).map_err(|e| format!("unreadable update signature: {e}"))?;
+    public_key()?
+        .verify(bytes, &signature, false)
+        .map_err(|e| format!("the update is not signed by Tenkai: {e}"))
+}
+
+#[cfg(target_os = "macos")]
+fn install(bytes: &[u8]) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let target = macos_bundle()?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| format!("{} has no parent directory", target.display()))?;
+
+    // The swap is two renames, so the temporary bundle must sit on the same
+    // volume as the installed app.
+    let temp = tempfile::Builder::new()
+        .prefix("tenkai-update-")
+        .tempdir_in(parent)
+        .map_err(|e| format!("could not make room next to {}: {e}", target.display()))?;
+    let staged = temp.path().join("Tenkai.app");
+    std::fs::create_dir_all(&staged)
+        .map_err(|e| format!("could not create {}: {e}", staged.display()))?;
+
+    let decoder = flate2::read::GzDecoder::new(bytes);
+    let mut archive = tar::Archive::new(decoder);
+    let entries = archive
+        .entries()
+        .map_err(|e| format!("unreadable update archive: {e}"))?;
+    for entry in entries {
+        let mut entry = entry.map_err(|e| format!("unreadable update archive: {e}"))?;
+        // The tarball holds `Tenkai.app/...`; strip the bundle name because the
+        // temporary directory itself becomes the new bundle.
+        let relative: PathBuf = entry
+            .path()
+            .map_err(|e| format!("bad path in update archive: {e}"))?
+            .iter()
+            .skip(1)
+            .collect();
+        if relative.as_os_str().is_empty() {
+            continue;
+        }
+        let out = staged.join(&relative);
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("could not create {}: {e}", parent.display()))?;
+        }
+        entry
+            .unpack(&out)
+            .map_err(|e| format!("could not unpack {}: {e}", out.display()))?;
+    }
+    if !staged.join("Contents/MacOS").is_dir() {
+        return Err("the update archive is not a macOS app bundle".into());
+    }
+    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))
+        .map_err(|e| format!("could not set permissions on the new app: {e}"))?;
+
+    let previous = temp.path().join("previous.app");
+    std::fs::rename(&target, &previous)
+        .map_err(|e| format!("could not move the old app aside: {e}"))?;
+    if let Err(e) = std::fs::rename(&staged, &target) {
+        let _ = std::fs::rename(&previous, &target);
+        return Err(format!("could not put the new app in place: {e}"));
+    }
+    // `previous` and the staging directory go away with `temp`.
+    Ok(())
+}
+
+/// The `.app` bundle this executable lives in.
+#[cfg(target_os = "macos")]
+fn macos_bundle() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("could not find this app: {e}"))?;
+    exe.ancestors()
+        .find(|path| path.extension().is_some_and(|ext| ext == "app"))
+        .map(PathBuf::from)
+        .ok_or_else(|| format!("{} is not inside a .app bundle", exe.display()))
+}
+
+#[cfg(target_os = "windows")]
+fn install(bytes: &[u8]) -> Result<(), String> {
+    let setup =
+        std::env::temp_dir().join(format!("tenkai-{}-setup.exe", env!("CARGO_PKG_VERSION")));
+    std::fs::write(&setup, bytes).map_err(|e| format!("could not save the installer: {e}"))?;
+    // Passive, restart when done: the same flags the Tauri updater passes.
+    std::process::Command::new(&setup)
+        .args(["/P", "/R"])
+        .spawn()
+        .map_err(|e| format!("could not start the installer: {e}"))?;
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn install(_bytes: &[u8]) -> Result<(), String> {
+    Err("updates are only supported on macOS and Windows".into())
+}
+
+/// End this process. On macOS the bundle has already been replaced, so start
+/// the executable now at that path. On Windows the installer (started with
+/// `/R`) kills this process and restarts the new build itself.
+#[cfg(target_os = "macos")]
+fn finish() -> ! {
+    match std::env::current_exe() {
+        Ok(exe) => {
+            if let Err(e) = std::process::Command::new(&exe)
+                .env_remove("TENKAI_UPDATE")
+                .spawn()
+            {
+                eprintln!("could not relaunch {}: {e}", exe.display());
+            }
+        }
+        Err(e) => eprintln!("could not find this app to relaunch it: {e}"),
+    }
+    std::process::exit(0);
+}
+
+#[cfg(target_os = "windows")]
+fn finish() -> ! {
+    std::process::exit(0);
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn finish() -> ! {
+    std::process::exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn environment(name: &str) -> Option<String> {
+        match name {
+            "TENKAI_UPDATE_URL" => Some("http://127.0.0.1:9/latest.json".into()),
+            "TENKAI_UPDATE_PUBKEY" => Some("untrusted comment: not a key\nAAAA".into()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn environment_overrides_are_off_in_release_configuration() {
+        // A debug build may pick a local feed; a release build must keep both
+        // the feed and the signing key baked in.
+        assert_eq!(
+            endpoint_with(environment, true),
+            "http://127.0.0.1:9/latest.json"
+        );
+        assert_eq!(endpoint_with(environment, false), DEFAULT_ENDPOINT);
+
+        assert_eq!(
+            public_key_text(environment, true).unwrap(),
+            "untrusted comment: not a key\nAAAA"
+        );
+        let release_key = public_key_text(environment, false).unwrap();
+        assert_ne!(release_key, "untrusted comment: not a key\nAAAA");
+        assert!(PublicKey::decode(&release_key).is_ok());
+    }
+
+    #[test]
+    fn compiled_build_uses_the_expected_override_policy() {
+        // Run under `cargo test --release` this asserts the environment loses.
+        assert_eq!(ENV_OVERRIDES, cfg!(debug_assertions));
+        let expected = if cfg!(debug_assertions) {
+            "http://127.0.0.1:9/latest.json"
+        } else {
+            DEFAULT_ENDPOINT
+        };
+        assert_eq!(endpoint_with(environment, ENV_OVERRIDES), expected);
+    }
+
+    #[test]
+    fn bundled_key_decodes() {
+        // The key in tauri.conf.json must stay usable here; a typo would only
+        // show up as "every update is forged".
+        assert!(public_key().is_ok());
+    }
+
+    #[test]
+    fn newer_versions_are_newer() {
+        let current = semver::Version::parse("0.9.12").unwrap();
+        assert!(semver::Version::parse("0.10.0").unwrap() > current);
+        assert!(semver::Version::parse("0.9.12").unwrap() <= current);
+    }
+
+    #[test]
+    fn project_platform_key_is_known() {
+        // This crate only ships for the two targets with a feed entry.
+        assert!(matches!(
+            target_key(),
+            Some("darwin-aarch64") | Some("windows-x86_64")
+        ));
+    }
+}
