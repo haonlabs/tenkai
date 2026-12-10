@@ -23,15 +23,14 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        Arc, Mutex,
     },
     time::Duration,
 };
 
 use base64::Engine;
 use tenkai_core::{
-    Core, Event, Host, State,
     api::transfers,
     journal,
     kvm::{self, Msg},
@@ -42,6 +41,7 @@ use tenkai_core::{
     },
     platform::{self, Edge, Rect},
     settings::Settings,
+    Core, Event, Host, State,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -222,7 +222,15 @@ fn main() {
             let utf16: Vec<u8> = full.encode_utf16().flat_map(u16::to_le_bytes).collect();
             let b64 = base64::engine::general_purpose::STANDARD.encode(utf16);
             let line = format!("powershell -NoProfile -NonInteractive -EncodedCommand {b64}");
-            shell(&core, &rt, &paired, &line, &format!("__END_{nonce}"), 1, 120);
+            shell(
+                &core,
+                &rt,
+                &paired,
+                &line,
+                &format!("__END_{nonce}"),
+                1,
+                120,
+            );
         }
         "cmd" => {
             let nonce = nonce();
@@ -290,12 +298,14 @@ fn screens(settings: &Settings) -> Vec<Rect> {
         .values()
         .next()
         .map(|p| vec![p.monitor])
-        .unwrap_or_else(|| vec![Rect {
-            x: 0.0,
-            y: 0.0,
-            w: 3600.0,
-            h: 2338.0,
-        }])
+        .unwrap_or_else(|| {
+            vec![Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 3600.0,
+                h: 2338.0,
+            }]
+        })
 }
 
 fn addr(core: &Arc<Core>, fp: &str, port: impl Fn(&DeviceInfo) -> u16) -> Option<SocketAddr> {
@@ -420,7 +430,11 @@ fn send(core: &Arc<Core>, rt: &tokio::runtime::Handle, fp: &str, rest: &[String]
     println!(
         "TEST sending {} file(s), {} bytes",
         files.len(),
-        files.iter().filter_map(|(p, _)| std::fs::metadata(p).ok()).map(|m| m.len()).sum::<u64>()
+        files
+            .iter()
+            .filter_map(|(p, _)| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .sum::<u64>()
     );
     SENT.store(0, Ordering::SeqCst);
     FAILED.store(0, Ordering::SeqCst);
@@ -469,20 +483,17 @@ async fn read_msg(s: &mut (impl tokio::io::AsyncRead + Unpin)) -> std::io::Resul
     Msg::decode(&b).ok_or_else(|| std::io::Error::other("bad kvm frame"))
 }
 
-async fn kvm_clipboard(
-    raw: &Tls,
-    to: SocketAddr,
-    fp: &str,
-    text: &str,
-) -> Result<(), String> {
+async fn kvm_clipboard(raw: &Tls, to: SocketAddr, fp: &str, text: &str) -> Result<(), String> {
     let (mut s, _) = raw.connect(to, Some(fp)).await.map_err(|e| e.to_string())?;
     // as if the cursor had crossed into the peer: it takes over its input from here
-    s.write_all(&Msg::Enter {
-        edge: Edge::Left,
-        y: 0.5,
-        dwell: 150,
-    }
-    .encode())
+    s.write_all(
+        &Msg::Enter {
+            edge: Edge::Left,
+            y: 0.5,
+            dwell: 150,
+        }
+        .encode(),
+    )
     .await
     .map_err(|e| e.to_string())?;
     let mut frame = Msg::Clipboard {
@@ -519,7 +530,9 @@ async fn kvm_clipboard(
         }
         match tokio::time::timeout(left, read_msg(&mut s)).await {
             Ok(Ok(Msg::Return { y })) => {
-                println!("TEST peer returned control at y={y:.2} (clipboard back: {got_clipboard})");
+                println!(
+                    "TEST peer returned control at y={y:.2} (clipboard back: {got_clipboard})"
+                );
                 return Ok(());
             }
             Ok(Ok(Msg::Refuse(r))) => return Err(format!("refused: {r:?}")),
@@ -625,7 +638,9 @@ fn dav(core: &Arc<Core>, rt: &tokio::runtime::Handle, fp: &str, rest: &[String])
     };
     let r = rt.block_on(async {
         let mut s = core.open_service(fp, kvm::Service::Files).await?;
-        s.write_all(request.as_bytes()).await.map_err(|e| e.to_string())?;
+        s.write_all(request.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         let _ = tokio::time::timeout(Duration::from_secs(10), s.read_to_end(&mut out)).await;
         Ok::<_, String>(out)
