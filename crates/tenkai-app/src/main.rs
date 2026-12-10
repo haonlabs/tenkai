@@ -44,7 +44,7 @@ use tenkai_core::{
 };
 
 use host::{GeometryMap, HostLink, HostRequest};
-use state::{spawn_event_drain, AppState};
+use state::{spawn_event_drain, AppState, Route};
 use views::{portal::OverlayView, Shell};
 
 actions!(tenkai, [HideMain]);
@@ -153,6 +153,23 @@ fn main() {
         };
         tenkai_app::theme::set_accent(cx, views::rgba_from_hex(look));
         tenkai_app::sound::set_enabled(sound);
+        // QA hook for screenshots: TENKAI_MODE=light|dark pins the palette without
+        // touching the system appearance. Unset means "follow the window".
+        if let Ok(mode) = std::env::var("TENKAI_MODE") {
+            let mode = match mode.to_ascii_lowercase().as_str() {
+                "light" => tenkai_app::theme::Mode::Light,
+                "dark" => tenkai_app::theme::Mode::Dark,
+                _ => tenkai_app::theme::Mode::System,
+            };
+            tenkai_app::theme::set_mode(cx, mode);
+        }
+        // QA hook: TENKAI_ROUTE=mark opens a screen straight away (screenshots).
+        if std::env::var("TENKAI_ROUTE").is_ok_and(|route| route.eq_ignore_ascii_case("mark")) {
+            app_state.update(cx, |state, cx| {
+                state.route = Route::Mark;
+                cx.notify();
+            });
+        }
 
         spawn_event_drain(cx, app_state.clone(), &core);
         spawn_host_loop(cx, link, app_state.clone(), core.clone());
