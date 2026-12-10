@@ -181,13 +181,15 @@ impl AppState {
             let s = core.state.lock().unwrap();
             (s.settings.look, s.settings.sound, s.outbox.clone())
         };
+        // a launch that was handed files (`--send`) opens on the Outbox, like the Tauri build
+        let route = if outbox.is_empty() { Route::Home } else { Route::Outbox };
         Self {
             core,
             downloads,
             device,
             peers: HashMap::new(),
             screens,
-            route: Route::Home,
+            route,
             overlays: HashMap::new(),
             prompts: Vec::new(),
             pair_codes: HashMap::new(),
