@@ -7686,6 +7686,7 @@ dependencies = [
 name = "tenkai-app"
 version = "0.0.0"
 dependencies = [
+ "block2 0.6.2",
  "cpal",
  "env_logger",
  "global-hotkey 0.11.0",
@@ -7694,7 +7695,9 @@ dependencies = [
  "image",
  "log",
  "muda 0.22.2",
+ "notify-rust",
  "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "raw-window-handle",
  "tenkai-core",

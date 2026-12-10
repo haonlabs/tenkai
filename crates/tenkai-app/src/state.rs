@@ -224,7 +224,11 @@ impl AppState {
             Event::Spatial { window, .. } => {
                 self.overlay(&window);
             }
-            Event::Notify { title, body } => self.notice(format!("{title}: {body}")),
+            Event::Notify { title, body } => {
+                // the window may be hidden in the menu bar: this is how the user actually sees it
+                crate::notify::show(&title, &body);
+                self.notice(format!("{title}: {body}"));
+            }
             Event::Transfer(event) => self.transfer(event),
             Event::Update { done, total } => self.update = Some((done, total)),
             Event::Outbox => {

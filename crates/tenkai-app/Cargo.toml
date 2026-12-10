@@ -19,7 +19,10 @@ env_logger = "0.11"
 log = "0.4"
 cpal = "0.18.2"
 unicode-segmentation = "1"
+notify-rust = "4.18"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry"] }
+block2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSApplication", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSNotification", "NSAppleEventDescriptor", "NSAppleEventManager", "objc2-core-services"] }
