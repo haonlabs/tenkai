@@ -1,9 +1,51 @@
 # A0 spike: proves the GPUI-only desktop shell on macOS, checks on Windows.
 [package]
 name = "tenkai-app"
-version = "0.0.0"
+version.workspace = true
 edition = "2024"
 license = "Apache-2.0"
+description = "Share one keyboard, mouse and clipboard across your computers."
+
+# The release artifact name. Tauri shipped `tenkai` and `Tenkai_<v>_x64-setup.exe`;
+# cargo-packager names the installer after this binary, so a capital T keeps the
+# Windows installer name unchanged.
+[[bin]]
+name = "Tenkai"
+path = "src/main.rs"
+
+# cargo-packager config. It lives here rather than in Packager.toml so the
+# package version has one source: the workspace Cargo.toml above. Paths are
+# relative to this file, so the workspace root is two levels up:
+#   cargo packager --release -p tenkai-app
+[package.metadata.packager]
+name = "tenkai-app"
+productName = "Tenkai"
+identifier = "id.haonlabs.tenkai"
+publisher = "haonlabs"
+copyright = "Copyright © 2026 haonlabs"
+licenseFile = "../../LICENSE"
+authors = ["haonlabs"]
+outDir = "../../target/release/bundle"
+# binariesDir is left unset: cargo-packager derives it from the target triple,
+# so CI can build aarch64-apple-darwin even on an x64 runner.
+binaries = [{ path = "Tenkai", main = true }]
+beforePackagingCommand = "cargo build -p tenkai-app --release"
+# A .icns is copied as-is on macOS; the .ico is the Windows installer icon.
+icons = ["../../src-tauri/icons/icon.icns", "../../src-tauri/icons/icon.ico"]
+# ../.. is resolved to the workspace root. On macOS these land in
+# Tenkai.app/Contents/Resources, on Windows next to Tenkai.exe.
+resources = ["../../NOTICE", "../../THIRD-PARTY-LICENSES.html"]
+
+[package.metadata.packager.macos]
+# Same ad-hoc signature as the Tauri builds (tauri.conf.json: signingIdentity "-").
+signingIdentity = "-"
+entitlements = "entitlements.plist"
+infoPlistPath = "Info.plist"
+
+[package.metadata.packager.nsis]
+# The Tauri NSIS installer's defaults: install into %LOCALAPPDATA%\Tenkai and
+# register under Software\Microsoft\Windows\CurrentVersion\Uninstall\Tenkai.
+installMode = "currentUser"
 
 [dependencies]
 gpui = "=0.3.0"

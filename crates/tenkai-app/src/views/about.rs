@@ -21,20 +21,52 @@ use tenkai_app::ui::Button;
 const RELEASES_PAGE: &str = "https://github.com/haonlabs/tenkai/releases";
 const RELEASES_API: &str = "https://api.github.com/repos/haonlabs/tenkai/releases?per_page=10";
 const LOKA_URL: &str = "https://github.com/fanrsd/LOKA";
-/// The generated cargo-about page, next to the source tree in development and
-/// next to the executable in a bundle (R2 copies it there).
-fn licences_path() -> PathBuf {
-    let built = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../THIRD-PARTY-LICENSES.html");
-    if built.exists() {
-        return built;
-    }
-    std::env::current_exe()
+/// A file shipped with the app: the repository copy in development, otherwise
+/// the bundle. cargo-packager puts resources in `Contents/Resources` on macOS
+/// and next to the executable on Windows.
+fn bundle_file(name: &str) -> PathBuf {
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(name);
+    let Some(dir) = std::env::current_exe()
         .ok()
-        .and_then(|exe| {
-            exe.parent()
-                .map(|dir| dir.join("THIRD-PARTY-LICENSES.html"))
-        })
-        .unwrap_or(built)
+        .and_then(|exe| exe.parent().map(PathBuf::from))
+    else {
+        return source;
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let resources = dir.join("../Resources").join(name);
+        if resources.exists() {
+            return resources;
+        }
+    }
+    let beside = dir.join(name);
+    if beside.exists() {
+        return beside;
+    }
+    source
+}
+
+fn licences_path() -> PathBuf {
+    bundle_file("THIRD-PARTY-LICENSES.html")
+}
+
+fn notice_path() -> PathBuf {
+    bundle_file("NOTICE")
+}
+
+/// Open a licence file from the bundle, remembering the error if it is missing.
+fn open_licence_file(path: PathBuf, entity: Entity<AppState>, cx: &mut App) {
+    let result = std::fs::read(&path)
+        .map(|_| ())
+        .map_err(|e| format!("Couldn't read {}: {e}", path.display()));
+    let opened = result.is_ok();
+    UI.with(|ui| ui.borrow_mut().licence_error = result.err());
+    if opened {
+        cx.open_with_system(&path);
+    }
+    entity.update(cx, |_, cx| cx.notify());
 }
 
 #[derive(Clone, Debug)]
@@ -773,29 +805,34 @@ fn licences(
                     div()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
                         .gap_3()
                         .child(
                             Button::new("licences-open", "Open the full licence texts")
                                 .quiet()
-                                .on_click(move |_, _, cx| {
-                                    let source = licences_path();
-                                    let path = if source.exists() {
-                                        source
-                                    } else {
-                                        cache.join("THIRD-PARTY-LICENSES.html")
-                                    };
-                                    let result = std::fs::read(&path)
-                                        .map(|_| ())
-                                        .map_err(|e| format!("Couldn't read {}: {e}", path.display()));
-                                    UI.with(|ui| {
-                                        let mut ui = ui.borrow_mut();
-                                        ui.licence_error = result.err();
-                                    });
-                                    if path.exists() {
-                                        cx.open_with_system(&path);
+                                .on_click({
+                                    let entity = entity.clone();
+                                    move |_, _, cx| {
+                                        let source = licences_path();
+                                        let path = if source.exists() {
+                                            source
+                                        } else {
+                                            cache.join("THIRD-PARTY-LICENSES.html")
+                                        };
+                                        open_licence_file(path, entity.clone(), cx);
                                     }
-                                    entity.update(cx, |_, cx| cx.notify());
+                                })
+                                .render(theme),
+                        )
+                        .child(
+                            Button::new("licences-notice", "Open the NOTICE file")
+                                .quiet()
+                                .on_click({
+                                    let entity = entity.clone();
+                                    move |_, _, cx| {
+                                        open_licence_file(notice_path(), entity.clone(), cx);
+                                    }
                                 })
                                 .render(theme),
                         )
