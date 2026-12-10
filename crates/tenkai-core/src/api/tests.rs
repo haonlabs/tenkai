@@ -16,7 +16,7 @@ use crate::{
     state::{SharedState, State, BAND},
     Core,
 };
-use std::{collections::HashMap, net::SocketAddr, path::PathBuf, sync::{Arc, Mutex}};
+use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex}};
 use tokio::sync::watch;
 
 /// A host that records the windows it closes and answers one screen the size of a laptop.
@@ -39,15 +39,6 @@ impl Host for FakeHost {
     fn hide_window(&self, _: &str) {}
     fn show_main(&self) {}
     fn refresh_tray(&self) {}
-    fn allows_service(&self, _: kvm::Service, _: &str) -> bool {
-        false
-    }
-    fn on_service(&self, _: kvm::Service, _: String, _: crate::network::secure::Stream) {}
-    fn sync_clipboard(&self, _: SocketAddr, _: String) {}
-    fn hand_off_drag(&self, _: SocketAddr, _: String) -> Option<u64> {
-        None
-    }
-    fn hold_drag(&self, _: &str, _: u64) {}
     fn close_window(&self, label: &str) {
         self.closed.lock().unwrap().push(label.into());
     }

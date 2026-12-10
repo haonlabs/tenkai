@@ -7,14 +7,16 @@ use crate::{
     kvm,
     network::secure,
     platform::Rect,
-    transfers::received_dir,
 };
 use std::{
     net::IpAddr,
     sync::Arc,
 };
 use tauri::{AppHandle, Manager, State};
-use tenkai_core::{api::device::Device, Core};
+use tenkai_core::{
+    api::{device::Device, transfers::received_dir},
+    Core,
+};
 
 pub(crate) use tenkai_core::alias;
 
@@ -24,14 +26,9 @@ pub(crate) async fn open_service(app: &AppHandle, fingerprint: &str, service: kv
     core.open_service(fingerprint, service).await
 }
 
-/// `e` from talking to device `fp`, as a message the user can act on (`kvm::explain`).
-pub(crate) fn explain(app: &AppHandle, fp: &str, e: &std::io::Error) -> String {
-    app.state::<Arc<Core>>().inner().explain(fp, e)
-}
-
 #[tauri::command]
-pub fn get_device(app: AppHandle, core: State<'_, Arc<Core>>) -> Device {
-    core.device(received_dir(&app))
+pub fn get_device(core: State<'_, Arc<Core>>) -> Device {
+    core.device(received_dir(core.inner()))
 }
 
 /// Applies from the next crossing on.

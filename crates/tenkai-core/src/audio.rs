@@ -1,3 +1,4 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 //! Hear one computer's sound on the other, or use its microphone. The owner captures what it plays
 //! (system output loopback: WASAPI loopback on Windows, a CoreAudio process tap on macOS 14.6+, both via
 //! cpal) or its default input device, and streams raw PCM; the listener plays sound on its default
@@ -11,12 +12,11 @@
 //! chunk   frames u16 (1..=MAX_FRAMES) | frames * channels i16, interleaved
 //! ```
 
-use crate::{kvm::Service, network::secure::Stream};
+use crate::{event::Event, kvm::Service, network::secure::Stream, Core};
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
     FromSample, SampleFormat, SizedSample, StreamConfig,
 };
-use serde_json::json;
 use std::{
     collections::{HashMap, VecDeque},
     io,
@@ -26,10 +26,10 @@ use std::{
     },
     time::Duration,
 };
-use tauri::{async_runtime::JoinHandle, AppHandle, Emitter};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     sync::{mpsc, oneshot},
+    task::JoinHandle,
     time::timeout,
 };
 
@@ -364,21 +364,19 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// Plays paired device `fingerprint`'s sound here (`on`) or stops. Emits `sound`
 /// `{ device, on: false, error }` when it stops on its own.
-#[tauri::command]
-pub async fn set_listening(app: AppHandle, fingerprint: String, on: bool) -> Result<(), String> {
-    listen(app, fingerprint, on, Service::Sound).await
+pub async fn set_listening(core: &Arc<Core>, fingerprint: String, on: bool) -> Result<(), String> {
+    listen(core, fingerprint, on, Service::Sound).await
 }
 
 /// Plays paired device `fingerprint`'s microphone into the virtual cable (`on`) or stops. Emits `mic`
 /// `{ device, on: false, error }` when it stops on its own.
-#[tauri::command]
-pub async fn set_mic(app: AppHandle, fingerprint: String, on: bool) -> Result<(), String> {
-    listen(app, fingerprint, on, Service::Mic).await
+pub async fn set_mic(core: &Arc<Core>, fingerprint: String, on: bool) -> Result<(), String> {
+    listen(core, fingerprint, on, Service::Mic).await
 }
 
-async fn listen(app: AppHandle, fingerprint: String, on: bool, service: Service) -> Result<(), String> {
+async fn listen(core: &Arc<Core>, fingerprint: String, on: bool, service: Service) -> Result<(), String> {
     let mic = service == Service::Mic;
-    let (event, what) = if mic { ("mic", "microphone") } else { ("sound", "sound") };
+    let what = if mic { "microphone" } else { "sound" };
     let key = (service, fingerprint);
     if !on {
         if let Some((_, task)) = lock(&LISTENING).get_or_insert_default().remove(&key) {
@@ -389,7 +387,7 @@ async fn listen(app: AppHandle, fingerprint: String, on: bool, service: Service)
     if lock(&LISTENING).get_or_insert_default().contains_key(&key) {
         return Ok(());
     }
-    let mut s = crate::open_service(&app, &key.1, service).await?;
+    let mut s = core.open_service(&key.1, service).await?;
     let (rate, channels) = timeout(Duration::from_secs(5), read_header(&mut s))
         .await
         .map_err(|_| format!("That computer didn't start sharing its {what}"))?
@@ -399,7 +397,8 @@ async fn listen(app: AppHandle, fingerprint: String, on: bool, service: Service)
     let mine = key.clone();
     // held while spawning so a session that ends at once still finds itself registered
     let mut listening = lock(&LISTENING);
-    let task = tauri::async_runtime::spawn(async move {
+    let c = core.clone();
+    let task = core.handle().spawn(async move {
         let (mut bytes, mut samples) = (Vec::new(), Vec::new());
         let error = loop {
             tokio::select! {
@@ -416,7 +415,7 @@ async fn listen(app: AppHandle, fingerprint: String, on: bool, service: Service)
         if map.get(&mine).is_some_and(|(i, _)| *i == id) {
             map.remove(&mine);
             drop(listening);
-            let _ = app.emit(event, json!({ "device": mine.1, "on": false, "error": error }));
+            c.emit(Event::AudioStopped { mic, device: mine.1, error });
         }
     });
     if let Some((_, old)) = listening.get_or_insert_default().insert(key, (id, task)) {

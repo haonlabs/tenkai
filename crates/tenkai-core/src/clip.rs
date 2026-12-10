@@ -1,12 +1,13 @@
+// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 //! Clipboard pictures and files. Too big for a KVM frame, so they go over the transfer channel when the
 //! cursor crosses, off the input path; text stays in the session (kvm.rs). An unchanged clipboard never
 //! travels, and what just arrived is never sent back.
 
-use crate::{network::transfer, platform};
+use crate::{event::Event, network::transfer, platform, Core};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     path::PathBuf,
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 /// shortcut: copied files are sent eagerly when the cursor crosses, so a big copy stays home; upgrade to
@@ -155,9 +156,8 @@ impl History {
 static HISTORY: Mutex<History> = Mutex::new(History { items: Vec::new(), next: 1 });
 
 /// Watch this computer's clipboard (including what arrives from the other device) into Recent.
-pub fn watch(app: tauri::AppHandle) {
-    use tauri::Manager;
-    let Ok(dir) = app.path().app_cache_dir().map(|d| d.join("history")) else { return };
+pub fn watch(core: Arc<Core>) {
+    let dir = core.host.cache_dir().join("history");
     let _ = std::fs::remove_dir_all(&dir); // history doesn't outlive the app
     let _ = std::fs::create_dir_all(&dir);
     std::thread::spawn(move || {
@@ -167,7 +167,7 @@ pub fn watch(app: tauri::AppHandle) {
             if seen != Some(seq) {
                 seen = Some(seq);
                 if !platform::clipboard_concealed() && record(&dir) {
-                    notify(&app);
+                    core.emit(Event::ClipHistory);
                 }
             }
             std::thread::sleep(std::time::Duration::from_millis(700));
@@ -245,11 +245,6 @@ fn text_key(text: &str) -> u64 {
     s.finish()
 }
 
-fn notify(app: &tauri::AppHandle) {
-    use tauri::Emitter;
-    let _ = app.emit_to("main", "clip-history", ());
-}
-
 /// Cheap "did the clipboard change" counter, so the clipboard is only read when it did.
 fn change_count() -> i64 {
     #[cfg(target_os = "windows")]
@@ -260,14 +255,13 @@ fn change_count() -> i64 {
     0
 }
 
-#[tauri::command]
-pub fn clip_history() -> Vec<Entry> {
+/// The last few things copied on this computer, newest first.
+pub fn history() -> Vec<Entry> {
     HISTORY.lock().unwrap().items.iter().map(|it| it.entry.clone()).collect()
 }
 
 /// Put entry `id` back on the clipboard and on top of Recent (the watcher then sees it as already there).
-#[tauri::command]
-pub fn clip_restore(app: tauri::AppHandle, id: u64) -> Result<(), String> {
+pub fn restore(core: &Core, id: u64) -> Result<(), String> {
     let (key, data) = {
         let h = HISTORY.lock().unwrap();
         let it = h.items.iter().find(|it| it.entry.id == id).ok_or("That item is gone.")?;
@@ -281,7 +275,7 @@ pub fn clip_restore(app: tauri::AppHandle, id: u64) -> Result<(), String> {
         }
     }
     HISTORY.lock().unwrap().touch(key);
-    notify(&app);
+    core.emit(Event::ClipHistory);
     Ok(())
 }
 

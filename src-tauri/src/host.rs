@@ -1,24 +1,15 @@
 // Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
-//! What `tenkai_core::Core` still needs from Tauri: windows, the tray and the domains not yet moved
-//! (C2c–C2d). Each method is a one-line call into the module that will itself move into Core later.
+//! What `tenkai_core::Core` still needs from Tauri: windows and the tray. Each method is a one-line call
+//! into the module that will itself move into Core later.
 
 use crate::{
     device::screens,
-    kvm,
-    network::secure::Stream,
     platform::{Edge, Portal, Rect},
-    AppState,
 };
-use std::sync::Arc;
+use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
 pub(crate) struct TauriHost(pub(crate) AppHandle);
-
-macro_rules! state {
-    ($app:expr) => {
-        $app.state::<AppState>().inner().clone()
-    };
-}
 
 impl tenkai_core::Host for TauriHost {
     fn screens(&self) -> Vec<Rect> {
@@ -56,27 +47,16 @@ impl tenkai_core::Host for TauriHost {
         crate::tray::refresh_tray(&self.0)
     }
 
-    fn allows_service(&self, service: kvm::Service, fp: &str) -> bool {
-        crate::remote::allow_service(&state!(self.0), service, fp)
+    fn cache_dir(&self) -> PathBuf {
+        self.0.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir())
     }
 
-    fn on_service(&self, service: kvm::Service, _fp: String, stream: Stream) {
-        let state = state!(self.0);
-        crate::remote::on_service(&self.0, &state, service, stream)
+    fn download_dir(&self) -> PathBuf {
+        self.0.path().download_dir().or_else(|_| self.0.path().app_data_dir()).unwrap_or_else(|_| std::env::temp_dir())
     }
 
-    fn sync_clipboard(&self, to: std::net::SocketAddr, fp: String) {
-        crate::transfers::sync_clipboard(self.0.clone(), to, fp)
-    }
-
-    fn hand_off_drag(&self, to: std::net::SocketAddr, fp: String) -> Option<u64> {
-        let engine = self.0.state::<Arc<dyn crate::platform::SpatialPlatformEngine>>().inner().clone();
-        let state = state!(self.0);
-        crate::transfers::hand_off_drag(&self.0, &engine, &state, to, fp)
-    }
-
-    fn hold_drag(&self, label: &str, batch: u64) {
-        crate::transfers::hold_drag(&self.0, label, batch)
+    fn diagnostics(&self) -> String {
+        crate::checks::report(&self.0)
     }
 
     fn close_window(&self, label: &str) {

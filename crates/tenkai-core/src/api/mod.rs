@@ -5,7 +5,9 @@
 pub mod device;
 pub mod pairing;
 pub mod portals;
+pub mod remote;
 pub mod session;
+pub mod transfers;
 
 #[cfg(test)]
 mod tests;

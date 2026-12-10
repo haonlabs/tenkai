@@ -1,25 +1,16 @@
 // Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 #[cfg(desktop)]
-mod audio;
-#[cfg(desktop)]
 mod checks;
-#[cfg(desktop)]
-mod clip;
+mod commands;
 mod device;
+mod drag;
 mod events;
 mod host;
-mod notify;
 mod overlay;
 mod pairing;
 mod portals;
-mod remote;
 mod session;
-mod transfers;
 mod tray;
-#[cfg(desktop)]
-mod share;
-#[cfg(desktop)]
-mod shell;
 #[cfg(desktop)]
 mod update;
 
@@ -34,17 +25,15 @@ use crate::{
     device::alias,
     host::TauriHost,
     settings::Settings,
-    transfers::{paste_recent, receive_outbox, send_args, spawn_transfer_server},
     tray::{set_autostart, setup_tray, show_main},
 };
 #[cfg(target_os = "macos")]
 use crate::tray::{hide_to_tray, install_quit_guard};
 #[cfg(target_os = "windows")]
-use crate::transfers::install_send_to;
+use tenkai_core::api::transfers::install_send_to;
 #[cfg(target_os = "windows")]
 use crate::tray::spawn_hang_watchdog;
-// Modules outside the split still call this through `crate::open_service`.
-pub(crate) use crate::device::open_service;
+use tenkai_core::api::transfers::send_args;
 use network::{
     discovery::{DeviceInfo, DeviceType},
     secure::{Identity, Tls},
@@ -95,8 +84,8 @@ pub fn run() {
                 let files = send_args(&args);
                 if files.is_empty() {
                     show_main(app);
-                } else {
-                    receive_outbox(app, files);
+                } else if let Some(core) = app.try_state::<Arc<Core>>() {
+                    core.inner().receive_outbox(files);
                 }
             }))
             .plugin(
@@ -105,7 +94,9 @@ pub fn run() {
                     .expect("Ctrl+Alt+V")
                     .with_handler(move |app, s, e| {
                         if *s == paste && e.state() == ShortcutState::Released {
-                            paste_recent(app);
+                            if let Some(core) = app.try_state::<Arc<Core>>() {
+                                core.inner().paste_recent();
+                            }
                         }
                     })
                     .build(),
@@ -130,8 +121,8 @@ pub fn run() {
             #[cfg(desktop)]
             checks::troubleshoot,
             device::set_cursor_prefs,
-            transfers::cancel_transfer,
-            transfers::reveal,
+            commands::cancel_transfer,
+            commands::reveal,
             device::add_host,
             device::remove_host,
             checks::allow_firewall,
@@ -139,36 +130,36 @@ pub fn run() {
             checks::lock_screen,
             checks::allow_input,
             checks::open_url,
-            transfers::set_sharing,
-            transfers::set_received,
+            commands::set_sharing,
+            commands::set_received,
             device::wake,
-            transfers::send_paths,
-            transfers::take_outbox,
+            commands::send_paths,
+            commands::take_outbox,
             session::control,
             session::disconnect,
             #[cfg(desktop)]
-            clip::clip_history,
+            commands::clip_history,
             #[cfg(desktop)]
-            clip::clip_restore,
+            commands::clip_restore,
             #[cfg(desktop)]
-            shell::term_open,
+            commands::term_open,
             #[cfg(desktop)]
-            shell::term_write,
+            commands::term_write,
             #[cfg(desktop)]
-            shell::term_resize,
+            commands::term_resize,
             #[cfg(desktop)]
-            shell::term_close,
+            commands::term_close,
             #[cfg(desktop)]
-            share::open_share,
+            commands::open_share,
             #[cfg(desktop)]
-            audio::set_listening,
+            commands::set_listening,
             #[cfg(desktop)]
-            audio::set_mic,
+            commands::set_mic,
             #[cfg(desktop)]
             update::check_update,
             #[cfg(desktop)]
             update::install_update,
-            notify::set_mirroring
+            commands::set_mirroring
         ])
         // closing the window keeps Tenkai sharing from the tray; "Quit Tenkai" there ends it
         .on_window_event(|window, event| {
@@ -249,7 +240,7 @@ pub fn run() {
 
             core.start_discovery();
             core.start_watchdog();
-            spawn_transfer_server(&handle, state.clone(), tls)?;
+            core.spawn_transfer_server()?;
             let h = handle.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = telemetry::listen(PORTS.0, |p| {
@@ -268,7 +259,7 @@ pub fn run() {
                 setup_tray(app)?;
                 #[cfg(target_os = "macos")]
                 install_quit_guard();
-                clip::watch(handle.clone());
+                tenkai_core::clip::watch(core.clone());
                 #[cfg(target_os = "windows")]
                 spawn_hang_watchdog(handle.clone());
             }
@@ -283,7 +274,9 @@ pub fn run() {
         match &e {
             // files dropped on the Dock icon or opened with Tenkai from Finder
             tauri::RunEvent::Opened { urls } => {
-                receive_outbox(app, urls.iter().filter_map(|u| u.to_file_path().ok()).collect());
+                if let Some(core) = app.try_state::<Arc<Core>>() {
+                    core.inner().receive_outbox(urls.iter().filter_map(|u| u.to_file_path().ok()).collect());
+                }
             }
             // Cmd+Q and the Dock's Quit: stay in the menu bar, like a menu bar app (the tray's Quit sets REAL_QUIT)
             tauri::RunEvent::ExitRequested { api, code, .. }
