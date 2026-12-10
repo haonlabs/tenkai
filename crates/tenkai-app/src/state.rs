@@ -4,7 +4,12 @@
 //! Rule: views never poll Core. They read this snapshot and call a Core method for actions;
 //! Core tells them what changed through [`AppState::apply`].
 
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::Arc,
+    time::Instant,
+};
 
 use gpui::{App, Entity};
 use tenkai_core::{
@@ -139,6 +144,8 @@ pub struct TransferRow {
     pub done: u64,
     pub total: u64,
     pub state: TransferState,
+    /// when the row first appeared, for the speed and time-left estimate
+    pub start: Instant,
 }
 
 /// A crossing in progress, for the title bar and Home.
@@ -332,6 +339,7 @@ impl AppState {
         peers
     }
 
+    #[allow(dead_code)] // device rows and pairing prompts still use this
     pub fn is_paired(&self, fingerprint: &str) -> bool {
         self.device.paired.iter().any(|p| p.fingerprint == fingerprint)
     }
@@ -371,7 +379,8 @@ impl AppState {
         match event {
             TransferEvent::Progress { id, outgoing, name, done, total } => {
                 let row = self.row(id);
-                *row = TransferRow { id, outgoing, name, done, total, state: TransferState::Active };
+                let start = row.start;
+                *row = TransferRow { id, outgoing, name, done, total, state: TransferState::Active, start };
             }
             TransferEvent::Sent { id } => {
                 if let Some(row) = self.transfers.iter_mut().find(|r| r.id == id) {
@@ -385,7 +394,8 @@ impl AppState {
             }
             TransferEvent::Failed { id, outgoing, name, error } => {
                 let row = self.row(id);
-                *row = TransferRow { id, outgoing, name, done: 0, total: 0, state: TransferState::Failed(error) };
+                let (done, total, start) = (row.done, row.total, row.start);
+                *row = TransferRow { id, outgoing, name, done, total, state: TransferState::Failed(error), start };
             }
             // clipboard payloads and drag manifests are for other pieces
             TransferEvent::Text { .. } | TransferEvent::ClipImage { .. } | TransferEvent::ClipFiles { .. } | TransferEvent::Manifest { .. } => {}
@@ -396,11 +406,20 @@ impl AppState {
         let at = match self.transfers.iter().position(|r| r.id == id) {
             Some(at) => at,
             None => {
-                self.transfers.push(TransferRow { id, outgoing: true, name: String::new(), done: 0, total: 0, state: TransferState::Active });
+                self.transfers.push(TransferRow { id, outgoing: true, name: String::new(), done: 0, total: 0, state: TransferState::Active, start: Instant::now() });
+                // the Transfers screen is a short stack, as the React panel was
+                if self.transfers.len() > 4 {
+                    self.transfers.remove(0);
+                }
                 self.transfers.len() - 1
             }
         };
         &mut self.transfers[at]
+    }
+
+    /// Drop a finished (or cancelled) row: the ✕ on the Transfers screen.
+    pub fn dismiss_transfer(&mut self, id: u64) {
+        self.transfers.retain(|row| row.id != id);
     }
 
     /// The whole look in one line, for the stub pages that only report it.
