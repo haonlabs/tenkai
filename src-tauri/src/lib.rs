@@ -502,9 +502,31 @@ fn hide_to_tray(app: &AppHandle) {
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 }
 
+/// The system is logging out, restarting or shutting down: such a quit must never become hide-to-menu-bar.
+/// `applicationShouldTerminate:` carries the reason in the quit Apple event's `kAEQuitReason` (`why?`)
+/// attribute; the power-off notification sets the same flag as a fallback.
+#[cfg(target_os = "macos")]
+fn system_is_quitting() -> bool {
+    use objc2_foundation::NSAppleEventManager;
+
+    const QUIT_REASON: u32 = u32::from_be_bytes(*b"why?");
+    const SYSTEM_REASONS: [u32; 6] = [
+        u32::from_be_bytes(*b"logo"), // kAELogOut
+        u32::from_be_bytes(*b"rlgo"), // kAEReallyLogOut
+        u32::from_be_bytes(*b"rrst"), // kAEShowRestartDialog
+        u32::from_be_bytes(*b"rest"), // kAERestart
+        u32::from_be_bytes(*b"shut"), // kAEShutDown
+        u32::from_be_bytes(*b"rsdn"), // kAEShowShutdownDialog
+    ];
+    let Some(event) = NSAppleEventManager::sharedAppleEventManager().currentAppleEvent() else { return false };
+    let Some(reason) = event.attributeDescriptorForKeyword(QUIT_REASON) else { return false };
+    SYSTEM_REASONS.contains(&reason.enumCodeValue())
+}
+
 /// macOS: Dock's Quit and Cmd+Q send `terminate:` to NSApplication, which tao does not route through
-/// `RunEvent::ExitRequested`. Add the delegate method that cancels that termination and hides to the tray.
-/// The tray's Quit (`app.exit`) and the updater (`app.restart`) still take the run-loop path and really exit.
+/// `RunEvent::ExitRequested`. Add the delegate method that cancels that termination and hides to the tray,
+/// except for a system quit (logout/restart/shutdown). The tray's Quit (`app.exit`) and the updater
+/// (`app.restart`) still take the run-loop path and really exit.
 #[cfg(target_os = "macos")]
 fn install_quit_guard() {
     use objc2::runtime::{AnyObject, Imp, Sel};
@@ -512,6 +534,11 @@ fn install_quit_guard() {
     /// `-applicationShouldTerminate:`: (self, _cmd, NSApplication*) -> NSApplicationTerminateReply (NSUInteger)
     unsafe extern "C-unwind" fn should_terminate(_: *mut AnyObject, _: Sel, _: *mut AnyObject) -> usize {
         use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+        // the system is logging out, restarting or shutting down: let it through, never block it
+        if REAL_QUIT.load(Ordering::SeqCst) || system_is_quitting() {
+            REAL_QUIT.store(true, Ordering::SeqCst);
+            return 1; // NSTerminateNow
+        }
         // AppKit calls delegate methods on the main thread.
         let mtm = unsafe { objc2::MainThreadMarker::new_unchecked() };
         let ns = NSApplication::sharedApplication(mtm);
@@ -529,14 +556,29 @@ fn install_quit_guard() {
     let class = unsafe { objc2::ffi::object_getClass(objc2::rc::Retained::as_ptr(&delegate).cast()) };
     let Some(class) = (unsafe { class.as_ref() }) else { return };
     let sel = objc2::sel!(applicationShouldTerminate:);
-    if class.instance_method(sel).is_some() {
-        return; // already installed
+    if class.instance_method(sel).is_none() {
+        let imp: Imp = unsafe { std::mem::transmute::<unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> usize, Imp>(should_terminate) };
+        // SAFETY: the IMP has exactly the selector's ABI (`Q@:@`: NSUInteger, self, _cmd, id) and lives for the process.
+        let added = unsafe { objc2::ffi::class_addMethod(class as *const _ as *mut _, sel, imp, c"Q@:@".as_ptr()) };
+        if !added.as_bool() {
+            journal!("quit guard: could not install applicationShouldTerminate:");
+        }
     }
-    let imp: Imp = unsafe { std::mem::transmute::<unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> usize, Imp>(should_terminate) };
-    // SAFETY: the IMP has exactly the selector's ABI (`Q@:@`: NSUInteger, self, _cmd, id) and lives for the process.
-    let added = unsafe { objc2::ffi::class_addMethod(class as *const _ as *mut _, sel, imp, c"Q@:@".as_ptr()) };
-    if !added.as_bool() {
-        journal!("quit guard: could not install applicationShouldTerminate:");
+
+    // a power-off notification beats the delegate check: set the flag so even a quit without a reason quits
+    {
+        use block2::RcBlock;
+        use objc2_app_kit::{NSWorkspace, NSWorkspaceWillPowerOffNotification};
+        use objc2_foundation::NSNotification;
+        use std::ptr::NonNull;
+        let center = NSWorkspace::sharedWorkspace().notificationCenter();
+        let block = RcBlock::new(|_: NonNull<NSNotification>| {
+            REAL_QUIT.store(true, Ordering::SeqCst);
+        });
+        // SAFETY: the center lives for the app; the block only stores a flag, and the token is forgotten so
+        // the observation stays registered for the process lifetime.
+        let token = unsafe { center.addObserverForName_object_queue_usingBlock(Some(NSWorkspaceWillPowerOffNotification), None, None, &block) };
+        std::mem::forget(token);
     }
 }
 
