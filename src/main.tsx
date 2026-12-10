@@ -3,8 +3,6 @@ import { createRoot } from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { BezelPortal } from "./BezelPortal";
 import { Home } from "./Home";
-import { PhoneView } from "./PhoneView";
-import { Mobile } from "./Mobile";
 import { TitleBar, isMac } from "./TitleBar";
 import { tickOnPress } from "./sound";
 import { useEdge, usePortalState } from "./calibration";
@@ -13,7 +11,6 @@ import { listen } from "@tauri-apps/api/event";
 import "./index.css";
 
 const label = getCurrentWindow().label;
-const isPhone = /Android|iPhone|iPad/i.test(navigator.userAgent);
 applyAccent(loadLook().color);
 listen<Look>("look", (e) => applyAccent(e.payload.color));
 
@@ -42,8 +39,6 @@ const overlay = label === "edge-overlay" || label.startsWith("portal-");
 
 function App() {
   if (overlay) return <Overlay />;
-  if (label === "mobile-view") return <PhoneView />;
-  if (isPhone) return <Mobile />;
   return (
     <div className="flex h-full flex-col">
       <TitleBar />

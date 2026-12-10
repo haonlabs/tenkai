@@ -1,0 +1,4 @@
+# Workspace: tenkai-core is the app logic without Tauri/GPUI; src-tauri hosts it until the switch-over.
+[workspace]
+resolver = "2"
+members = ["crates/*", "src-tauri"]

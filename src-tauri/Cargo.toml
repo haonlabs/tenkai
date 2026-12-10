@@ -14,6 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+tenkai-core = { path = "../crates/tenkai-core" }
 tauri = { version = "2", features = ["macos-private-api", "tray-icon", "image-ico"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -32,6 +33,15 @@ tauri-plugin-updater = "2.14.1"
 base64 = "0.23.1"
 mac_address = "1.2.1"
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+arboard = { version = "3.7.0", default-features = false, features = ["image-data"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+drag = "2.1"
+cpal = "0.18.2"
+portable-pty = "0.9.0"
+dav-server = "0.11.0"
+hyper = { version = "1.12.0", features = ["server", "http1"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+tauri-plugin-autostart = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "UI_Notifications", "UI_Notifications_Management", "ApplicationModel", "Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Memory", "Win32_System_SystemServices", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem"] }
@@ -43,24 +53,3 @@ objc2 = "0.6"
 block2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSWindow", "NSResponder", "NSPasteboard", "NSFilePromiseProvider", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSView", "NSApplication", "NSImage", "NSGraphicsContext"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSEnumerator", "NSURL", "NSError", "NSOperation", "NSGeometry", "NSData", "NSDictionary", "NSProcessInfo"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-evdev = "0.13"
-x11rb = { version = "0.13", features = ["randr"] }
-libc = "0.2"
-
-# the phone's name from Settings (already in the tree via tao)
-[target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"
-ndk-context = "0.1"
-
-[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-arboard = { version = "3.7.0", default-features = false, features = ["image-data"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
-drag = "2.1"
-cpal = "0.18.2"
-portable-pty = "0.9.0"
-dav-server = "0.11.0"
-hyper = { version = "1.12.0", features = ["server", "http1"] }
-hyper-util = { version = "0.1.21", features = ["tokio"] }
-tauri-plugin-autostart = "2"

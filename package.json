@@ -7,8 +7,7 @@
   "scripts": {
     "build": "tsc && vite build",
     "dev": "vite",
-    "tauri": "tauri",
-    "sim": "tauri dev -- -- --sim-mobile"
+    "tauri": "tauri"
   },
   "dependencies": {
     "@fontsource-variable/outfit": "^5.3.1",

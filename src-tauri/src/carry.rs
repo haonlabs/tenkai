@@ -6,21 +6,10 @@
 //! every file (batch complete) instead. Released before the drag could start: the files are saved to the
 //! received folder.
 
-use crate::network::transfer::{self, Promised};
-use std::{
-    collections::HashMap,
-    fs::File,
-    io::{self, Read, Seek, SeekFrom},
-    path::PathBuf,
-    time::Duration,
-};
+use crate::network::transfer::Promised;
+use std::{collections::HashMap, path::PathBuf};
 
-#[cfg(target_os = "windows")]
-#[path = "platform/vdrag_windows.rs"]
-mod vdrag;
-#[cfg(target_os = "macos")]
-#[path = "platform/vdrag_macos.rs"]
-mod vdrag;
+use crate::platform; // the native drag code itself lives in tenkai-core now
 
 #[derive(Debug, PartialEq)]
 pub enum Step {
@@ -117,86 +106,19 @@ impl Carry {
 
 /// Start a native drag of `files` (drag `batch`, still arriving) under the cursor.
 #[cfg(any(target_os = "windows", target_os = "macos"))]
-pub fn stream_drag(window: &tauri::WebviewWindow, batch: u64, files: Vec<Promised>) -> Result<(), String> {
-    vdrag::start(window, batch, files)
+pub fn stream_drag(window: &dyn platform::OverlayWindow, batch: u64, files: Vec<Promised>) -> Result<(), String> {
+    platform::drag_start(window, batch, files)
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-pub fn stream_drag(_: &tauri::WebviewWindow, _: u64, _: Vec<Promised>) -> Result<(), String> {
+pub fn stream_drag(_: &dyn platform::OverlayWindow, _: u64, _: Vec<Promised>) -> Result<(), String> {
     Err("streamed drags need Windows or macOS".into())
 }
 
 /// Start a native drag of complete files in `files`.
 #[cfg(target_os = "windows")]
-pub fn start_files(window: &tauri::WebviewWindow, files: Vec<PathBuf>) -> Result<(), String> {
-    vdrag::start_files(window, files)
-}
-
-/// No byte of a streamed batch for this long: its sender is gone.
-const STALL: Duration = Duration::from_secs(30);
-
-/// A file of a streamed drag that is still being received: reads wait for bytes not written yet and end
-/// at the announced size.
-pub struct Growing {
-    batch: u64,
-    path: PathBuf,
-    pub size: u64,
-    pub pos: u64,
-    file: Option<File>,
-}
-
-impl Growing {
-    pub fn new(batch: u64, file: &Promised) -> Self {
-        Self { batch, path: file.path.clone(), size: file.size, pos: 0, file: None }
-    }
-
-    /// Bytes at `pos` into `buf` (0 at the end), or `None` while the next ones are still on their way.
-    pub fn try_read(&mut self, buf: &mut [u8]) -> Option<io::Result<usize>> {
-        let want = (self.size.saturating_sub(self.pos)).min(buf.len() as u64);
-        if want == 0 {
-            return Some(Ok(0));
-        }
-        // before the length: once the batch is complete, the length read after it is final
-        let batch = transfer::streamed(self.batch);
-        if self.file.is_none() {
-            self.file = File::open(&self.path).ok();
-        }
-        if let Some(f) = &mut self.file {
-            let r = f.metadata().and_then(|m| {
-                let ready = m.len().saturating_sub(self.pos).min(want) as usize;
-                if ready == 0 {
-                    return Ok(0);
-                }
-                f.seek(SeekFrom::Start(self.pos))?;
-                f.read(&mut buf[..ready])
-            });
-            match r {
-                Ok(0) => {}
-                Ok(n) => {
-                    self.pos += n as u64;
-                    return Some(Ok(n));
-                }
-                Err(e) => return Some(Err(e)),
-            }
-        }
-        match batch {
-            None => Some(Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the file arrived shorter than announced"))),
-            Some((_, true)) => Some(Err(io::Error::other("the transfer failed"))),
-            Some((last, _)) if last.elapsed() > STALL => Some(Err(io::Error::new(io::ErrorKind::TimedOut, "the sender stopped"))),
-            Some(_) => None,
-        }
-    }
-}
-
-impl Read for Growing {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        loop {
-            match self.try_read(buf) {
-                Some(r) => return r,
-                None => std::thread::sleep(Duration::from_millis(15)),
-            }
-        }
-    }
+pub fn start_files(window: &dyn platform::OverlayWindow, files: Vec<PathBuf>) -> Result<(), String> {
+    platform::drag_start_files(window, files)
 }
 
 #[cfg(test)]
@@ -234,21 +156,4 @@ mod tests {
         assert!(c.0.is_empty());
     }
 
-    #[test]
-    fn growing_file_reads_as_it_arrives_and_ends_at_its_size() {
-        let path = std::env::temp_dir().join(format!("tenkai-growing-{}", uuid::Uuid::new_v4()));
-        let batch = uuid::Uuid::new_v4().as_u128() as u64;
-        transfer::announce(batch);
-        let mut g = Growing::new(batch, &Promised { name: "g".into(), path: path.clone(), size: 4 });
-        let mut buf = [0u8; 8];
-        assert!(g.try_read(&mut buf).is_none(), "not created yet");
-        std::fs::write(&path, b"ab").unwrap();
-        assert_eq!(g.try_read(&mut buf).unwrap().unwrap(), 2);
-        assert!(g.try_read(&mut buf).is_none());
-        std::fs::write(&path, b"abcd").unwrap();
-        assert_eq!(g.read(&mut buf).unwrap(), 2);
-        assert_eq!(&buf[..2], b"cd");
-        assert_eq!(g.read(&mut buf).unwrap(), 0);
-        let _ = std::fs::remove_file(&path);
-    }
 }

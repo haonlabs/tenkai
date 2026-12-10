@@ -1,7 +1,0 @@
-<resources xmlns:tools="http://schemas.android.com/tools">
-<!-- Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad. -->
-    <!-- Base application theme. -->
-    <style name="Theme.tenkai" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Customize your theme here. -->
-    </style>
-</resources>

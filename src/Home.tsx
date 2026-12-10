@@ -80,13 +80,6 @@ export function Home() {
       </Area>
 
       <PairPrompt selfSeed={fingerprint} />
-      {import.meta.env.DEV && (
-        <footer className="mt-auto flex justify-end pt-10">
-          <button onClick={() => invoke("start_sim")} className="text-xs text-faint underline-offset-2 hover:text-muted hover:underline">
-            Open phone simulator (dev)
-          </button>
-        </footer>
-      )}
 
       <Outbox device={device} peers={peers} />
       {about && <About update={update} seed={fingerprint} os={device.info.os} onClose={() => setAbout(false)} onUpdate={() => (setAbout(false), setPrompt(true))} />}

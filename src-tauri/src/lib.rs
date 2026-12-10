@@ -1,26 +1,18 @@
 // Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
-// the phone build has no capture, overlays or clipboard pictures yet: desktop-only paths stay unused there
-#![cfg_attr(mobile, allow(dead_code, unused))]
-#[macro_use]
-mod journal;
 #[cfg(desktop)]
 mod audio;
 mod carry;
 #[cfg(desktop)]
 mod clip;
-mod kvm;
-mod network;
-#[cfg(target_os = "linux")]
-mod headless;
-mod platform;
 mod notify;
-mod settings;
+
+// tenkai-core holds the app logic with no Tauri in it. Re-exported at this crate's root so the code
+// still here (lib.rs, carry.rs, clip.rs…) keeps its `crate::kvm` / `crate::platform` paths.
+pub use tenkai_core::{journal, kvm, network, platform, settings};
 #[cfg(desktop)]
 mod share;
 #[cfg(desktop)]
 mod shell;
-#[cfg(desktop)]
-mod sim;
 #[cfg(desktop)]
 mod update;
 
@@ -49,15 +41,8 @@ use tokio::sync::{oneshot, watch};
 const BAND: &str = "edge-overlay";
 const MAIN_WINDOW: &str = "main";
 
-/// Telemetry, transfer and kvm ports this device listens on. The Android emulator sits behind NAT on the
-/// same computer as a desktop Tenkai, so it takes its own, forwarded with `adb emu redir add udp:N:N`.
-static PORTS: std::sync::LazyLock<(u16, u16, u16)> = std::sync::LazyLock::new(|| {
-    #[cfg(target_os = "android")]
-    if std::process::Command::new("getprop").arg("ro.hardware").output().is_ok_and(|o| matches!(o.stdout.trim_ascii(), b"ranchu" | b"goldfish")) {
-        return (telemetry::PORT + 20, transfer::PORT + 20, kvm::PORT + 20);
-    }
-    (telemetry::PORT, transfer::PORT, kvm::PORT)
-});
+/// Telemetry, transfer and kvm ports this device listens on.
+const PORTS: (u16, u16, u16) = (telemetry::PORT, transfer::PORT, kvm::PORT);
 
 /// Overlay window of the portal leading to device `fp`.
 fn portal_label(fp: &str) -> String {
@@ -113,8 +98,8 @@ fn explain(app: &AppHandle, fp: &str, e: &std::io::Error) -> String {
     kvm::explain(e, &alias, &os, &kvm::hint(std::env::consts::OS, &os, &alias, heard))
 }
 
-/// Keeps `controllable` in what discovery announces current: an Android's injector starts and dies with
-/// Wireless debugging, a Linux gets input access while Tenkai runs. `on_change` runs when it flips.
+/// Keeps `controllable` in what discovery announces current: a granted input permission can be taken away
+/// while Tenkai runs. `on_change` runs when it flips.
 pub(crate) async fn watch_controllable(engine: Arc<dyn SpatialPlatformEngine>, me: watch::Sender<DeviceInfo>, on_change: impl Fn() + Send) {
     let mut tick = tokio::time::interval(Duration::from_secs(2));
     loop {
@@ -473,23 +458,6 @@ async fn send_paths(app: AppHandle, state: State<'_, AppState>, fingerprint: Str
     Ok(())
 }
 
-/// A file picked on the phone, as base64: Android hands the web view file contents, not paths, and its IPC
-/// bridge carries JSON only.
-// shortcut: the whole file passes through memory (and base64); stream it in chunks if phones send multi-GB videos
-#[tauri::command]
-async fn send_upload(app: AppHandle, fingerprint: String, name: String, data: String) -> Result<(), String> {
-    use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "unreadable file")?;
-    let to = app.state::<AppState>().lock().unwrap().addr(&fingerprint, |i| i.transfer_port).ok_or("that device isn't on the network")?;
-    let name = transfer::file_name(std::path::Path::new(&name)); // a plain file name, never a path
-    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("outgoing");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(&name);
-    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-    send_files(app, to, fingerprint, vec![(path, name)], None).await;
-    Ok(())
-}
-
 /// Files waiting for a device to go to (Send to / Open With), emptied by reading.
 #[tauri::command]
 fn take_outbox(state: State<AppState>) -> Vec<PathBuf> {
@@ -531,25 +499,8 @@ async fn control(app: AppHandle, fingerprint: String) -> Result<(), String> {
         }
     }
     let portal = app.state::<AppState>().lock().unwrap().settings.portals.get(&fingerprint).copied();
-    // a phone drives from its touchpad screen: the computer counts as sitting off its right edge
-    #[cfg(mobile)]
-    let portal = portal.or(Some(Portal { edge: Edge::Right, monitor: Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, start: 0.0, end: 1.0, reach: 0.0 }));
     let portal = portal.ok_or("place that device next to a screen first")?;
     start_session(&app, portal_label(&fingerprint), fingerprint, portal, 0.5, None)
-}
-
-/// The phone's touchpad: input for the computer it drives (`control`).
-#[cfg(mobile)]
-#[tauri::command]
-fn touch(event: platform::Touch) {
-    platform::touch(event);
-}
-
-/// Port and token `Injector.kt` dials back with (TenkaiPlugin `start`).
-#[cfg(target_os = "android")]
-#[tauri::command]
-fn injector_ticket() -> Option<(u16, String)> {
-    platform::android::ticket()
 }
 
 /// End whatever session runs: give this computer's input back, or hand the cursor back to whoever drives it.
@@ -806,13 +757,13 @@ async fn powershell(script: String) -> Result<std::process::Output, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Let Tenkai send input: Linux `/dev/input` + uinput (one password prompt); macOS Accessibility (prompt + its pane).
+/// Let Tenkai send input: macOS Accessibility (prompt + its pane).
 #[tauri::command]
 async fn allow_input() -> Result<(), String> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     return tauri::async_runtime::spawn_blocking(platform::allow_input).await.map_err(|e| e.to_string())?;
     #[allow(unreachable_code)]
-    Err("Only needed on Linux and macOS".into())
+    Err("Only needed on macOS".into())
 }
 
 /// This computer's name as other devices list it.
@@ -822,15 +773,6 @@ fn alias() -> String {
         .ok()
         // macOS GUI apps get no HOSTNAME and have no /proc: ask for the name set in System Settings
         .or_else(|| cfg!(target_os = "macos").then(|| std::process::Command::new("scutil").args(["--get", "ComputerName"]).output().ok()).flatten().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|h| !h.is_empty()))
-        // Android: the name in Settings › About ("Galaxy S23 Ultra", or the one the user gave it), else the model
-        // ("SM-S918B"); its hostname is just "localhost"
-        .or_else(|| {
-            #[cfg(target_os = "android")]
-            return platform::android::device_name().or_else(|| std::process::Command::new("getprop").arg("ro.product.model").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|h| !h.is_empty()));
-            #[cfg(not(target_os = "android"))]
-            None
-        })
-        .or_else(|| std::fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()))
         .unwrap_or_else(|| "Tenkai".into())
 }
 
@@ -840,16 +782,11 @@ fn open_url(app: AppHandle, url: String) -> Result<(), String> {
     if !url.starts_with("https://") {
         return Err("only https links".into());
     }
-    #[cfg(target_os = "android")]
-    let r = app.state::<tauri::plugin::PluginHandle<tauri::Wry>>().run_mobile_plugin::<serde_json::Value>("openUrl", serde_json::json!({ "url": url }));
-    #[cfg(not(target_os = "android"))]
     let _ = app;
     #[cfg(target_os = "windows")]
     let r = std::process::Command::new("explorer").arg(&url).spawn();
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("open").arg(&url).spawn();
-    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android")))]
-    let r = std::process::Command::new("xdg-open").arg(&url).spawn();
     r.map(drop).map_err(|e| e.to_string())
 }
 
@@ -921,21 +858,9 @@ fn show_portal(app: &AppHandle, fingerprint: &str, portal: Option<Portal>) -> Re
         }
         return Ok(());
     };
-    // a phone has no overlay windows (yet)
-    #[cfg(mobile)]
-    return {
-        let _ = portal;
-        Ok(())
-    };
-    #[cfg(desktop)]
-    {
-        if app.get_webview_window(sim::LABEL).is_some() && app.state::<AppState>().lock().unwrap().peers.get(fingerprint).is_some_and(|p| p.info.os == "sim") {
-            sim::place(app, &portal).map_err(|e| e.to_string())?;
-        }
-        open_overlay(app, &label, Some(fingerprint.to_string()), portal.edge).map_err(|e| e.to_string())?;
-        let _ = app.emit_to(&label, "portal", portal.edge); // redraw for a new edge without a restart
-        place_overlay(app, &label, &portal).map_err(|e| e.to_string())
-    }
+    open_overlay(app, &label, Some(fingerprint.to_string()), portal.edge).map_err(|e| e.to_string())?;
+    let _ = app.emit_to(&label, "portal", portal.edge); // redraw for a new edge without a restart
+    place_overlay(app, &label, &portal).map_err(|e| e.to_string())
 }
 
 /// The overlay window `label`, created if needed. `to`: the paired device a drop on it goes to
@@ -953,7 +878,7 @@ fn open_overlay(app: &AppHandle, label: &str, to: Option<String>, edge: Edge) ->
         .shadow(false)
         .always_on_top(true)
         .skip_taskbar(true)
-        .resizable(cfg!(target_os = "linux")) // GTK ignores set_size on a non-resizable window; no decorations = no handles anyway
+        .resizable(false)
         .focused(false)
         // WebView2 makes its input child window only once shown, so a hidden build leaves wry's file drop target off
         // it (drags got ⊘); built shown off-screen, then hidden until place_overlay shows it (the child stays)
@@ -965,7 +890,7 @@ fn open_overlay(app: &AppHandle, label: &str, to: Option<String>, edge: Edge) ->
     let window = w.clone();
     // AppKit window setup belongs on the main thread
     app.run_on_main_thread(move || {
-        if let Err(e) = engine.prepare_overlay(&window) {
+        if let Err(e) = engine.prepare_overlay(&Overlay(window)) {
             journal!("overlay: {e}");
         }
     })?;
@@ -1034,8 +959,29 @@ fn set_click_through(app: &AppHandle, label: &str, ignore: bool) {
     let Some(engine) = app.try_state::<Arc<dyn SpatialPlatformEngine>>() else { return };
     let engine = engine.inner().clone();
     let _ = app.run_on_main_thread(move || {
-        let _ = engine.set_click_through(&w, ignore);
+        let _ = engine.set_click_through(&Overlay(w), ignore);
     });
+}
+
+/// Tauri's window as `tenkai_core::platform` sees it: keeps every Tauri type out of the core crate.
+struct Overlay(tauri::WebviewWindow);
+
+impl tenkai_core::platform::OverlayWindow for Overlay {
+    fn set_ignore_cursor_events(&self, ignore: bool) -> Result<(), String> {
+        self.0.set_ignore_cursor_events(ignore).map_err(|e| e.to_string())
+    }
+    #[cfg(target_os = "macos")]
+    fn ns_window(&self) -> Result<*mut std::ffi::c_void, String> {
+        self.0.ns_window().map(|p| p.cast()).map_err(|e| e.to_string())
+    }
+    #[cfg(target_os = "macos")]
+    fn ns_view(&self) -> Result<*mut std::ffi::c_void, String> {
+        self.0.ns_view().map(|p| p.cast()).map_err(|e| e.to_string())
+    }
+    #[cfg(target_os = "windows")]
+    fn hwnd(&self) -> Result<*mut std::ffi::c_void, String> {
+        self.0.hwnd().map(|h| h.0 as *mut std::ffi::c_void).map_err(|e| e.to_string())
+    }
 }
 
 #[tauri::command]
@@ -1085,12 +1031,9 @@ impl Drop for EngineSink {
             gone.and_then(|(fp, _)| s.addr(&fp, |i| i.transfer_port).map(|a| (a, fp)))
         };
         refresh_tray(&self.app);
-        #[cfg(desktop)]
         if let Some((addr, fp)) = to {
             sync_clipboard(self.app.clone(), addr, fp);
         }
-        #[cfg(mobile)]
-        let _ = to;
         // hiding a window is answered by the main thread: post it rather than block a session teardown
         let app = self.app.clone();
         let _ = app.clone().run_on_main_thread(move || {
@@ -1167,7 +1110,6 @@ fn install_send_to() {
     let _ = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).creation_flags(0x0800_0000).spawn();
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // before any monitor query: Windows has to be per-monitor-v2 DPI aware for rects and cursor px to agree
     platform::init();
@@ -1181,43 +1123,7 @@ pub fn run() {
             return platform::lockscreen::helper();
         }
     }
-    #[cfg(target_os = "linux")]
-    {
-        let args: Vec<String> = std::env::args().collect();
-        if args.iter().any(|a| a == "--allow-input") {
-            match platform::allow_input() {
-                Ok(()) => println!("Tenkai can use the mouse and keyboard now."),
-                Err(e) => {
-                    journal!("{e}");
-                    std::process::exit(1);
-                }
-            }
-            return;
-        }
-        if args.iter().any(|a| a == "--headless") {
-            return headless::run();
-        }
-        // overlays need to sit at exact screen positions, which Wayland gives no app: run through XWayland
-        if std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var_os("GDK_BACKEND").is_none() {
-            std::env::set_var("GDK_BACKEND", "x11");
-        }
-        // WebKitGTK's DMA-BUF renderer draws an empty window on NVIDIA's driver and in VMs (seen under WSLg)
-        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-        }
-    }
     let mut builder = tauri::Builder::default();
-    // Android side of being driven: Wireless debugging, the injector, the cursor overlay (TenkaiPlugin.kt)
-    builder = builder.plugin(
-        tauri::plugin::Builder::<tauri::Wry>::new("tenkai")
-            .setup(|app, api| {
-                #[cfg(target_os = "android")]
-                app.manage(api.register_android_plugin("id.haonlabs.tenkai", "TenkaiPlugin")?);
-                let _ = (app, api);
-                Ok(())
-            })
-            .build(),
-    );
     #[cfg(desktop)]
     {
         use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut, ShortcutState};
@@ -1272,8 +1178,6 @@ pub fn run() {
             lock_screen,
             allow_input,
             open_url,
-            #[cfg(desktop)]
-            sim::start_sim,
             set_sharing,
             set_received,
             wake,
@@ -1281,11 +1185,6 @@ pub fn run() {
             take_outbox,
             control,
             disconnect,
-            #[cfg(mobile)]
-            touch,
-            #[cfg(target_os = "android")]
-            injector_ticket,
-            send_upload,
             #[cfg(desktop)]
             clip::clip_history,
             #[cfg(desktop)]
@@ -1347,7 +1246,7 @@ pub fn run() {
                 .unwrap_or(16.0 / 9.0);
             let me = DeviceInfo {
                 alias: alias(),
-                device_type: if cfg!(mobile) { DeviceType::Mobile } else { DeviceType::Desktop },
+                device_type: DeviceType::Desktop,
                 os: std::env::consts::OS.into(),
                 fingerprint: tls.me.clone(),
                 aspect_ratio,
@@ -1356,8 +1255,7 @@ pub fn run() {
                 kvm_port: PORTS.2,
                 proto: kvm::PROTOCOL,
                 mac: mac_address::get_mac_address().ok().flatten().map(|m| m.to_string()),
-                // a phone's injector starts later; `watch_controllable` keeps it current
-                controllable: !cfg!(target_os = "android"),
+                controllable: true,
                 text: true,
             };
             let state: AppState = Arc::new(Mutex::new(Shared {
@@ -1402,28 +1300,8 @@ pub fn run() {
                 #[cfg(target_os = "windows")]
                 spawn_hang_watchdog(handle.clone());
             }
-            // drives a computer from the touchpad; is driven through the injector once Wireless debugging is set up
-            #[cfg(mobile)]
-            {
-                #[cfg(target_os = "android")]
-                let engine: Arc<dyn SpatialPlatformEngine> = {
-                    let plugin = app.state::<tauri::plugin::PluginHandle<tauri::Wry>>().inner().clone();
-                    Arc::new(platform::android::AndroidEngine::new(Box::new(move |at| {
-                        let (x, y, show) = at.map_or((0.0, 0.0, false), |(x, y)| (x, y, true));
-                        let _ = plugin.run_mobile_plugin::<serde_json::Value>("cursor", serde_json::json!({ "x": x, "y": y, "show": show }));
-                    })))
-                };
-                #[cfg(not(target_os = "android"))]
-                let engine: Arc<dyn SpatialPlatformEngine> = platform::engine().into();
-                app.manage(engine.clone());
-                spawn_kvm_receiver(handle.clone(), engine, state.clone(), tls);
-            }
             #[cfg(target_os = "windows")]
             install_send_to();
-            #[cfg(desktop)]
-            if std::env::args().any(|a| a == "--sim-mobile") {
-                sim::start(&handle, &state)?;
-            }
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -1635,7 +1513,7 @@ fn hold_drag(app: &AppHandle, window: &str, batch: u64) {
     let pressed_at = DRIVER_UPS.load(Ordering::SeqCst);
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
-        let _ = engine.set_click_through(&w, false);
+        let _ = engine.set_click_through(&Overlay(w), false);
         engine.inject(Injected::Button { button: 1, down: true });
         carry_out(&app, step);
         // the driver let go while this down was waiting for the main thread: its up already ran first
@@ -1652,16 +1530,13 @@ fn released_since(mark: u64) -> bool {
 
 fn carry_out(app: &AppHandle, step: carry::Step) {
     match step {
-        #[cfg(mobile)]
-        carry::Step::Start(files) => carry_out(app, carry::Step::Save(files)),
-        #[cfg(desktop)]
         carry::Step::Start(files) => {
             let label = app.state::<AppState>().lock().unwrap().carry_window.clone();
             let Some(w) = app.get_webview_window(&label) else { return };
             #[cfg(target_os = "windows")]
             {
                 // OLE runs on its own STA thread: the tao main thread stays free for the tray and teardown
-                if let Err(e) = carry::start_files(&w, files) {
+                if let Err(e) = carry::start_files(&Overlay(w), files) {
                     journal!("drag: {e}");
                 }
             }
@@ -1670,8 +1545,6 @@ fn carry_out(app: &AppHandle, step: carry::Step) {
                 // AppKit/OLE drag sessions belong on the main thread
                 let _ = app.run_on_main_thread(move || {
                     let icon = drag::Image::Raw(include_bytes!("../icons/64x64.png").to_vec());
-                    #[cfg(target_os = "linux")]
-                    let Ok(w) = w.gtk_window() else { return };
                     if let Err(e) = drag::start_drag(&w, drag::DragItem::Files(files), icon, |_, _| {}, Default::default()) {
                         journal!("drag: {e}");
                     }
@@ -1683,14 +1556,14 @@ fn carry_out(app: &AppHandle, step: carry::Step) {
             let Some(w) = app.get_webview_window(&label) else { return };
             #[cfg(target_os = "windows")]
             {
-                if let Err(e) = carry::stream_drag(&w, batch, files) {
+                if let Err(e) = carry::stream_drag(&Overlay(w), batch, files) {
                     journal!("drag: {e}");
                 }
             }
             #[cfg(not(target_os = "windows"))]
             {
                 let _ = app.run_on_main_thread(move || {
-                    if let Err(e) = carry::stream_drag(&w, batch, files) {
+                    if let Err(e) = carry::stream_drag(&Overlay(w), batch, files) {
                         journal!("drag: {e}");
                     }
                 });
@@ -1893,8 +1766,6 @@ fn refresh_tray(app: &AppHandle) {
             }
         });
     }
-    #[cfg(not(desktop))]
-    let _ = app;
 }
 
 /// The band (for being driven) and one overlay per saved portal; then the receiver and the tracker.
@@ -1959,26 +1830,6 @@ fn mirror_portal(app: &AppHandle, fp: &str, edge: Option<Edge>) -> bool {
     true
 }
 
-/// A phone: paired device `fp` sits along the whole `edge` of its screen (`None`: taken off). `false`: not paired.
-#[cfg(mobile)]
-fn mirror_portal(app: &AppHandle, fp: &str, edge: Option<Edge>) -> bool {
-    let monitor = screens(app).first().copied().unwrap_or(Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 });
-    {
-        let state = app.state::<AppState>();
-        let mut s = state.lock().unwrap();
-        if !s.settings.is_paired(fp) {
-            return false;
-        }
-        match edge {
-            Some(edge) => s.settings.portals.insert(fp.to_string(), Portal { edge, monitor, start: 0.0, end: 1.0, reach: 120.0 }),
-            None => s.settings.portals.remove(fp),
-        };
-        s.settings.save();
-    }
-    let _ = app.emit("device", ());
-    true
-}
-
 /// Answers pairing requests and accepts input sessions from paired devices.
 fn spawn_kvm_receiver(app: AppHandle, engine: Arc<dyn SpatialPlatformEngine>, state: AppState, tls: Arc<Tls>) {
     tauri::async_runtime::spawn(async move {
@@ -2030,21 +1881,6 @@ fn spawn_kvm_receiver(app: AppHandle, engine: Arc<dyn SpatialPlatformEngine>, st
             }
         };
         let reporter = app.clone();
-        // the phone's whole screen; no band or portal windows
-        #[cfg(mobile)]
-        let make = move |fp: &str, edge: Edge| {
-            let screens = screens(&app);
-            let monitor = *screens.first()?;
-            let band = Portal { edge, monitor, start: 0.0, end: 1.0, reach: 120.0 };
-            let state = app.state::<AppState>();
-            let mut s = state.lock().unwrap();
-            journal!("driven by {}, entering at the {edge:?} edge", s.who(fp).0);
-            s.session = Some((fp.to_string(), band));
-            drop(s);
-            engine.show_cursor(true);
-            Some(EngineSink { engine: engine.clone(), screens, app: app.clone() })
-        };
-        #[cfg(desktop)]
         let make = move |fp: &str, edge: Edge| {
             let screens = screens(&app);
             if screens.is_empty() {
@@ -2108,8 +1944,6 @@ fn spawn_kvm_receiver(app: AppHandle, engine: Arc<dyn SpatialPlatformEngine>, st
                     kvm::Service::Sound => audio::serve(stream, false).await,
                     #[cfg(desktop)]
                     kvm::Service::Mic => audio::serve(stream, true).await,
-                    #[cfg(mobile)]
-                    kvm::Service::Shell | kvm::Service::Files | kvm::Service::Sound | kvm::Service::Mic => Ok(drop((stream, folder))),
                     kvm::Service::Notifications => notify::serve(stream).await,
                 };
                 if let Err(e) = r {
@@ -2472,8 +2306,6 @@ fn spawn_watchdog(app: AppHandle, state: AppState) {
                     let _ = app.emit("device", ());
                 }
             }
-            #[cfg(mobile)]
-            let _ = &mut shown;
         }
     });
 }

@@ -9,6 +9,7 @@ use dav_server::{localfs::LocalFs, memls::MemLs, DavHandler};
 use hyper::{server::conn::http1, service::service_fn};
 use hyper_util::rt::TokioIo;
 use tauri::AppHandle;
+use tenkai_core::journal;
 use tokio::net::TcpListener;
 
 use crate::network::secure::Stream;
