@@ -76,11 +76,13 @@ fn main() {
 
     env_logger::init();
 
-    let app = application()
-        // macOS headless == ActivationPolicy::Accessory: no Dock icon, no app menu.
-        .with_windowing(WindowingRequest::Headless)
-        .with_quit_mode(QuitMode::Explicit)
-        .with_assets(());
+    let app = application();
+    // macOS headless == ActivationPolicy::Accessory: no Dock icon, no app menu.
+    // On Windows the same request makes `connect_initially` skip the GPU, and every later window
+    // fails with "cannot open windows while headless", so there the default Windowed connects.
+    #[cfg(target_os = "macos")]
+    let app = app.with_windowing(WindowingRequest::Headless);
+    let app = app.with_quit_mode(QuitMode::Explicit).with_assets(());
 
     app.on_reopen(open_main_window);
 
