@@ -1,6 +1,6 @@
 // Modified for Tenkai (2026): rebrand from LOKA, plus the Retina right-edge and slow-trackpad fixes from LOKA PRs #3 and #4 by albarmuzaqi, fine-grained trackpad scroll capture, and pixel-unit smooth scroll injection. Original: LOKA by Aufa Nirsad.
 use super::{Captured, CursorSample, Gesture, Injected, InputEvent, OverlayWindow, SpatialPlatformEngine, Typed};
-use objc2_app_kit::{NSMainMenuWindowLevel, NSView, NSWindowCollectionBehavior};
+use objc2_app_kit::{NSColor, NSMainMenuWindowLevel, NSView, NSWindowCollectionBehavior};
 use std::{
     ffi::c_void,
     ptr::{null, null_mut},
@@ -424,6 +424,12 @@ impl SpatialPlatformEngine for MacEngine {
         // SAFETY: called from the setup hook (main thread); the host keeps the view and its window alive.
         let view = unsafe { &*view };
         let ns = view.window().ok_or("the overlay has no NSWindow")?;
+        // The portal is drawn, not framed. GPUI opens popups as titled panels (rounded frame,
+        // titlebar, drop shadow) and AppKit keeps drawing that chrome around a clear background,
+        // which showed up as a boxy tint over the desktop. Strip it so only the glow and pill show.
+        ns.setHasShadow(false);
+        ns.setOpaque(false);
+        ns.setBackgroundColor(Some(&NSColor::clearColor()));
         ns.setLevel(NSMainMenuWindowLevel + 1);
         ns.setCollectionBehavior(
             NSWindowCollectionBehavior::CanJoinAllSpaces
