@@ -121,6 +121,27 @@ pub struct Entry {
     time: u64,
 }
 
+impl Entry {
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// `text` or `image`.
+    pub fn kind(&self) -> &'static str {
+        self.kind
+    }
+
+    /// Text preview, or a `data:image/png;base64,` thumbnail for a picture.
+    pub fn preview(&self) -> &str {
+        &self.preview
+    }
+
+    /// Unix milliseconds.
+    pub fn time(&self) -> u64 {
+        self.time
+    }
+}
+
 enum Data {
     Text(String),
     Image(PathBuf),

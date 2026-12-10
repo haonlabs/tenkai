@@ -15,9 +15,6 @@ mod instance;
 mod native;
 mod state;
 mod views;
-// The update prompt (S11) will call this; until then only the debug-only
-// TENKAI_UPDATE hook below does, so a release build would call it dead.
-#[allow(dead_code)]
 mod updater;
 
 use std::{

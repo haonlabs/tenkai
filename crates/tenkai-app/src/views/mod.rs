@@ -74,7 +74,7 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
         let accent = accent(cx);
         let route = state.route;
@@ -110,7 +110,7 @@ impl Render for Shell {
                             .min_w_0()
                             .overflow_y_scroll()
                             .p_6()
-                            .child(page(route, &self.state, cx)),
+                            .child(page(route, &self.state, window, cx)),
                     ),
             )
             .child(
@@ -209,7 +209,7 @@ fn nav_item(
 }
 
 /// Dispatch one page; adding a `Route` without a view is a compile error here.
-fn page(route: Route, state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
+fn page(route: Route, state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>) -> AnyElement {
     match route {
         Route::Home => home::render(state, cx),
         Route::Devices => devices::render(state, cx),
@@ -222,12 +222,12 @@ fn page(route: Route, state: &Entity<AppState>, cx: &Context<Shell>) -> AnyEleme
         Route::Transfers => transfers::render(state, cx),
         Route::Sharing => sharing::render(state, cx),
         Route::Pointer => pointer::render(state, cx),
-        Route::Outbox => outbox::render(state, cx),
-        Route::ClipHistory => clip_history::render(state, cx),
+        Route::Outbox => outbox::render(state, window, cx),
+        Route::ClipHistory => clip_history::render(state, window, cx),
         Route::Remote => remote::render(state, cx),
         Route::Terminal => terminal::render(state, cx),
-        Route::About => about::render(state, cx),
-        Route::UpdatePrompt => update_prompt::render(state, cx),
+        Route::About => about::render(state, window, cx),
+        Route::UpdatePrompt => update_prompt::render(state, window, cx),
     }
 }
 
