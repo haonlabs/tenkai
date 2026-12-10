@@ -278,17 +278,18 @@ The LOKA 0.9.9 commit in this repo is **`ac70a8b`** ("chore: 0.9.9", Aufa Nirsad
 ### 6.4 Oka mascot (L1)
 
 - **Status today:** no Oka artwork is left. `docs/icon.png`, `src-tauri/icons/*` and the tray glyphs were redrawn as the Lingkar rings (commit `655a5ba`), and `Face.tsx` was rewritten (175 of 217 lines are Tenkai's).
+- **Replacement mascot:** **Bintik**, with its art in `docs/mascot/<state>.svg` (`ready`, `waiting`, `paired`, `offline`, `searching`).
 - **What remains:**
   - Oka's **mood vocabulary and API** (`idle | waiting | happy | sad | searching`, `seed/size/mood/look/label`) in `Face.tsx`'s 42 LOKA lines.
-  - The "Oka" text in `README.md:68`, `README.id.md:66`, `CHANGES.md:215` and `PLAN.md:128`.
-  - The `source.svg` header "Based on LOKA" (6 boilerplate SVG lines still blame to LOKA).
+  - ~~The "Oka" text in `README.md:68`, `README.id.md:66`, `CHANGES.md:215` and `PLAN.md:128`.~~ Gone in L1a: the READMEs were rewritten in P2, `CHANGES.md` now says "the old device mark", and the `PLAN.md` row is archived.
+  - ~~The `source.svg` header "Based on LOKA" (6 boilerplate SVG lines still blame to LOKA).~~ Gone in L1a: `source.svg` was redrawn from a blank file.
 - **L1 does:**
   - Removes every Oka reference: README lines (via P2), `CHANGES.md:215` reworded to "the old device mark", and the `PLAN.md` row (archived).
   - Redraws `source.svg` from a blank file (same Lingkar design, new markup) and drops its "Based on LOKA" header.
   - Creates the **mascot slot** in the GPUI app:
     - `assets/mascot/` with a `README.md` describing the art the slot takes: SVG, one file per state `ready`, `waiting`, `paired`, `offline`, `searching`, monochrome-tintable or full colour, square viewBox. The state names are new and replace Oka's moods.
     - A `Mascot` element in `views/mark.rs` that falls back to the Lingkar mark when no art is present.
-- **The art itself is question Q1.**
+- **The art itself was question Q1, and is settled as Bintik** (`docs/mascot/<state>.svg`).
 
 ### 6.5 Per-file LOKA audit (HEAD `5f98e5b` vs fork point `ac70a8b`)
 

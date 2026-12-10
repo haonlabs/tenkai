@@ -1,29 +1,22 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<!-- Modified for Tenkai (2026): original Tenkai logo. Based on LOKA by Aufa Nirsad. -->
-<!-- Direction A "Lingkar" (expanding rings) in direction C "Cakrawala" colours: amber on night. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <defs>
-    <clipPath id="tile"><rect width="1024" height="1024" rx="232"/></clipPath>
-    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1">
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#0d1526"/>
       <stop offset="1" stop-color="#05070d"/>
     </linearGradient>
-    <radialGradient id="halo" cx="0.4" cy="0.6" r="0.55">
+    <radialGradient id="glow" cx="0.4" cy="0.6" r="0.55">
       <stop offset="0" stop-color="#ffb23e" stop-opacity="0.22"/>
       <stop offset="1" stop-color="#ffb23e" stop-opacity="0"/>
     </radialGradient>
   </defs>
-  <g clip-path="url(#tile)">
-    <rect width="1024" height="1024" fill="url(#night)"/>
-    <rect width="1024" height="1024" fill="url(#halo)"/>
-    <!-- this computer: the dot at the centre -->
-    <circle cx="410" cy="615" r="75" fill="#ffb23e"/>
-    <!-- reach: one solid ring -->
-    <circle cx="410" cy="615" r="175" fill="none" stroke="#ffb23e" stroke-width="64"/>
-    <!-- the boundary, broken where the cursor leaves -->
-    <circle cx="410" cy="615" r="320" fill="none" stroke="#ffb23e" stroke-width="50" stroke-opacity="0.72"
-            stroke-dasharray="1500 400" transform="rotate(13 410 615)"/>
-    <!-- the cursor, out past the ring -->
-    <circle cx="720" cy="320" r="58" fill="#ffb23e"/>
+  <rect width="1024" height="1024" rx="232" fill="url(#sky)"/>
+  <rect width="1024" height="1024" rx="232" fill="url(#glow)"/>
+  <g fill="#ffb23e">
+    <circle cx="410" cy="615" r="75"/>
+    <circle cx="720" cy="320" r="58"/>
+  </g>
+  <g fill="none" stroke="#ffb23e">
+    <circle cx="410" cy="615" r="175" stroke-width="64"/>
+    <circle cx="410" cy="615" r="320" stroke-width="50" stroke-opacity="0.72" stroke-dasharray="1500 400" transform="rotate(13 410 615)"/>
   </g>
 </svg>
