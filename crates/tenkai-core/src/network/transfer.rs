@@ -358,7 +358,7 @@ pub async fn serve(
     allow: impl Fn(&str) -> bool + Send + Sync + 'static,
     on_event: impl Fn(TransferEvent) + Send + Sync + 'static,
 ) -> io::Result<()> {
-    let mut listener = tls.listen(port)?;
+    let mut listener = tls.listen_when_free(port).await?;
     let (on_event, dir) = (Arc::new(on_event), Arc::new(dir));
     let batches = Batches::default();
     loop {

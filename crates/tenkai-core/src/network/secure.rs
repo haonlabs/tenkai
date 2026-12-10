@@ -418,6 +418,41 @@ impl Tls {
         Ok(self.link(to, Some(expect)).await?.0.rtt())
     }
 
+    /// Accept streams on UDP `port`, waiting out `AddrInUse`: the previous Tenkai can still hold the port
+    /// while it exits (the updater relaunches before the old process is gone). Any other error returns at once.
+    /// Logs once when the port is found taken and once when it is free.
+    pub async fn listen_when_free(&self, port: u16) -> io::Result<Listener> {
+        let mut waited = Duration::ZERO;
+        loop {
+            match self.listen(port) {
+                Ok(l) => {
+                    if waited > Duration::ZERO {
+                        journal!(
+                            "port {port} free after {:.1}s: listening",
+                            waited.as_secs_f64()
+                        );
+                    }
+                    return Ok(l);
+                }
+                Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+                    if waited == Duration::ZERO {
+                        journal!(
+                            "port {port} still held ({e}), waiting for the previous Tenkai to exit"
+                        );
+                    }
+                    let step = if waited < Duration::from_secs(15) {
+                        Duration::from_millis(500)
+                    } else {
+                        Duration::from_secs(5)
+                    };
+                    tokio::time::sleep(step).await;
+                    waited += step;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
     /// Accept streams on UDP `port`. Handshakes and each connection's streams are handled in their own
     /// tasks, so a slow peer never holds up the others.
     pub fn listen(&self, port: u16) -> io::Result<Listener> {
@@ -548,6 +583,26 @@ mod tests {
         assert_ne!(code, pairing_code(&b, &a, &na, &nb));
         assert_eq!(commit(&na), commit(&na));
         assert_ne!(commit(&na), commit(&nb));
+    }
+
+    #[tokio::test]
+    async fn listen_waits_out_a_port_still_held_then_binds() {
+        let tls = Arc::new(Tls::new(&Identity::generate()));
+        let held = std::net::UdpSocket::bind(("0.0.0.0", 0)).unwrap();
+        let port = held.local_addr().unwrap().port();
+        let t = tls.clone();
+        let mut wait = tokio::spawn(async move { t.listen_when_free(port).await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            !wait.is_finished(),
+            "must not listen while the port is held"
+        );
+        drop(held);
+        let listener = tokio::time::timeout(Duration::from_secs(5), &mut wait)
+            .await
+            .expect("bound once the port was free")
+            .unwrap();
+        assert!(listener.is_ok());
     }
 
     #[test]

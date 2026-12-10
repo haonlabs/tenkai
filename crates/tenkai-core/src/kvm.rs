@@ -1385,7 +1385,7 @@ pub async fn serve<S: Sink, F: Future<Output = PairAnswer> + Send + 'static>(
     on_place: impl Fn(&str, Layout) -> bool + Send + Sync + 'static,
     mut make_sink: impl FnMut(&str, Edge) -> Option<S>,
 ) -> io::Result<()> {
-    let mut listener = tls.listen(port)?;
+    let mut listener = tls.listen_when_free(port).await?;
     let (tx, mut rx) = mpsc::channel::<Incoming>(1);
     let host = Arc::new((allow_session, ask_pair, allow_service, on_service, on_place));
     let t = tls.clone();
