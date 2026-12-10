@@ -142,6 +142,14 @@ fn main() {
         };
         tenkai_app::theme::set_accent(cx, views::rgba_from_hex(look));
         tenkai_app::sound::set_enabled(sound);
+        // Debug builds can pin light or dark for screenshots: TENKAI_APPEARANCE=light|dark.
+        #[cfg(debug_assertions)]
+        if let Ok(mode) = std::env::var("TENKAI_APPEARANCE") {
+            tenkai_app::theme::set_mode(
+                cx,
+                if mode == "light" { tenkai_app::theme::Mode::Light } else { tenkai_app::theme::Mode::Dark },
+            );
+        }
 
         spawn_event_drain(cx, app_state.clone(), &core);
         spawn_host_loop(cx, link, app_state.clone(), core.clone());
