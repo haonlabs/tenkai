@@ -15,11 +15,15 @@ use std::path::PathBuf;
 use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
 
-/// The release feed. `TENKAI_UPDATE_URL` may point a debug or test build at a
-/// local `latest.json`; the artifacts are still signature-checked, so the
-/// override cannot add trust, only choose where to look.
+/// The release feed.
 pub const DEFAULT_ENDPOINT: &str =
     "https://github.com/haonlabs/tenkai/releases/latest/download/latest.json";
+
+/// `TENKAI_UPDATE_URL` and `TENKAI_UPDATE_PUBKEY` exist only so a debug build
+/// can run a local update test. A release build must never let its environment
+/// choose the feed or the trust root: anything that can set the app's
+/// environment could otherwise point it at a malicious update.
+const ENV_OVERRIDES: bool = cfg!(debug_assertions);
 
 /// The Tenkai updater public key from `src-tauri/tauri.conf.json` (base64 of a
 /// whole `minisign.pub` file).
@@ -61,22 +65,33 @@ fn target_key() -> Option<&'static str> {
 }
 
 fn endpoint() -> String {
-    std::env::var("TENKAI_UPDATE_URL").unwrap_or_else(|_| DEFAULT_ENDPOINT.to_string())
+    endpoint_with(|name| std::env::var(name).ok(), ENV_OVERRIDES)
+}
+
+fn endpoint_with(env: impl Fn(&str) -> Option<String>, enabled: bool) -> String {
+    if enabled && let Some(url) = env("TENKAI_UPDATE_URL") {
+        return url;
+    }
+    DEFAULT_ENDPOINT.to_string()
 }
 
 fn public_key() -> Result<PublicKey, String> {
-    let text = match std::env::var("TENKAI_UPDATE_PUBKEY") {
-        Ok(text) => text,
-        Err(_) => {
-            use base64::Engine as _;
-            let decoded = base64::engine::general_purpose::STANDARD
-                .decode(PUBLIC_KEY)
-                .map_err(|e| format!("bundled update key is not base64: {e}"))?;
-            String::from_utf8(decoded)
-                .map_err(|e| format!("bundled update key is not text: {e}"))?
-        }
-    };
-    PublicKey::decode(&text).map_err(|e| format!("unreadable update key: {e}"))
+    PublicKey::decode(&public_key_text(
+        |name| std::env::var(name).ok(),
+        ENV_OVERRIDES,
+    )?)
+    .map_err(|e| format!("unreadable update key: {e}"))
+}
+
+fn public_key_text(env: impl Fn(&str) -> Option<String>, enabled: bool) -> Result<String, String> {
+    if enabled && let Some(text) = env("TENKAI_UPDATE_PUBKEY") {
+        return Ok(text);
+    }
+    use base64::Engine as _;
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(PUBLIC_KEY)
+        .map_err(|e| format!("bundled update key is not base64: {e}"))?;
+    String::from_utf8(decoded).map_err(|e| format!("bundled update key is not text: {e}"))
 }
 
 /// Fetch the feed and return the release when it is newer than this build.
@@ -307,6 +322,45 @@ fn finish() -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn environment(name: &str) -> Option<String> {
+        match name {
+            "TENKAI_UPDATE_URL" => Some("http://127.0.0.1:9/latest.json".into()),
+            "TENKAI_UPDATE_PUBKEY" => Some("untrusted comment: not a key\nAAAA".into()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn environment_overrides_are_off_in_release_configuration() {
+        // A debug build may pick a local feed; a release build must keep both
+        // the feed and the signing key baked in.
+        assert_eq!(
+            endpoint_with(environment, true),
+            "http://127.0.0.1:9/latest.json"
+        );
+        assert_eq!(endpoint_with(environment, false), DEFAULT_ENDPOINT);
+
+        assert_eq!(
+            public_key_text(environment, true).unwrap(),
+            "untrusted comment: not a key\nAAAA"
+        );
+        let release_key = public_key_text(environment, false).unwrap();
+        assert_ne!(release_key, "untrusted comment: not a key\nAAAA");
+        assert!(PublicKey::decode(&release_key).is_ok());
+    }
+
+    #[test]
+    fn compiled_build_uses_the_expected_override_policy() {
+        // Run under `cargo test --release` this asserts the environment loses.
+        assert_eq!(ENV_OVERRIDES, cfg!(debug_assertions));
+        let expected = if cfg!(debug_assertions) {
+            "http://127.0.0.1:9/latest.json"
+        } else {
+            DEFAULT_ENDPOINT
+        };
+        assert_eq!(endpoint_with(environment, ENV_OVERRIDES), expected);
+    }
 
     #[test]
     fn bundled_key_decodes() {

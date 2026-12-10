@@ -6,7 +6,10 @@
 //! restart and shutdown are never intercepted.
 
 mod native;
-mod ui;
+mod spike;
+// The update prompt (S11) will call this; until then only the debug-only
+// TENKAI_UPDATE hook below does, so a release build would call it dead.
+#[allow(dead_code)]
 mod updater;
 
 use std::cell::RefCell;
@@ -16,7 +19,7 @@ use gpui::prelude::*;
 use gpui::*;
 use gpui_platform::application;
 
-use ui::{MainView, OverlayView, SpikeState};
+use spike::{MainView, OverlayView, SpikeState};
 
 actions!(tenkai, [HideMain, OpenTray, ShowContext]);
 
@@ -95,8 +98,10 @@ fn main() {
         }
 
         // U1 only wires the updater to the environment so a local feed can
-        // drive a real update before S11 adds the prompt. The download is
-        // blocking, hence the thread; the process is replaced on success.
+        // drive a real update before S11 adds the prompt. Debug builds only:
+        // a release build must not accept update configuration from its
+        // environment. The download is blocking, hence the thread.
+        #[cfg(debug_assertions)]
         if let Ok(mode) = std::env::var("TENKAI_UPDATE") {
             std::thread::spawn(move || {
                 let result = match mode.as_str() {

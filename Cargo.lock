@@ -7688,6 +7688,7 @@ name = "tenkai-app"
 version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
+ "cpal",
  "env_logger",
  "flate2",
  "global-hotkey 0.11.0",
@@ -7707,6 +7708,7 @@ dependencies = [
  "tempfile",
  "tenkai-core",
  "tray-icon 0.28.0",
+ "unicode-segmentation",
  "ureq",
 ]
 
