@@ -1,10 +1,7 @@
-<!-- Modified for Tenkai (2026): added change log for the fork. Original: LOKA by Aufa Nirsad. -->
-
 # Changes in Tenkai
 
-Tenkai is a modified version of [LOKA](https://github.com/fanrsd/LOKA) 0.9.9 by Aufa Nirsad (commit `8aeaeb6`).
-Files changed by Tenkai carry a "Modified for Tenkai (2026)" header, except JSON files (which cannot hold
-comments) and generated lock files.
+What changed in each released version of Tenkai, newest first. The release workflow reads the version
+headings, so keep their format.
 
 ## 0.9.12 — Mac cursor stays hidden while driving another computer
 

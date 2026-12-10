@@ -249,7 +249,7 @@ Scrolling lists use `div().overflow_y_scroll()`, or `uniform_list` for clip hist
 
 ### 6.1 Fork point
 
-The LOKA 0.9.9 commit in this repo is **`ac70a8b`** ("chore: 0.9.9", Aufa Nirsad, 2026-11-02). `NOTICE`, `CHANGES.md` and `PLAN.md` say `8aeaeb6`, which is the upstream hash and does not exist here. Commits after the fork are by Afiv Dicky Efendy, except `3a2250b` and `9439210` by "Bar" (albarmuzaqi, LOKA PRs #3 and #4). The audit below uses `git blame -w -M -C` on HEAD, counting lines by author: LOKA lines are those by Aufa Nirsad, Digilunar (LOKA PR #2) and Bar.
+The LOKA 0.9.9 commit in this repo is **`ac70a8b`** ("chore: 0.9.9", Aufa Nirsad, 2026-11-02). Older docs cited the upstream 0.9.9 hash, which does not exist here. Commits after the fork are by Afiv Dicky Efendy, except `3a2250b` and `9439210` by "Bar" (albarmuzaqi, LOKA PRs #3 and #4). The audit below uses `git blame -w -M -C` on HEAD, counting lines by author: LOKA lines are those by Aufa Nirsad, Digilunar (LOKA PR #2) and Bar.
 
 ### 6.2 What Apache-2.0 requires while LOKA code remains
 
@@ -270,7 +270,7 @@ The LOKA 0.9.9 commit in this repo is **`ac70a8b`** ("chore: 0.9.9", Aufa Nirsad
 | `CONTRIBUTING.md` | 32 of 36 lines are LOKA's. Rewrite it, then the header can drop. |
 | About screen "Based on LOKA" link | Replace with the credits line plus "Open source licences" (NOTICE + third-party). |
 | `NOTICE` LOKA block | **Must stay** while any row in §6.5 marked "carried over" exists. |
-| `NOTICE` Tenkai block ("modified version of LOKA… forked from 0.9.9 (8aeaeb6)…") | **Can shrink** to "Tenkai, Copyright 2026 Tenkai contributors. Contains code from LOKA (above) and fixes by albarmuzaqi (LOKA PRs #3, #4)." Fix the hash to `ac70a8b` or drop it. |
+| `NOTICE` Tenkai block ("modified version of LOKA…") | **Can shrink** to "Tenkai, Copyright 2026 Tenkai contributors. Contains code from LOKA (above) and fixes by albarmuzaqi (LOKA PRs #3, #4)." Fix the hash to `ac70a8b` or drop it. |
 | `Modified for Tenkai` headers in files **deleted** by the migration (`src/*`, Tauri config, Android) | Go with the files. |
 | `Modified for Tenkai` headers in **carried-over** files | **Must stay.** |
 | Brand-new files (all of `tenkai-app`, new workflows) | No header needed, **as long as they are not translations of LOKA files** (see the rule in 6.6). |
@@ -485,3 +485,11 @@ N1–N10 run in parallel, each in its own worktree with the old file deleted.
 - **Q5. Windows signing**
   - A. Azure Artifact Signing (about US$10/month, identity check).
   - B. **(recommended for now)** Stay unsigned as today (SmartScreen warning).
+
+### Decisions (2026-12-10)
+
+- **Mascot (Q1):** an agent drafts new mascot options for the user to pick before the slot is filled; the Lingkar mark stays the fallback until one is chosen.
+- **NOTICE (Q2):** run the clean-room rewrite after the GPUI switch ships, then delete NOTICE when the audit is clean.
+- **Network (Q3):** the rewrite gets a new protocol and a new UDP port; no 0.9.x compatibility.
+- **macOS signing (Q4):** stay ad-hoc signed.
+- **Windows signing (Q5):** stay unsigned.

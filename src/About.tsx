@@ -5,12 +5,12 @@ import { getVersion } from "@tauri-apps/api/app";
 import { Face } from "./Face";
 import { primaryButton, quietButton } from "./Pairing";
 
-// Tenkai releases only: the app never offers upstream LOKA's releases.
+// Tenkai releases only.
 const RELEASES = "https://github.com/haonlabs/tenkai/releases";
 const LINKS = [
   ["GitHub", "https://github.com/haonlabs/tenkai"],
-  ["Based on LOKA", "https://github.com/fanrsd/LOKA"],
 ] as const;
+const LOKA_URL = "https://github.com/fanrsd/LOKA";
 
 type Release = { tag: string; name: string; url: string; date: string; notes: string };
 
@@ -22,7 +22,7 @@ export function isNewer(tag: string, current: string) {
   return false;
 }
 
-/** Tenkai's own GitHub releases, newest first. Never upstream LOKA's. */
+/** Tenkai's own GitHub releases, newest first. */
 async function fetchReleases(): Promise<Release[]> {
   const r = await fetch("https://api.github.com/repos/haonlabs/tenkai/releases?per_page=10", { headers: { Accept: "application/vnd.github+json" } });
   // unauthenticated API: 60 requests/hour per IP, shared behind VPNs like Cloudflare WARP or office NAT
@@ -281,8 +281,14 @@ export function About({ update, seed, os, onClose, onUpdate, downloadUrl, extra 
                 {label}
               </button>
             ))}
-            <span className="text-faint">Apache 2.0 · © Aufa Nirsad</span>
           </nav>
+          <p className="mt-2 text-xs text-faint">
+            Tenkai began as a fork of{" "}
+            <button onClick={() => invoke("open_url", { url: LOKA_URL })} className="underline-offset-2 hover:text-fg hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+              LOKA
+            </button>{" "}
+            by Aufa Nirsad (Apache-2.0), with fixes by albarmuzaqi. See NOTICE.
+          </p>
         </div>
       </div>
     </div>

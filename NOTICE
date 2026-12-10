@@ -11,8 +11,5 @@ project, for example: "Based on LOKA by Aufa Nirsad
 stating that they were changed (Apache License 2.0, section 4).
 
 ----
-Tenkai
-Copyright 2026 Tenkai contributors
-Tenkai is a modified version of LOKA by Aufa Nirsad (https://github.com/fanrsd/LOKA),
-forked from LOKA 0.9.9 (commit 8aeaeb6). Credits fixes by albarmuzaqi
-(LOKA PRs #3 and #4). Changes are listed in CHANGES.md and marked in each modified file.
+Tenkai, Copyright 2026 Tenkai contributors. Contains code from LOKA (above)
+and fixes by albarmuzaqi (LOKA PRs #3, #4).
