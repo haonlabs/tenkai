@@ -90,8 +90,11 @@ thread_local! {
     static UI: std::cell::RefCell<Ui> = std::cell::RefCell::new(Ui::default());
 }
 
-pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>) -> AnyElement {
-    let theme = tenkai_app::theme::current(window, cx);
+pub fn render(
+    state: &Entity<AppState>,
+    theme: &tenkai_app::theme::Theme,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     let current = env!("CARGO_PKG_VERSION").to_string();
 
     let started = UI.with(|ui| ui.borrow().started);
@@ -110,7 +113,7 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
             .flex_row()
             .items_center()
             .gap_4()
-            .child(mascot(52.))
+            .child(mascot(theme, 52.))
             .child(
                 div()
                     .flex()
@@ -150,13 +153,13 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
                             }
                         }
                     })
-                    .render(&theme),
+                    .render(theme),
             );
 
     let body = if at_licences {
-        licences(&theme, &ui, state, cx)
+        licences(theme, &ui, state, cx)
     } else {
-        about_body(&theme, &ui, s, state, cx)
+        about_body(theme, &ui, s, state, cx)
     };
 
     div()
@@ -803,19 +806,11 @@ fn licences(
         )
 }
 
-pub(super) fn mascot(size: f32) -> AnyElement {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/bintik-ready.png");
-    if path.exists() {
-        img(path).w(px(size)).h(px(size)).into_any_element()
-    } else {
-        // Bintik's art is checked in; a plain Lingkar ring keeps the header whole if it is missing.
-        div()
-            .size(px(size))
-            .rounded_full()
-            .border_2()
-            .border_color(rgb(0x8b93a7))
-            .into_any_element()
-    }
+pub(super) fn mascot(theme: &tenkai_app::theme::Theme, size: f32) -> AnyElement {
+    super::mark::Mascot::new(super::mark::MascotState::Ready)
+        .size(size)
+        .render(theme)
+        .into_any_element()
 }
 
 fn small_heading(theme: &tenkai_app::theme::Theme, text: &str) -> Div {

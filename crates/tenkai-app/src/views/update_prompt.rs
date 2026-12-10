@@ -53,8 +53,11 @@ struct Install {
     finished: bool,
 }
 
-pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>) -> AnyElement {
-    let theme = tenkai_app::theme::current(window, cx);
+pub fn render(
+    state: &Entity<AppState>,
+    theme: &tenkai_app::theme::Theme,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     let started = UI.with(|ui| ui.borrow().started);
     if !started {
         UI.with(|ui| ui.borrow_mut().started = true);
@@ -88,10 +91,10 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
                             .rounded_full()
                             .border_2()
                             .border_color(theme.accent.alpha(0.55))
-                            .child(mascot(84.)),
+                            .child(mascot(theme, 84.)),
                     ),
             )
-            .child(Badge::new("New version").tone(Tone::Accent).render(&theme))
+            .child(Badge::new("New version").tone(Tone::Accent).render(theme))
             .child(
                 div()
                     .font_family(tenkai_app::fonts::DISPLAY)
@@ -139,22 +142,22 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
                         Button::new("update-close-failed", "Close")
                             .quiet()
                             .on_click(close.clone())
-                            .render(&theme),
+                            .render(theme),
                     )
                     .child(
                         Button::new("update-download-failed", "Download instead")
                             .accent()
                             .on_click(|_, _, cx| cx.open_url(LATEST))
-                            .render(&theme),
+                            .render(theme),
                     ),
             )
             .into_any_element()
     } else if matches!(ui.phase, Phase::Downloading { .. } | Phase::Installing) {
-        busy(&theme, &ui.phase)
+        busy(theme, &ui.phase)
     } else if ui.version.is_some() {
         let mut column = div().flex().flex_col().items_center().gap_4().w_full();
         if !ui.notes.trim().is_empty() {
-            column = column.child(notes_card(&theme, &ui.notes));
+            column = column.child(notes_card(theme, &ui.notes));
         }
         column
             .child(
@@ -167,7 +170,7 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
                         Button::new("update-later", "Later")
                             .quiet()
                             .on_click(close)
-                            .render(&theme),
+                            .render(theme),
                     )
                     .child(
                         Button::new("update-install", "Update now")
@@ -176,7 +179,7 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
                                 let entity = state.clone();
                                 move |_, _, cx| install(entity.clone(), cx)
                             })
-                            .render(&theme),
+                            .render(theme),
                     ),
             )
             .into_any_element()
@@ -201,7 +204,7 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
                         Button::new("update-close-error", "Close")
                             .quiet()
                             .on_click(close)
-                            .render(&theme),
+                            .render(theme),
                     )
                     .child(
                         Button::new("update-recheck-error", "Check again")
@@ -218,13 +221,13 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
                                     start(entity.clone(), cx);
                                 }
                             })
-                            .render(&theme),
+                            .render(theme),
                     )
                     .child(
                         Button::new("update-download-error", "Download")
                             .quiet()
                             .on_click(|_, _, cx| cx.open_url(LATEST))
-                            .render(&theme),
+                            .render(theme),
                     ),
             )
             .into_any_element()
@@ -249,7 +252,7 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
                         Button::new("update-close-latest", "Close")
                             .quiet()
                             .on_click(close)
-                            .render(&theme),
+                            .render(theme),
                     )
                     .child(
                         Button::new("update-recheck", "Check again")
@@ -266,7 +269,7 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
                                     start(entity.clone(), cx);
                                 }
                             })
-                            .render(&theme),
+                            .render(theme),
                     ),
             )
             .into_any_element()

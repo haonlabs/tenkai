@@ -4,7 +4,12 @@
 //! Rule: views never poll Core. They read this snapshot and call a Core method for actions;
 //! Core tells them what changed through [`AppState::apply`].
 
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::Arc,
+    time::Instant,
+};
 
 use gpui::{App, Entity};
 use tenkai_core::{
@@ -107,12 +112,30 @@ impl Route {
     }
 }
 
+/// Debug builds can open straight on a screen (`TENKAI_ROUTE=pairing|checks`), for screenshots
+/// without a second device to click through the sidebar. Release builds always take the normal route.
+#[cfg(debug_assertions)]
+fn demo_route() -> Option<Route> {
+    match std::env::var("TENKAI_ROUTE").as_deref() {
+        Ok("pairing") => Some(Route::Pairing),
+        Ok("checks") => Some(Route::Checks),
+        _ => None,
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn demo_route() -> Option<Route> {
+    None
+}
+
 /// One pairing prompt waiting for this user's answer (`Event::PairRequest`).
 #[derive(Clone, Debug)]
 pub struct PairPrompt {
     pub id: u64,
     pub alias: String,
     pub os: String,
+    /// the address the request came from, quoted in the sheet
+    pub addr: String,
     pub code: String,
 }
 
@@ -139,6 +162,8 @@ pub struct TransferRow {
     pub done: u64,
     pub total: u64,
     pub state: TransferState,
+    /// when the row first appeared, for the speed and time-left estimate
+    pub start: Instant,
 }
 
 /// A crossing in progress, for the title bar and Home.
@@ -146,6 +171,51 @@ pub struct TransferRow {
 pub struct Kvm {
     pub y: f32,
     pub device: String,
+}
+
+/// The Remote panel's own state (React's `Remote.tsx` useStates): which paired device it acts on
+/// and what this computer has turned on for it. Core stops sound, mic and mirroring by itself when
+/// the link drops or the other side stops sharing, so those stops land here and put the switches back.
+#[derive(Clone, Debug, Default)]
+pub struct RemotePanel {
+    /// the paired device the panel acts on; `None` until the first action or pick
+    pub device: Option<String>,
+    pub sound: bool,
+    pub mic: bool,
+    pub mirror: bool,
+    /// a Core call for this panel is still running
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
+impl RemotePanel {
+    /// Point the panel at `device`. A different device starts with everything off and no error.
+    pub fn select(&mut self, device: &str) {
+        if self.device.as_deref() != Some(device) {
+            *self = Self::default();
+            self.device = Some(device.to_string());
+        }
+    }
+
+    /// Core stopped sound or the microphone on its own (`Event::AudioStopped`).
+    pub fn audio_stopped(&mut self, device: &str, mic: bool, error: &str) {
+        if self.device.as_deref() == Some(device) {
+            if mic {
+                self.mic = false;
+            } else {
+                self.sound = false;
+            }
+            self.error = Some(error.to_string());
+        }
+    }
+
+    /// Core stopped mirroring on its own (`Event::MirrorStopped`).
+    pub fn mirror_stopped(&mut self, device: &str, error: &str) {
+        if self.device.as_deref() == Some(device) {
+            self.mirror = false;
+            self.error = Some(error.to_string());
+        }
+    }
 }
 
 pub struct AppState {
@@ -172,6 +242,8 @@ pub struct AppState {
     pub outbox: Vec<PathBuf>,
     pub look: Look,
     pub sound: bool,
+    /// the Remote panel's target and switches (S10)
+    pub remote: RemotePanel,
 }
 
 impl AppState {
@@ -189,7 +261,7 @@ impl AppState {
             device,
             peers: HashMap::new(),
             screens,
-            route,
+            route: demo_route().unwrap_or(route),
             overlays: HashMap::new(),
             prompts: Vec::new(),
             pair_codes: HashMap::new(),
@@ -202,6 +274,7 @@ impl AppState {
             outbox,
             look,
             sound,
+            remote: RemotePanel::default(),
         }
     }
 
@@ -226,7 +299,11 @@ impl AppState {
             Event::Spatial { window, .. } => {
                 self.overlay(&window);
             }
-            Event::Notify { title, body } => self.notice(format!("{title}: {body}")),
+            Event::Notify { title, body } => {
+                // the window may be hidden in the menu bar: this is how the user actually sees it
+                crate::notify::show(&title, &body);
+                self.notice(format!("{title}: {body}"));
+            }
             Event::Transfer(event) => self.transfer(event),
             Event::Update { done, total } => self.update = Some((done, total)),
             Event::Outbox => {
@@ -235,16 +312,20 @@ impl AppState {
             }
             Event::ClipHistory => self.clip_revision = self.clip_revision.wrapping_add(1),
             Event::AudioStopped { mic, device, error } => {
+                self.remote.audio_stopped(&device, mic, &error);
                 self.notice(format!("{} on {device} stopped: {error}", if mic { "Microphone" } else { "Sound" }))
             }
-            Event::MirrorStopped { device, error } => self.notice(format!("Mirroring to {device} stopped: {error}")),
+            Event::MirrorStopped { device, error } => {
+                self.remote.mirror_stopped(&device, &error);
+                self.notice(format!("Mirroring to {device} stopped: {error}"))
+            }
             // the overlay windows own these two; the app only records them
             Event::Drag { window, .. } | Event::HoldDrag { window, .. } => {
                 self.overlay(&window);
             }
             Event::PairRequest { id, peer, code } => {
                 self.prompts.retain(|p| p.id != id);
-                self.prompts.push(PairPrompt { id, alias: peer.info.alias, os: peer.info.os, code });
+                self.prompts.push(PairPrompt { id, alias: peer.info.alias, os: peer.info.os, addr: peer.addr.to_string(), code });
                 self.route = Route::Pairing;
             }
             Event::PairRequestClosed(id) => self.prompts.retain(|p| p.id != id),
@@ -257,6 +338,9 @@ impl AppState {
     /// Refresh everything that lives in `Core`'s shared state rather than in an event payload.
     pub fn sync(&mut self) {
         self.device = self.core.device(self.downloads.clone());
+        // a code that finished pairing is no longer shown as waiting
+        let paired: Vec<String> = self.device.paired.iter().map(|p| p.fingerprint.clone()).collect();
+        self.pair_codes.retain(|fp, _| !paired.contains(fp));
         let s = self.core.state.lock().unwrap();
         self.look = s.settings.look;
         self.sound = s.settings.sound;
@@ -276,6 +360,7 @@ impl AppState {
         peers
     }
 
+    #[allow(dead_code)] // device rows and pairing prompts still use this
     pub fn is_paired(&self, fingerprint: &str) -> bool {
         self.device.paired.iter().any(|p| p.fingerprint == fingerprint)
     }
@@ -315,7 +400,8 @@ impl AppState {
         match event {
             TransferEvent::Progress { id, outgoing, name, done, total } => {
                 let row = self.row(id);
-                *row = TransferRow { id, outgoing, name, done, total, state: TransferState::Active };
+                let start = row.start;
+                *row = TransferRow { id, outgoing, name, done, total, state: TransferState::Active, start };
             }
             TransferEvent::Sent { id } => {
                 if let Some(row) = self.transfers.iter_mut().find(|r| r.id == id) {
@@ -329,7 +415,8 @@ impl AppState {
             }
             TransferEvent::Failed { id, outgoing, name, error } => {
                 let row = self.row(id);
-                *row = TransferRow { id, outgoing, name, done: 0, total: 0, state: TransferState::Failed(error) };
+                let (done, total, start) = (row.done, row.total, row.start);
+                *row = TransferRow { id, outgoing, name, done, total, state: TransferState::Failed(error), start };
             }
             // clipboard payloads and drag manifests are for other pieces
             TransferEvent::Text { .. } | TransferEvent::ClipImage { .. } | TransferEvent::ClipFiles { .. } | TransferEvent::Manifest { .. } => {}
@@ -340,11 +427,20 @@ impl AppState {
         let at = match self.transfers.iter().position(|r| r.id == id) {
             Some(at) => at,
             None => {
-                self.transfers.push(TransferRow { id, outgoing: true, name: String::new(), done: 0, total: 0, state: TransferState::Active });
+                self.transfers.push(TransferRow { id, outgoing: true, name: String::new(), done: 0, total: 0, state: TransferState::Active, start: Instant::now() });
+                // the Transfers screen is a short stack, as the React panel was
+                if self.transfers.len() > 4 {
+                    self.transfers.remove(0);
+                }
                 self.transfers.len() - 1
             }
         };
         &mut self.transfers[at]
+    }
+
+    /// Drop a finished (or cancelled) row: the ✕ on the Transfers screen.
+    pub fn dismiss_transfer(&mut self, id: u64) {
+        self.transfers.retain(|row| row.id != id);
     }
 
     /// The whole look in one line, for the stub pages that only report it.
@@ -496,6 +592,34 @@ mod tests {
         app.apply(Event::Transfer(TransferEvent::Failed { id: 2, outgoing: false, name: "b.bin".into(), error: "no room".into() }));
         assert_eq!(app.transfers.len(), 2);
         assert!(matches!(app.transfers[1].state, TransferState::Failed(_)));
+    }
+
+    #[test]
+    fn remote_panel_belongs_to_one_device_and_follows_stops() {
+        let mut app = harness();
+        app.remote.select("fp-a");
+        app.remote.sound = true;
+        app.remote.mic = true;
+        app.remote.mirror = true;
+
+        app.apply(Event::AudioStopped { mic: false, device: "fp-b".into(), error: "other".into() });
+        assert!(app.remote.sound, "a stop on another device leaves this panel alone");
+
+        app.apply(Event::AudioStopped { mic: true, device: "fp-a".into(), error: "link lost".into() });
+        assert!(!app.remote.mic, "the microphone switch follows the stop");
+        assert!(app.remote.sound, "sound keeps playing");
+        assert_eq!(app.remote.error.as_deref(), Some("link lost"));
+
+        app.remote.error = None;
+        app.apply(Event::MirrorStopped { device: "fp-a".into(), error: "owner stopped sharing".into() });
+        assert!(!app.remote.mirror);
+        assert_eq!(app.remote.error.as_deref(), Some("owner stopped sharing"));
+
+        app.remote.select("fp-b");
+        assert!(!app.remote.sound && !app.remote.mic && !app.remote.mirror && app.remote.error.is_none(), "a new device starts clean");
+        app.remote.select("fp-b");
+        app.remote.sound = true;
+        assert!(app.remote.sound, "picking the same device keeps the switches");
     }
 
     #[test]

@@ -12,6 +12,7 @@ use tenkai_core::platform::{OverlayWindow, drag_start};
 /// One GPUI window's native handles, captured once at creation. tenkai-core's
 /// platform layer only ever needs these pointers, exactly like the Tauri host
 /// passes its `WebviewWindow`'s.
+#[derive(Clone, Copy)]
 pub struct NativeWindow {
     #[cfg(target_os = "macos")]
     ns_view: *mut c_void,
@@ -140,31 +141,6 @@ impl NativeWindow {
         {
             let _ = (self, menu, position);
             false
-        }
-    }
-
-    /// Move and size the window from a GPUI logical frame (top-left origin, points).
-    /// Overlay windows are placed this way because `gpui` 0.3 can set a window's size
-    /// but not its position.
-    pub fn set_logical_frame(&self, x: f64, y: f64, w: f64, h: f64) {
-        if self.is_null() {
-            return;
-        }
-        #[cfg(target_os = "macos")]
-        unsafe {
-            // AppKit frames are bottom-left, with the primary screen's origin at (0,0)
-            let main_height = screens().first().map(|s| s.height).unwrap_or(0.0);
-            let frame = objc2_foundation::NSRect::new(
-                objc2_foundation::NSPoint::new(x, main_height - (y + h)),
-                objc2_foundation::NSSize::new(w, h),
-            );
-            let ns = self.ns_window as *mut objc2::runtime::AnyObject;
-            let _: () = objc2::msg_send![ns, setFrame: frame, display: true];
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            // Windows overlay placement lands with S6, which enumerates its monitors.
-            let _ = (self, x, y, w, h);
         }
     }
 
@@ -315,8 +291,79 @@ pub fn screens() -> Vec<ScreenInfo> {
             })
             .collect()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        screens_windows()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         Vec::new()
     }
+}
+
+/// Windows monitors in physical pixels (`EnumDisplayMonitors`) plus each one's effective DPI.
+/// Coordinates from `rcMonitor` are already KVM space (primary top-left at 0,0), which is what
+/// `ScreenInfo::physical` should hand back; the logical fields divide by the per-monitor scale.
+#[cfg(target_os = "windows")]
+fn screens_windows() -> Vec<ScreenInfo> {
+    use windows_sys::Win32::{
+        Foundation::{LPARAM, RECT},
+        Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO},
+        UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+    };
+
+    unsafe extern "system" fn collect(
+        monitor: HMONITOR,
+        _hdc: HDC,
+        _rect: *mut RECT,
+        data: LPARAM,
+    ) -> windows_sys::core::BOOL {
+        unsafe {
+            let out = &mut *(data as *mut Vec<(i32, i32, i32, i32, u32)>);
+            let mut info: MONITORINFO = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(monitor, &mut info) == 0 {
+                return 1;
+            }
+            let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
+            let dpi = if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) == 0
+                && dpi_x > 0
+            {
+                dpi_x
+            } else {
+                96
+            };
+            let r = info.rcMonitor;
+            out.push((r.left, r.top, r.right, r.bottom, dpi));
+        }
+        1
+    }
+
+    let mut raw: Vec<(i32, i32, i32, i32, u32)> = Vec::new();
+    unsafe {
+        EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            Some(collect),
+            &mut raw as *mut _ as LPARAM,
+        );
+    }
+    // primary (origin 0,0) first, then left-to-right, top-to-bottom: `screens()[0]` is the main one
+    raw.sort_by_key(|(l, t, ..)| ((*l != 0 || *t != 0) as u8, *l, *t));
+    raw.into_iter()
+        .enumerate()
+        .map(|(index, (left, top, right, bottom, dpi))| {
+            let scale = (dpi as f64 / 96.0).max(0.1);
+            ScreenInfo {
+                index,
+                name: format!("Display {}", index + 1),
+                origin_x: left as f64 / scale,
+                origin_y: top as f64 / scale,
+                width: (right - left).max(1) as f64 / scale,
+                height: (bottom - top).max(1) as f64 / scale,
+                scale,
+                main: index == 0,
+            }
+        })
+        .collect()
 }

@@ -5,5 +5,6 @@
 
 pub mod fonts;
 pub mod sound;
+pub mod terminal;
 pub mod theme;
 pub mod ui;

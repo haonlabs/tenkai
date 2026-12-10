@@ -8,6 +8,7 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{
+        atomic::{AtomicBool, Ordering},
         mpsc::{channel, Receiver, Sender},
         Arc, Mutex,
     },
@@ -34,6 +35,14 @@ pub enum HostRequest {
 pub type WindowGeometry = (i32, i32, u32, u32);
 /// Overlay label → frame, for `Host::window_geometry` (diagnostics).
 pub type GeometryMap = HashMap<String, WindowGeometry>;
+
+/// Set when Core wants the tray rebuilt. The menu touches AppKit/Cocoa, so the main loop does it.
+static TRAY_DIRTY: AtomicBool = AtomicBool::new(false);
+
+/// Take the pending tray refresh, if any.
+pub fn take_tray_dirty() -> bool {
+    TRAY_DIRTY.swap(false, Ordering::SeqCst)
+}
 
 /// The receiving end of [`GpuiHost`], held by the main loop.
 pub struct HostLink {
@@ -103,7 +112,7 @@ impl Host for GpuiHost {
     }
 
     fn refresh_tray(&self) {
-        // the tray list is I1's; nothing to refresh until it lands
+        TRAY_DIRTY.store(true, Ordering::SeqCst);
     }
 
     fn cache_dir(&self) -> PathBuf {

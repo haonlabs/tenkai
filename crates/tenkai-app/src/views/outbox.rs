@@ -24,8 +24,11 @@ thread_local! {
     static UI: std::cell::RefCell<Ui> = std::cell::RefCell::new(Ui::default());
 }
 
-pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>) -> AnyElement {
-    let theme = tenkai_app::theme::current(window, cx);
+pub fn render(
+    state: &Entity<AppState>,
+    theme: &tenkai_app::theme::Theme,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     let s = state.read(cx);
     let ui = UI.with(|ui| ui.borrow().clone());
     let files = s.outbox.clone();
@@ -206,7 +209,7 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
             Button::new("outbox-cancel", "Cancel")
                 .quiet()
                 .on_click(cancel)
-                .render(&theme),
+                .render(theme),
         );
 
     div()

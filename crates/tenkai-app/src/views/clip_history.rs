@@ -25,8 +25,11 @@ thread_local! {
     static THUMBS: std::cell::RefCell<HashMap<u64, Arc<RenderImage>>> = std::cell::RefCell::new(HashMap::new());
 }
 
-pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>) -> AnyElement {
-    let theme = tenkai_app::theme::current(window, cx);
+pub fn render(
+    state: &Entity<AppState>,
+    theme: &tenkai_app::theme::Theme,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     // one watcher for the process; it feeds Core's in-memory history and raises
     // Event::ClipHistory, which repaints this page through clip_revision
     static WATCHING: std::sync::OnceLock<()> = std::sync::OnceLock::new();
@@ -181,7 +184,7 @@ pub fn render(state: &Entity<AppState>, window: &mut Window, cx: &Context<Shell>
                     "Copied here or arrived from the other device; click one to copy it again.",
                 )),
         )
-        .child(card.render(&theme))
+        .child(card.render(theme))
         .child(
             div()
                 .text_size(px(11.))
