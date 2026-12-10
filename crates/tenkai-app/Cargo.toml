@@ -34,7 +34,11 @@ beforePackagingCommand = "cargo build -p tenkai-app --release"
 icons = ["assets/icons/icon.icns", "assets/icons/icon.ico"]
 # ../.. is resolved to the workspace root. On macOS these land in
 # Tenkai.app/Contents/Resources, on Windows next to Tenkai.exe.
-resources = ["../../NOTICE", "../../THIRD-PARTY-LICENSES.html"]
+resources = [
+  "../../NOTICE",
+  "../../THIRD-PARTY-LICENSES.html",
+  "assets/fonts/OFL.txt",
+]
 
 [package.metadata.packager.macos]
 # Same ad-hoc signature as the 0.9.x Tauri builds (signingIdentity "-").
@@ -46,6 +50,12 @@ infoPlistPath = "Info.plist"
 # The Tauri NSIS installer's defaults: install into %LOCALAPPDATA%\Tenkai and
 # register under Software\Microsoft\Windows\CurrentVersion\Uninstall\Tenkai.
 installMode = "currentUser"
+
+# Windows only: embed assets/icons/icon.ico into Tenkai.exe. `build.rs` compiles the resource
+# only when the host is Windows, and embed-resource is only in the graph for a Windows target,
+# so macOS builds neither compile nor need it.
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
 
 [dependencies]
 gpui = "=0.3.0"
@@ -90,4 +100,5 @@ windows-sys = { version = "0.60", features = [
   "Win32_Storage_FileSystem",
   "Win32_System_IO",
   "Win32_System_Pipes",
+  "Win32_System_Threading",
 ] }

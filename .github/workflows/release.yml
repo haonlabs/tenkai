@@ -84,6 +84,7 @@ jobs:
           grep -q 'Signature=adhoc' codesign.txt
           test -f "$APP/Contents/Resources/NOTICE"
           test -f "$APP/Contents/Resources/THIRD-PARTY-LICENSES.html"
+          test -f "$APP/Contents/Resources/OFL.txt"
           test -s "target/release/bundle/Tenkai_${VERSION}_aarch64.dmg"
           test -s target/release/bundle/Tenkai.app.tar.gz
           test -s target/release/bundle/Tenkai.app.tar.gz.sig

@@ -332,7 +332,7 @@ fn sidebar(
             div()
                 .text_xs()
                 .text_color(theme.faint)
-                .child(format!("{paired} paired · GPUI shell A2")),
+                .child(format!("{paired} paired · v{}", env!("CARGO_PKG_VERSION"))),
         )
 }
 

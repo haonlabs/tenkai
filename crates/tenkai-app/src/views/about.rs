@@ -21,6 +21,9 @@ use tenkai_app::ui::Button;
 const RELEASES_PAGE: &str = "https://github.com/haonlabs/tenkai/releases";
 const RELEASES_API: &str = "https://api.github.com/repos/haonlabs/tenkai/releases?per_page=10";
 const LOKA_URL: &str = "https://github.com/fanrsd/LOKA";
+/// Outfit's SIL OFL 1.1 text. It ships in the bundle as `OFL.txt` (Cargo.toml resources) and is
+/// shown here so the bundled display face's licence is reachable from About → Licences.
+const OUTFIT_LICENCE: &str = include_str!("../../assets/fonts/OFL.txt");
 /// A file shipped with the app: the repository copy in development, otherwise
 /// the bundle. cargo-packager puts resources in `Contents/Resources` on macOS
 /// and next to the executable on Windows.
@@ -799,6 +802,26 @@ fn licences(
             card()
                 .bg(theme.raised)
                 .border_color(theme.line)
+                .child(small_heading(theme, "Bundled fonts"))
+                .child(body_text(
+                    theme,
+                    "Tenkai draws its headings in Outfit, bundled with the app under the SIL Open Font License 1.1. The licence text also ships as OFL.txt.",
+                ))
+                .child(
+                    div()
+                        .p(px(12.))
+                        .rounded(theme.node_radius())
+                        .bg(theme.wash(0.04))
+                        .text_size(px(11.5))
+                        .line_height(px(17.))
+                        .text_color(theme.muted)
+                        .child(OUTFIT_LICENCE),
+                ),
+        )
+        .child(
+            card()
+                .bg(theme.raised)
+                .border_color(theme.line)
                 .child(small_heading(theme, "Third-party components"))
                 .child(list)
                 .child(
@@ -1090,7 +1113,15 @@ fn start(state: Entity<AppState>, cx: &App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{NoteLine, is_newer, notes_lines, release_date, third_party_overview};
+    use super::{
+        NoteLine, OUTFIT_LICENCE, is_newer, notes_lines, release_date, third_party_overview,
+    };
+
+    #[test]
+    fn the_outfit_licence_is_reachable_and_complete() {
+        assert!(OUTFIT_LICENCE.contains("SIL OPEN FONT LICENSE Version 1.1"));
+        assert!(OUTFIT_LICENCE.contains("Copyright 2021 The Outfit Project Authors"));
+    }
 
     #[test]
     fn a_release_tag_is_compared_as_a_version() {

@@ -53,6 +53,27 @@ thread_local! {
 }
 
 fn main() {
+    // Before any monitor/cursor query or injected input: Windows takes per-monitor-v2 DPI awareness
+    // and remembers this (the UI) thread, which a virtual drag must share to see a held button.
+    // A no-op on macOS. The Tauri build did the same at the top of `run()`.
+    tenkai_core::platform::init();
+
+    // The Windows lock screen runs this exe as a SYSTEM service (`--secure-service`) and as the
+    // SYSTEM helper it starts on the winlogon desktop (`--secure-helper`). Neither loads GPUI:
+    // dispatch before logging and the app shell, exactly like src-tauri/src/lib.rs:66-74. A
+    // service that reaches GPUI instead would fail to answer SCM (error 1053) and each start
+    // would leave a second Tenkai holding the ports.
+    #[cfg(target_os = "windows")]
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if args.iter().any(|a| a == "--secure-service") {
+            return tenkai_core::platform::lockscreen::service();
+        }
+        if args.iter().any(|a| a == "--secure-helper") {
+            return tenkai_core::platform::lockscreen::helper();
+        }
+    }
+
     env_logger::init();
 
     let app = application()

@@ -273,14 +273,19 @@ fn macos_bundle() -> Result<PathBuf, String> {
         .ok_or_else(|| format!("{} is not inside a .app bundle", exe.display()))
 }
 
+/// Passive, restart when done, and `/NS`: the cargo-packager NSIS template recreates the Desktop
+/// and Start-menu shortcuts for every passive/silent install, which would bring back one the user
+/// deleted. `/NS` is its documented opt-out, so an update leaves the user's shortcuts alone.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+const NSIS_ARGS: [&str; 3] = ["/P", "/R", "/NS"];
+
 #[cfg(target_os = "windows")]
 fn install(bytes: &[u8]) -> Result<(), String> {
     let setup =
         std::env::temp_dir().join(format!("tenkai-{}-setup.exe", env!("CARGO_PKG_VERSION")));
     std::fs::write(&setup, bytes).map_err(|e| format!("could not save the installer: {e}"))?;
-    // Passive, restart when done: the same flags the Tauri updater passes.
     std::process::Command::new(&setup)
-        .args(["/P", "/R"])
+        .args(NSIS_ARGS)
         .spawn()
         .map_err(|e| format!("could not start the installer: {e}"))?;
     Ok(())
@@ -368,6 +373,13 @@ mod tests {
         // The key from the old tauri.conf.json must stay usable here; a typo would only
         // show up as "every update is forged".
         assert!(public_key().is_ok());
+    }
+
+    #[test]
+    fn passive_update_does_not_recreate_shortcuts() {
+        // Without `/NS` the NSIS template calls CreateDesktopShortcut on every passive install.
+        assert!(NSIS_ARGS.contains(&"/P") && NSIS_ARGS.contains(&"/R"));
+        assert!(NSIS_ARGS.contains(&"/NS"));
     }
 
     #[test]

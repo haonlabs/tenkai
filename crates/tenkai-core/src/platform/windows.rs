@@ -189,7 +189,24 @@ pub struct WindowsEngine;
 impl SpatialPlatformEngine for WindowsEngine {
     fn prepare_overlay(&self, window: &dyn OverlayWindow) -> Result<(), String> {
         show_cursors(); // a crash while driving another computer would have left them blank
-        self.set_click_through(window, true)
+        self.set_click_through(window, true)?;
+        // A GPUI popup is still a top-level window, so DWM draws its frame and elevation shadow
+        // around the transparent content. Turn non-client rendering off: no border, no shadow.
+        let handle = window.window_handle()?;
+        let hwnd: HWND = super::hwnd(&handle)?;
+        unsafe {
+            use windows_sys::Win32::Graphics::Dwm::{
+                DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY,
+            };
+            let policy = DWMNCRP_DISABLED;
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_NCRENDERING_POLICY as u32,
+                &policy as *const _ as *const _,
+                std::mem::size_of_val(&policy) as u32,
+            );
+        }
+        Ok(())
     }
 
     fn set_click_through(&self, window: &dyn OverlayWindow, ignore: bool) -> Result<(), String> {
