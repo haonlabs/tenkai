@@ -118,7 +118,7 @@ impl Render for Shell {
                             .bg(theme.ink)
                             .text_color(theme.fg)
                             .p_6()
-                            .child(page(route, &self.state, &theme, cx)),
+                            .child(page(route, &self.state, &theme, window, cx)),
                     ),
             )
             .child(
@@ -223,8 +223,15 @@ fn nav_item(
 
 /// Dispatch one page; adding a `Route` without a view is a compile error here.
 ///
-/// `&mut` so a screen can create a widget entity during its first paint (Home's add-by-IP field).
-fn page(route: Route, state: &Entity<AppState>, theme: &tenkai_app::theme::Theme, cx: &mut Context<Shell>) -> AnyElement {
+/// `&mut` so a screen can create a widget entity during its first paint (Home's add-by-IP field),
+/// and `window` for the screen's theme (dark or light).
+fn page(
+    route: Route,
+    state: &Entity<AppState>,
+    theme: &tenkai_app::theme::Theme,
+    window: &Window,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     match route {
         Route::Home => home::render(state, cx),
         Route::Devices => devices::render(state, cx),
@@ -232,7 +239,7 @@ fn page(route: Route, state: &Entity<AppState>, theme: &tenkai_app::theme::Theme
         Route::Mark => mark::render(state, theme, cx),
         Route::Pairing => pairing::render(state, cx),
         Route::Checks => checks::render(state, cx),
-        Route::Calibrate => calibrate::render(state, cx),
+        Route::Calibrate => calibrate::render(state, window, cx),
         Route::Portal => portal::render(state, cx),
         Route::Transfers => transfers::render(state, cx),
         Route::Sharing => sharing::render(state, cx),
