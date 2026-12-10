@@ -553,6 +553,10 @@ impl SpatialPlatformEngine for WindowsEngine {
     fn show_cursor(&self, on: bool) {
         if on {
             FIRST_MOVE.store(true, Ordering::SeqCst);
+            // the driver needs to see where it points: an idle hide ends here
+            if IDLE_HIDDEN.swap(false, Ordering::SeqCst) {
+                show_cursors();
+            }
         }
         let mut saved = MOUSE_KEYS.lock().unwrap();
         let set = |mk: &mut MOUSEKEYS| unsafe {
@@ -639,6 +643,39 @@ fn show_cursors() {
     }
 }
 
+/// The driver took its pointer back: blank this computer's cursor so a leftover arrow does not sit on a
+/// screen nobody here is using. `show_idle_cursor_if_moved` (or the next session) draws it again.
+static IDLE_HIDDEN: AtomicBool = AtomicBool::new(false);
+static IDLE_AT: Mutex<(i32, i32)> = Mutex::new((0, 0));
+
+/// Control left this computer (the way back): hide the cursor it leaves behind at the edge.
+pub fn hide_idle_cursor() {
+    if let Ok(mut at) = IDLE_AT.lock() {
+        let mut p = POINT { x: 0, y: 0 };
+        if unsafe { GetCursorPos(&mut p) } != 0 {
+            *at = (p.x, p.y);
+        }
+    }
+    IDLE_HIDDEN.store(true, Ordering::SeqCst);
+    hide_cursors();
+}
+
+/// Its own mouse moved while no one drives it: the user is here, so draw the cursor again.
+pub fn show_idle_cursor_if_moved() {
+    if !IDLE_HIDDEN.load(Ordering::SeqCst) {
+        return;
+    }
+    let mut p = POINT { x: 0, y: 0 };
+    if unsafe { GetCursorPos(&mut p) } == 0 {
+        return;
+    }
+    let at = IDLE_AT.lock().map(|at| *at).unwrap_or((p.x, p.y));
+    if (p.x, p.y) != at {
+        show_cursors();
+        IDLE_HIDDEN.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Lifts the mouse buttons this process pressed and never saw released. It must not lift anything else: an
 /// up injected for a button nobody pressed still reaches the window under the cursor, and a right one opens
 /// a context menu. `GetAsyncKeyState` filters presses that never reached this desktop (lock-screen helper).
@@ -685,7 +722,10 @@ pub fn drag_finished() {
 /// IDropSource).
 pub fn end_session_drag_cleanup() {
     release_buttons();
-    show_cursors();
+    // a cursor hidden on purpose when the pointer went home stays hidden until its own mouse moves
+    if !IDLE_HIDDEN.load(Ordering::SeqCst) {
+        show_cursors();
+    }
     let tid = DRAG_THREAD.load(Ordering::SeqCst);
     if tid == 0 {
         return;

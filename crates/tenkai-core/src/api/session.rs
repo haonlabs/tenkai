@@ -475,6 +475,9 @@ async fn track(core: Arc<Core>) {
     let mut ticks = 0u32;
     loop {
         tick.tick().await;
+        // a cursor hidden when the driver left comes back the moment this machine's own mouse moves
+        #[cfg(target_os = "windows")]
+        crate::platform::show_idle_cursor_if_moved();
         let (doors, prefs) = {
             let s = core.state.lock().unwrap();
             let doors: Vec<Door> = match &s.session {

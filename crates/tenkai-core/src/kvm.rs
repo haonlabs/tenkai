@@ -1757,6 +1757,8 @@ async fn session(
                     Applied::Many(all) => all.into_iter().for_each(|i| sink.inject(i)),
                     Applied::Return(y) => {
                         sink.inject(rcv.off_edge());
+                        // the pointer goes home: the arrow it leaves at this edge should not
+                        crate::platform::hide_idle_cursor();
                         break hand_back(&mut s, sink, &seen, rcv.drag_out, y)
                             .await
                             .map(|()| None);

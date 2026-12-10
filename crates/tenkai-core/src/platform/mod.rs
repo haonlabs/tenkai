@@ -26,6 +26,16 @@ pub use growing::Growing;
 pub use vdrag_macos::start as drag_start;
 #[cfg(target_os = "windows")]
 pub use vdrag_windows::{start as drag_start, start_files as drag_start_files};
+#[cfg(target_os = "windows")]
+pub use windows::{hide_idle_cursor, show_idle_cursor_if_moved};
+
+/// Control left this computer: hide the cursor left behind (Windows only; nothing to hide elsewhere).
+#[cfg(not(target_os = "windows"))]
+pub fn hide_idle_cursor() {}
+
+/// The local mouse moved while idle: draw the cursor again (Windows only).
+#[cfg(not(target_os = "windows"))]
+pub fn show_idle_cursor_if_moved() {}
 
 /// The overlay window as tenkai-core sees it, so the platform layer needs no UI toolkit. The host app
 /// implements it for its own window type (GPUI's windows do).
