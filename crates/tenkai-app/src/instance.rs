@@ -134,6 +134,7 @@ fn listen(data_dir: &Path, tx: Sender<Vec<PathBuf>>) {
     // a crashed instance leaves the socket file behind; connecting already said nobody is there
     let _ = std::fs::remove_file(&path);
     let Ok(listener) = std::os::unix::net::UnixListener::bind(&path) else {
+        log::warn!("single instance: cannot listen on {}", path.display());
         return;
     };
     std::thread::spawn(move || {
@@ -208,6 +209,7 @@ fn listen(_data_dir: &Path, tx: Sender<Vec<PathBuf>>) {
                 std::ptr::null(),
             );
             if pipe == INVALID_HANDLE_VALUE {
+                log::warn!("single instance: cannot create the named pipe");
                 break;
             }
             // 0 = error; the client may also have connected between create and connect
