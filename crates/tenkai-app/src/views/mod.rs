@@ -249,7 +249,7 @@ fn page(
         Route::Pairing => pairing::render(state, theme, cx),
         Route::Checks => checks::render(state, theme, cx),
         Route::Calibrate => calibrate::render(state, window, cx),
-        Route::Portal => portal::render(state, cx),
+        Route::Portal => portal::render(state, theme, cx),
         Route::Transfers => transfers::render(state, cx),
         Route::Sharing => sharing::render(state, cx),
         Route::Pointer => pointer::render(state, cx),

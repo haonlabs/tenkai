@@ -16,6 +16,7 @@ mod notify;
 mod state;
 mod tray;
 mod views;
+mod windows;
 // The update prompt (S11) will call this; until then only the debug-only
 // TENKAI_UPDATE hook below does, so a release build would call it dead.
 #[allow(dead_code)]
@@ -40,25 +41,18 @@ use tenkai_core::{
         discovery::{DeviceInfo, DeviceType},
         secure::{Identity, Tls},
     },
-    platform::{Edge, OverlayWindow, Rect},
+    platform::Rect,
     settings::Settings,
 };
 
 use host::{GeometryMap, HostLink, HostRequest};
 use state::{spawn_event_drain, AppState, Route};
-use views::{portal::OverlayView, Shell};
+use views::Shell;
 
 actions!(tenkai, [HideMain]);
 
 thread_local! {
     static MAIN: RefCell<Option<AnyWindowHandle>> = const { RefCell::new(None) };
-    static OVERLAYS: RefCell<HashMap<String, Overlay>> = RefCell::new(HashMap::new());
-}
-
-/// A live overlay window and the native handle `tenkai_core::platform` needs for it.
-struct Overlay {
-    handle: AnyWindowHandle,
-    native: native::NativeWindow,
 }
 
 fn main() {
@@ -192,8 +186,9 @@ fn main() {
         spawn_event_drain(cx, app_state.clone(), &core);
         spawn_host_loop(cx, link, app_state.clone(), core.clone());
 
-        // Discovery is what this piece verifies; the session receiver, tracker and overlay boot
-        // land with S6/T1, which own the overlay windows' hidden-until-used lifecycle.
+        // Discovery and the watchdog run beside the session receiver and the screen tracker. Core
+        // opens the band and one overlay per saved portal; `windows::overlay` builds their windows
+        // only once Core places them.
         core.start_discovery();
         core.start_watchdog();
         if let Err(e) = core.spawn_transfer_server() {
@@ -202,6 +197,12 @@ fn main() {
                 state.notices.push(format!("transfer server: {e}"));
                 cx.notify();
             });
+        }
+        core.start();
+
+        #[cfg(debug_assertions)]
+        if std::env::var_os("TENKAI_OVERLAY_DEMO").is_some() {
+            windows::overlay::demo(cx, app_state.clone());
         }
 
         cx.bind_keys([
@@ -424,7 +425,7 @@ fn spawn_host_loop(cx: &mut App, link: HostLink, state: Entity<AppState>, core: 
         let mut last_refresh = Instant::now() - Duration::from_secs(5);
         loop {
             while let Ok(request) = link.requests.try_recv() {
-                handle_host_request(cx, &link.geometry, request).await;
+                handle_host_request(cx, &link.geometry, request, state.clone()).await;
             }
 
             if last_refresh.elapsed() >= Duration::from_secs(2) {
@@ -464,148 +465,32 @@ async fn handle_host_request(
     cx: &mut AsyncApp,
     geometry: &Arc<Mutex<GeometryMap>>,
     request: HostRequest,
+    state: Entity<AppState>,
 ) {
     match request {
-        HostRequest::OpenOverlay { label, to, edge } => open_overlay(cx, label, to, edge).await,
+        HostRequest::OpenOverlay { label, to, edge } => windows::overlay::open(&label, to, edge),
         HostRequest::PlaceOverlay { label, portal } => {
             let band = portal.hit_box();
-            let screens = native::screens();
-            let Some(screen) = screens.iter().find(|s| {
-                let r = s.rect();
-                band.x >= r.x && band.x < r.x + r.w && band.y >= r.y && band.y < r.y + r.h
-            }) else {
-                log::warn!("overlay {label}: its band {:?} is on no screen", band);
-                return;
-            };
-            let (x, y, w, h) = screen.to_logical(band.x, band.y, band.w, band.h);
-            place_overlay(cx, &label, x, y, w, h);
+            windows::overlay::place(cx, &label, &portal, state).await;
             // diagnostics reads this back through Host::window_geometry
             geometry.lock().unwrap().insert(
-                label.clone(),
-                (
-                    band.x as i32,
-                    band.y as i32,
-                    band.w.max(1.0) as u32,
-                    band.h.max(1.0) as u32,
-                ),
+                label,
+                (band.x as i32, band.y as i32, band.w.max(1.0) as u32, band.h.max(1.0) as u32),
             );
         }
         HostRequest::SetClickThrough { label, ignore } => {
-            OVERLAYS.with(|map| {
-                if let Some(overlay) = map.borrow().get(&label)
-                    && let Err(e) = overlay.native.set_ignore_cursor_events(ignore)
-                {
-                    log::warn!("overlay {label} click-through: {e}");
-                }
-            });
+            windows::overlay::set_click_through(cx, &label, ignore);
         }
-        HostRequest::HideWindow(label) | HostRequest::CloseWindow(label) => {
-            let overlay = OVERLAYS.with(|map| map.borrow_mut().remove(&label));
-            if let Some(overlay) = overlay {
-                let handle = overlay.handle;
-                let _ = cx.update_window(handle, |_, window, _| window.remove_window());
-                geometry.lock().unwrap().remove(&label);
-            }
+        HostRequest::HideWindow(label) => {
+            windows::overlay::hide(cx, &label);
+            geometry.lock().unwrap().remove(&label);
+        }
+        HostRequest::CloseWindow(label) => {
+            windows::overlay::close(cx, &label);
+            geometry.lock().unwrap().remove(&label);
         }
         HostRequest::ShowMain => cx.update(open_main_window),
     }
-}
-
-async fn open_overlay(cx: &mut AsyncApp, label: String, to: Option<String>, edge: Edge) {
-    if OVERLAYS.with(|map| map.borrow().contains_key(&label)) {
-        return;
-    }
-    let bounds = default_band(edge);
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: None,
-        focus: false,
-        show: true,
-        kind: WindowKind::PopUp,
-        is_movable: false,
-        is_resizable: false,
-        is_minimizable: false,
-        window_background: WindowBackgroundAppearance::Transparent,
-        ..Default::default()
-    };
-    let shown = label.clone();
-    match cx
-        .open_window(options, move |_window, cx| {
-            let (label, to) = (shown.clone(), to.clone());
-            cx.new(|_| OverlayView::new(label, to, edge))
-        })
-        .await
-    {
-        Ok(handle) => {
-            cx.update(|cx| {
-                let _ = handle.update(cx, |_view, window, _cx| {
-                    let native = native::NativeWindow::from_window(window).unwrap_or_else(|e| {
-                        log::warn!("overlay {label} has no raw handle: {e}");
-                        native::NativeWindow::null()
-                    });
-                    if !native.is_null() {
-                        if let Err(e) = tenkai_core::platform::engine().prepare_overlay(&native) {
-                            log::warn!("overlay {label}: prepare_overlay failed: {e}");
-                        }
-                        // a portal band never eats the user's clicks
-                        let _ = native.set_ignore_cursor_events(true);
-                    }
-                    OVERLAYS.with(|map| {
-                        map.borrow_mut().insert(
-                            label.clone(),
-                            Overlay {
-                                handle: handle.into(),
-                                native,
-                            },
-                        );
-                    });
-                });
-            });
-        }
-        Err(e) => log::warn!("overlay {label} failed: {e}"),
-    }
-}
-
-fn place_overlay(cx: &mut AsyncApp, label: &str, x: f64, y: f64, w: f64, h: f64) {
-    let handle = OVERLAYS.with(|map| map.borrow().get(label).map(|o| o.handle));
-    let Some(handle) = handle else { return };
-    let _ = cx.update_window(
-        handle,
-        |_, window, _cx| match native::NativeWindow::from_window(window) {
-            Ok(native) => native.set_logical_frame(x, y, w, h),
-            Err(e) => log::warn!("overlay {label} has no raw handle: {e}"),
-        },
-    );
-}
-
-/// Where an overlay starts before Core places it on its portal band: the middle of the edge, not
-/// too wide. Placement then moves it to the real band.
-fn default_band(edge: Edge) -> Bounds<Pixels> {
-    let screens = native::screens();
-    let Some(screen) = screens.first() else {
-        return Bounds::new(point(px(0.), px(0.)), size(px(90.), px(600.)));
-    };
-    let band = 90.0_f32.min(screen.width as f32 / 3.0).max(24.0);
-    let (x, y, w, h) = match edge {
-        Edge::Left => (screen.origin_x, screen.origin_y, band as f64, screen.height),
-        Edge::Right => (
-            screen.origin_x + screen.width - band as f64,
-            screen.origin_y,
-            band as f64,
-            screen.height,
-        ),
-        Edge::Top => (screen.origin_x, screen.origin_y, screen.width, band as f64),
-        Edge::Bottom => (
-            screen.origin_x,
-            screen.origin_y + screen.height - band as f64,
-            screen.width,
-            band as f64,
-        ),
-    };
-    Bounds::new(
-        point(px(x as f32), px(y as f32)),
-        size(px(w as f32), px(h as f32)),
-    )
 }
 
 /// Open the shell window, or bring the live one back after a hide.
