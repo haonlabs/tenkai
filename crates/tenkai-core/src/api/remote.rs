@@ -49,6 +49,31 @@ pub fn on_service(core: &Arc<Core>, service: kvm::Service, mut stream: crate::ne
     });
 }
 
+/// The viewer side: what this computer turns on for a paired device (React's `set_listening`,
+/// `set_mic`, `set_mirroring` and `open_share`). Audio and mirroring stop on their own through
+/// `Event::AudioStopped` / `Event::MirrorStopped`; these calls only start and stop them.
+impl Core {
+    /// Play `fingerprint`'s sound here (`on`) or stop.
+    pub async fn set_listening(self: &Arc<Self>, fingerprint: String, on: bool) -> Result<(), String> {
+        audio::set_listening(self, fingerprint, on).await
+    }
+
+    /// Use `fingerprint`'s microphone through the virtual cable (`on`) or stop.
+    pub async fn set_mic(self: &Arc<Self>, fingerprint: String, on: bool) -> Result<(), String> {
+        audio::set_mic(self, fingerprint, on).await
+    }
+
+    /// Show `fingerprint`'s notifications here (`on`) or stop.
+    pub async fn set_mirroring(self: &Arc<Self>, fingerprint: String, on: bool) -> Result<(), String> {
+        notify::set_mirroring(self, fingerprint, on).await
+    }
+
+    /// Mount `fingerprint`'s shared folder and reveal it; returns where it was opened.
+    pub async fn open_share(self: &Arc<Self>, fingerprint: String) -> Result<String, String> {
+        share::open(self, fingerprint).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
