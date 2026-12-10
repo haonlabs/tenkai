@@ -26,7 +26,9 @@ use tenkai_core::{
     settings::{Look, Motion},
 };
 
-use super::{FAINT, MUTED, Shell, accent, card, link, page_heading};
+use tenkai_app::{fonts, theme::Theme, ui::Section};
+
+use super::Shell;
 use crate::{
     state::{AppState, Route, TransferState},
     windows::overlay::{PILL_DEPTH, PILL_REACH},
@@ -42,16 +44,15 @@ const PILL_W: f32 = 248.0;
 const PILL_APPROX_H: f32 = 54.0;
 
 /// The Portal page in the main window: the doorway list and the glow's settings in one place.
-pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
+pub fn render(state: &Entity<AppState>, theme: &Theme, cx: &Context<Shell>) -> AnyElement {
     let s = state.read(cx);
-    let accent_color = accent(cx);
     let mut list = div().flex().flex_col().gap_2();
 
     let mut portals: Vec<(&String, tenkai_core::platform::Portal)> =
         s.device.portals.iter().map(|(fp, p)| (fp, *p)).collect();
     portals.sort_by(|a, b| a.0.cmp(b.0));
     if portals.is_empty() {
-        list = list.child(div().text_sm().text_color(rgb(MUTED)).child(
+        list = list.child(div().text_size(px(13.)).text_color(theme.muted).child(
             "No doorway yet. Pair a device, then drag it to an edge of this computer's screen in Calibrate.",
         ));
     }
@@ -63,17 +64,21 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
             .find(|d| &d.fingerprint == *fp)
             .map_or_else(|| "A paired device".to_string(), |d| d.alias.clone());
         let health = doorway_health(s, Some(fp.as_str()));
+        let status_color = match health.state {
+            HealthState::Ready | HealthState::Offline => theme.muted,
+            HealthState::Setup | HealthState::Update => theme.danger,
+        };
         list = list.child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_3()
-                .rounded_lg()
-                .bg(rgba(0xffffff08))
+                .rounded(px(12.))
+                .bg(theme.wash(0.04))
                 .px_3()
                 .py_2()
-                .child(div().size_2().rounded_full().bg(accent_color))
+                .child(div().size(px(8.)).rounded_full().bg(theme.accent))
                 .child(
                     div()
                         .flex()
@@ -82,67 +87,106 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
                         .min_w_0()
                         .child(
                             div()
-                                .text_sm()
+                                .font_family(fonts::BODY)
+                                .text_size(px(13.))
                                 .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.fg)
                                 .child(alias),
                         )
-                        .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
+                        .child(div().text_size(px(11.5)).text_color(theme.muted).child(format!(
                             "{:?} edge · reaches {:.0} px into the screen",
                             portal.edge, portal.reach
                         ))),
                 )
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(if health.state == HealthState::Ready {
-                            rgb(MUTED)
-                        } else {
-                            accent_color
-                        })
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(status_color)
                         .child(health.label),
                 ),
         );
     }
 
+    let doors = Section::new("Doorways")
+        .subtitle("One glow per paired device that has a place on a screen edge.")
+        .child(list)
+        .child(calibrate_link(state, theme, cx))
+        .render(theme);
+
+    let glow = Section::new("Edge glow")
+        .subtitle(s.look_line())
+        .child(div().text_size(px(12.5)).text_color(theme.muted).child(
+            "The glow follows the pointer, with its brighter core where the cursor is nearest the edge. A file drag lights the doorway and can be let go on it; a transfer draws its progress along the same edge.",
+        ))
+        .child(div().text_size(px(11.5)).text_color(theme.faint).child(
+            "Motion, opacity and thickness are edited with the rest of the look in Calibrate. Auto-hide keeps the edge dark until the pointer comes near.",
+        ))
+        .render(theme);
+
     div()
         .flex()
         .flex_col()
         .gap_5()
-        .child(page_heading(
-            Route::Portal,
-            "The glow on each screen edge, the reason a doorway is blocked, and the pulse of files in flight.",
-        ))
         .child(
-            card()
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
                 .child(
                     div()
                         .flex()
                         .flex_row()
                         .items_center()
-                        .justify_between()
-                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Doorways"))
+                        .gap_2()
                         .child(
                             div()
-                                .text_xs()
-                                .text_color(rgb(MUTED))
-                                .child(format!("{} placed", s.device.portals.len())),
+                                .font_family(fonts::DISPLAY)
+                                .text_size(px(22.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.fg)
+                                .child("Portal"),
+                        )
+                        .child(
+                            div()
+                                .px_2()
+                                .py_0p5()
+                                .rounded_full()
+                                .bg(theme.wash(0.06))
+                                .text_size(px(11.))
+                                .text_color(theme.muted)
+                                .child(Route::Portal.piece()),
                         ),
                 )
-                .child(list)
-                .child(link(state, Route::Calibrate, "Arrange them in Calibrate", cx)),
-        )
-        .child(
-            card()
-                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Edge glow"))
-                .child(div().text_sm().text_color(rgb(MUTED)).child(s.look_line()))
-                .child(div().text_xs().text_color(rgb(FAINT)).child(
-                    "The glow follows the pointer, with its brighter core where the cursor is nearest the edge. A file drag lights the doorway and can be let go on it; a transfer draws its progress along the same edge.",
-                ))
-                .child(div().text_xs().text_color(rgb(FAINT)).child(
-                    "Motion, opacity and thickness are edited with the rest of the look in Calibrate. Auto-hide keeps the edge dark until the pointer comes near.",
+                .child(div().text_size(px(13.)).text_color(theme.muted).child(
+                    "The glow on each screen edge, the reason a doorway is blocked, and the pulse of files in flight.",
                 )),
         )
+        .child(doors)
+        .child(glow)
         .into_any_element()
+}
+
+fn calibrate_link(state: &Entity<AppState>, theme: &Theme, cx: &Context<Shell>) -> impl IntoElement {
+    let entity = state.clone();
+    let hover = theme.wash(0.12);
+    div()
+        .id("portal-calibrate")
+        .px_3()
+        .py_1p5()
+        .rounded(px(9.))
+        .bg(theme.wash(0.06))
+        .text_size(px(12.5))
+        .text_color(theme.fg)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child("Arrange them in Calibrate")
+        .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+            entity.update(cx, |state, cx| {
+                state.go(Route::Calibrate);
+                cx.notify();
+            });
+        }))
 }
 
 // ---------------------------------------------------------------------------------------------

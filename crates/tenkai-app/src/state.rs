@@ -148,6 +148,51 @@ pub struct Kvm {
     pub device: String,
 }
 
+/// The Remote panel's own state (React's `Remote.tsx` useStates): which paired device it acts on
+/// and what this computer has turned on for it. Core stops sound, mic and mirroring by itself when
+/// the link drops or the other side stops sharing, so those stops land here and put the switches back.
+#[derive(Clone, Debug, Default)]
+pub struct RemotePanel {
+    /// the paired device the panel acts on; `None` until the first action or pick
+    pub device: Option<String>,
+    pub sound: bool,
+    pub mic: bool,
+    pub mirror: bool,
+    /// a Core call for this panel is still running
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
+impl RemotePanel {
+    /// Point the panel at `device`. A different device starts with everything off and no error.
+    pub fn select(&mut self, device: &str) {
+        if self.device.as_deref() != Some(device) {
+            *self = Self::default();
+            self.device = Some(device.to_string());
+        }
+    }
+
+    /// Core stopped sound or the microphone on its own (`Event::AudioStopped`).
+    pub fn audio_stopped(&mut self, device: &str, mic: bool, error: &str) {
+        if self.device.as_deref() == Some(device) {
+            if mic {
+                self.mic = false;
+            } else {
+                self.sound = false;
+            }
+            self.error = Some(error.to_string());
+        }
+    }
+
+    /// Core stopped mirroring on its own (`Event::MirrorStopped`).
+    pub fn mirror_stopped(&mut self, device: &str, error: &str) {
+        if self.device.as_deref() == Some(device) {
+            self.mirror = false;
+            self.error = Some(error.to_string());
+        }
+    }
+}
+
 pub struct AppState {
     /// actions call Core through this; the snapshot below is only for rendering
     pub core: Arc<Core>,
@@ -172,6 +217,8 @@ pub struct AppState {
     pub outbox: Vec<PathBuf>,
     pub look: Look,
     pub sound: bool,
+    /// the Remote panel's target and switches (S10)
+    pub remote: RemotePanel,
 }
 
 impl AppState {
@@ -181,13 +228,15 @@ impl AppState {
             let s = core.state.lock().unwrap();
             (s.settings.look, s.settings.sound, s.outbox.clone())
         };
+        // a launch that was handed files (`--send`) opens on the Outbox, like the Tauri build
+        let route = if outbox.is_empty() { Route::Home } else { Route::Outbox };
         Self {
             core,
             downloads,
             device,
             peers: HashMap::new(),
             screens,
-            route: Route::Home,
+            route,
             overlays: HashMap::new(),
             prompts: Vec::new(),
             pair_codes: HashMap::new(),
@@ -200,6 +249,7 @@ impl AppState {
             outbox,
             look,
             sound,
+            remote: RemotePanel::default(),
         }
     }
 
@@ -233,9 +283,13 @@ impl AppState {
             }
             Event::ClipHistory => self.clip_revision = self.clip_revision.wrapping_add(1),
             Event::AudioStopped { mic, device, error } => {
+                self.remote.audio_stopped(&device, mic, &error);
                 self.notice(format!("{} on {device} stopped: {error}", if mic { "Microphone" } else { "Sound" }))
             }
-            Event::MirrorStopped { device, error } => self.notice(format!("Mirroring to {device} stopped: {error}")),
+            Event::MirrorStopped { device, error } => {
+                self.remote.mirror_stopped(&device, &error);
+                self.notice(format!("Mirroring to {device} stopped: {error}"))
+            }
             // the overlay windows own these two; the app only records them
             Event::Drag { window, .. } | Event::HoldDrag { window, .. } => {
                 self.overlay(&window);
@@ -494,6 +548,34 @@ mod tests {
         app.apply(Event::Transfer(TransferEvent::Failed { id: 2, outgoing: false, name: "b.bin".into(), error: "no room".into() }));
         assert_eq!(app.transfers.len(), 2);
         assert!(matches!(app.transfers[1].state, TransferState::Failed(_)));
+    }
+
+    #[test]
+    fn remote_panel_belongs_to_one_device_and_follows_stops() {
+        let mut app = harness();
+        app.remote.select("fp-a");
+        app.remote.sound = true;
+        app.remote.mic = true;
+        app.remote.mirror = true;
+
+        app.apply(Event::AudioStopped { mic: false, device: "fp-b".into(), error: "other".into() });
+        assert!(app.remote.sound, "a stop on another device leaves this panel alone");
+
+        app.apply(Event::AudioStopped { mic: true, device: "fp-a".into(), error: "link lost".into() });
+        assert!(!app.remote.mic, "the microphone switch follows the stop");
+        assert!(app.remote.sound, "sound keeps playing");
+        assert_eq!(app.remote.error.as_deref(), Some("link lost"));
+
+        app.remote.error = None;
+        app.apply(Event::MirrorStopped { device: "fp-a".into(), error: "owner stopped sharing".into() });
+        assert!(!app.remote.mirror);
+        assert_eq!(app.remote.error.as_deref(), Some("owner stopped sharing"));
+
+        app.remote.select("fp-b");
+        assert!(!app.remote.sound && !app.remote.mic && !app.remote.mirror && app.remote.error.is_none(), "a new device starts clean");
+        app.remote.select("fp-b");
+        app.remote.sound = true;
+        assert!(app.remote.sound, "picking the same device keeps the switches");
     }
 
     #[test]
