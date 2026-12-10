@@ -6,7 +6,7 @@
 //! restart and shutdown are never intercepted.
 
 mod native;
-mod ui;
+mod spike;
 
 use std::cell::RefCell;
 use std::time::Duration;
@@ -15,7 +15,7 @@ use gpui::prelude::*;
 use gpui::*;
 use gpui_platform::application;
 
-use ui::{MainView, OverlayView, SpikeState};
+use spike::{MainView, OverlayView, SpikeState};
 
 actions!(tenkai, [HideMain, OpenTray, ShowContext]);
 
