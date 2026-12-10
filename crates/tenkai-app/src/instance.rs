@@ -40,6 +40,14 @@ pub fn claim(app: &Application, data_dir: &Path) -> Option<Inbox> {
     });
 
     let _ = std::fs::create_dir_all(data_dir);
+    // An old 0.9.x Tauri build uses a different lock, so it would run beside this one and fight
+    // over the ports. Hand over (macOS) or step aside (Windows) before claiming our own lock.
+    if forward_tauri() {
+        tenkai_core::journal!(
+            "an older Tenkai (0.9.x) is running; handed this launch over and exiting without GPUI"
+        );
+        return None;
+    }
     if forward(data_dir) {
         return None;
     }
@@ -109,6 +117,60 @@ fn percent_decode(bytes: &[u8]) -> Vec<u8> {
         }
     }
     out
+}
+
+/// The lock of the 0.9.x Tauri build: tauri-plugin-single-instance 2.5.5 uses
+/// `/tmp/<identifier with . and - as _>_si.sock` on macOS and a named mutex on Windows.
+#[cfg(unix)]
+fn tauri_socket() -> PathBuf {
+    PathBuf::from("/tmp/id_haonlabs_tenkai_si.sock")
+}
+
+/// The Tauri plugin's payload: the caller's working directory, two NULs, then all of its
+/// arguments (`argv[0]` included) joined by NULs. `send_args` in the old app picks the files.
+#[cfg(unix)]
+fn tauri_payload(cwd: &Path, args: &[String]) -> Vec<u8> {
+    let joined = args.join("\0");
+    format!("{}\0\0{joined}", cwd.to_string_lossy()).into_bytes()
+}
+
+/// Hand this launch's arguments to a running 0.9.x Tauri app, exactly as its own second
+/// instance would, so its Outbox still receives the files.
+#[cfg(unix)]
+fn forward_tauri() -> bool {
+    use std::io::Write;
+    let Ok(mut stream) = std::os::unix::net::UnixStream::connect(tauri_socket()) else {
+        return false;
+    };
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let args: Vec<String> = std::env::args_os()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let _ = stream.write_all(&tauri_payload(&cwd, &args));
+    let _ = stream.flush();
+    true
+}
+
+#[cfg(target_os = "windows")]
+const TAURI_MUTEX: &str = "id.haonlabs.tenkai-sim";
+
+/// Detect a running 0.9.x Tauri app through the mutex its single-instance plugin holds. Its
+/// hand-over is a window message to a class this build does not have; stepping aside is enough
+/// to stop two Tenkai apps sharing the ports.
+#[cfg(target_os = "windows")]
+fn forward_tauri() -> bool {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        Storage::FileSystem::SYNCHRONIZE,
+        System::Threading::OpenMutexW,
+    };
+    let name = wide(TAURI_MUTEX);
+    let handle = unsafe { OpenMutexW(SYNCHRONIZE, 0, name.as_ptr()) };
+    if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+        return false;
+    }
+    unsafe { CloseHandle(handle) };
+    true
 }
 
 #[cfg(unix)]
@@ -249,6 +311,25 @@ mod tests {
         assert_eq!(batch[1], PathBuf::from("/tmp/absolute.txt"));
 
         assert!(unpack(&pack(&[])).is_empty(), "an empty batch is just 'show the window'");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_tauri_instance_endpoint_and_payload_match_the_plugin() {
+        // tauri-plugin-single-instance 2.5.5, as compiled into the 0.9.x app.
+        assert_eq!(
+            tauri_socket(),
+            PathBuf::from("/tmp/id_haonlabs_tenkai_si.sock")
+        );
+        let args = vec![
+            "Tenkai".to_string(),
+            "--send".to_string(),
+            "a b".to_string(),
+        ];
+        assert_eq!(
+            tauri_payload(Path::new("/tmp"), &args),
+            b"/tmp\0\0Tenkai\0--send\0a b"
+        );
     }
 
     #[test]

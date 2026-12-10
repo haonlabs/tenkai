@@ -7761,6 +7761,7 @@ dependencies = [
  "base64 0.23.1",
  "block2 0.6.2",
  "cpal",
+ "embed-resource",
  "env_logger",
  "flate2",
  "global-hotkey 0.11.0",

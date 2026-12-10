@@ -175,7 +175,12 @@ fn sidebar(
         .child(nav_item(state, Route::About, route, "About".into(), accent, theme, cx))
         .child(nav_item(state, Route::UpdatePrompt, route, "Update".into(), accent, theme, cx))
         .child(div().flex_1())
-        .child(div().text_xs().text_color(theme.faint).child(format!("{paired} paired · GPUI shell A2")))
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.faint)
+                .child(format!("{paired} paired · v{}", env!("CARGO_PKG_VERSION"))),
+        )
 }
 
 fn section_label(theme: &tenkai_app::theme::Theme, text: &'static str) -> Div {
