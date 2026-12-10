@@ -37,7 +37,7 @@ icons = ["assets/icons/icon.icns", "assets/icons/icon.ico"]
 resources = ["../../NOTICE", "../../THIRD-PARTY-LICENSES.html"]
 
 [package.metadata.packager.macos]
-# Same ad-hoc signature as the Tauri builds (tauri.conf.json: signingIdentity "-").
+# Same ad-hoc signature as the 0.9.x Tauri builds (signingIdentity "-").
 signingIdentity = "-"
 entitlements = "entitlements.plist"
 infoPlistPath = "Info.plist"
