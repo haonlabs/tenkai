@@ -116,11 +116,12 @@ pub fn start(window: &dyn OverlayWindow, batch: u64, files: Vec<Promised>) -> Re
     }
     #[allow(unused_unsafe)]
     unsafe {
-        let view = &*(window.ns_view()? as *const NSView);
+        let handle = window.window_handle()?;
+        let view = &*(super::ns_view(&handle)? as *const NSView);
         let ns_window = view.window().ok_or("no window")?;
         let content = ns_window.contentView().ok_or("no content view")?;
         let at = ns_window.mouseLocationOutsideOfEventStream();
-        let icon = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(include_bytes!("../../../../src-tauri/icons/64x64.png"))).ok_or("no drag image")?;
+        let icon = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(include_bytes!("../../assets/64x64.png"))).ok_or("no drag image")?;
         let icon: &AnyObject = &icon;
         let frame = NSRect::new(NSPoint::new(at.x - 32.0, at.y - 32.0), NSSize::new(64.0, 64.0));
         let items: Vec<Retained<NSDraggingItem>> = roots
@@ -152,4 +153,17 @@ pub fn start(window: &dyn OverlayWindow, batch: u64, files: Vec<Promised>) -> Re
         content.beginDraggingSessionWithItems_event_source(&NSArray::from_retained_slice(&items), &event, ProtocolObject::from_ref(&*DragSource::new(mtm)));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The drag image ships with core now (it used to reach into `src-tauri/icons`).
+    #[test]
+    fn the_embedded_drag_image_is_a_png_tenkai_can_load() {
+        let bytes = include_bytes!("../../assets/64x64.png");
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+        assert!(NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(bytes)).is_some());
+    }
 }

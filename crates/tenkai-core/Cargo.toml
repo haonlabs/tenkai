@@ -16,6 +16,7 @@ rcgen = { version = "0.13", default-features = false, features = ["crypto", "rin
 ring = "0.17"
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 arboard = { version = "3.7.0", default-features = false, features = ["image-data"] }
+raw-window-handle = "0.6"
 
 [dev-dependencies]
 uuid = { version = "1", features = ["v4"] }
