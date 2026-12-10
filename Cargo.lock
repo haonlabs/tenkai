@@ -7754,7 +7754,7 @@ dependencies = [
 
 [[package]]
 name = "tenkai-app"
-version = "0.0.0"
+version = "0.9.12"
 dependencies = [
  "alacritty_terminal",
  "auto-launch",

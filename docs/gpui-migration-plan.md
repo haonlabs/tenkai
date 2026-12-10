@@ -41,7 +41,7 @@ crates/
     src/windows/{main,overlay}.rs
     src/tray.rs  src/instance.rs  src/hotkey.rs  src/autostart.rs  src/updater.rs  src/notify.rs
     assets/{fonts,icons,mascot}/
-    Packager.toml               # cargo-packager: .app/.dmg, NSIS .exe (+ .msi), updater .tar.gz/.sig
+    Cargo.toml                  # [package.metadata.packager]: .app/.dmg, NSIS .exe, updater .tar.gz/.sig
 src-tauri/                      # unchanged UI host until switch-over; depends on tenkai-core
 ```
 
@@ -83,7 +83,7 @@ Why two crates and not more: `tenkai-core` has to build without GPUI, so the Tau
 | `tauri-plugin-notification` | `notify-rust` on macOS. On Windows, the WinRT toast code already in `notify.rs` (`windows` `UI_Notifications`), with the AUMID set by the installer | |
 | `tauri-plugin-updater` (minisign `latest.json`) | `updater.rs`: `ureq` fetch, `minisign-verify` against the **same public key**, then install: macOS swaps the `.app` from `.app.tar.gz` and relaunches; Windows runs the NSIS `setup.exe /P /R` (passive, as today) | Same feed format, so 0.9.x installs update straight into the GPUI build (§5.3). |
 | `open_url` / `reveal` | `cx.open_url`, `cx.reveal_path` (built into GPUI) | |
-| `tauri.conf.json` bundling | `cargo-packager` (`Packager.toml`): `.app` + `.dmg` on macOS, NSIS (+ MSI if kept) on Windows | It reuses Tauri's NSIS template lineage, which keeps the install dir and uninstall key compatible (checked in R2). |
+| `tauri.conf.json` bundling | `cargo-packager` (`[package.metadata.packager]`): `.app` + `.dmg` on macOS, NSIS (+ MSI if kept) on Windows | It reuses Tauri's NSIS template lineage, which keeps the install dir and uninstall key compatible (checked in R2). |
 | `macOSPrivateApi` (transparent window) | Not needed: GPUI's transparent background uses public API | |
 | WebView2 runtime (Windows) | Gone | Smaller install, no Edge dependency. |
 
@@ -402,7 +402,7 @@ Sizes: **light** is under 2 hours, **medium** is half a day to a day, **substant
 | I1 | Tray + menu + window lifecycle | `tray.rs`: device list, Control…, Disconnect, About, Quit, active icon; close-to-tray; show on click | A0, A2 | Tray matches 0.9.12 on both OSes | medium | WT |
 | I2 | Single instance, Send To / Open With, Ctrl+Alt+V, autostart | `instance.rs`, `hotkey.rs`, `autostart.rs`, `on_open_urls` | A0, A2 | Second launch with files → Outbox; hotkey pastes; login item survives upgrade | medium | WT |
 | I3 | Notifications | `notify.rs` (app side): `notify-rust` on macOS, WinRT on Windows; mirroring hooks | A2 | Pair request + mirrored notification shown on both OSes | light | WT |
-| U1 | Updater + packaging | `updater.rs` (`ureq`, `minisign-verify`, install + relaunch), `Packager.toml`, `entitlements.plist`, Info.plist keys, `cargo-about` config | A0 | Local `latest.json` → update from a test build to a newer test build on both OSes | substantial | WT |
+| U1 | Updater + packaging | `updater.rs` (`ureq`, `minisign-verify`, install + relaunch), packager config, `entitlements.plist`, Info.plist keys, `cargo-about` config | A0 | Local `latest.json` → update from a test build to a newer test build on both OSes | substantial | WT |
 | R1 | CI for the workspace | `.github/workflows/ci.yml` | C1, A0 | Green on both OSes | light | with any |
 | S1 | Title bar | `views/title_bar.rs` | A1, A2 | Drag, double-click maximize, Windows Snap Layouts, sound toggle | light | WT, all S* in parallel |
 | S2 | Home + device list + add-by-IP | `views/home.rs`, `devices.rs`, `add_host.rs` | A1, A2 | All device states, context menu actions, add/remove host | substantial | WT |
