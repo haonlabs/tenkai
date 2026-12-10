@@ -193,27 +193,29 @@ impl Theme {
 
 /// Build the theme for a window: its own appearance unless a mode is forced.
 pub fn current(window: &Window, cx: &App) -> Theme {
-    resolve(window.appearance(), cx)
-}
-
-/// The theme for a view that only has `App` (the screen renderers are called without the
-/// window): the app-wide appearance, which is the same as the window's unless a window
-/// overrides it.
-pub fn for_app(cx: &App) -> Theme {
-    resolve(cx.window_appearance(), cx)
-}
-
-fn resolve(appearance: WindowAppearance, cx: &App) -> Theme {
     let settings = cx
         .try_global::<ThemeSettings>()
         .copied()
         .unwrap_or_default();
-    let dark = match settings.mode {
+    Theme::new(is_dark(window.appearance(), settings.mode), settings.accent)
+}
+
+/// The same theme from the app's window appearance, for views the shell renders without handing
+/// them a `&Window` (the per-screen functions in `views/`).
+pub fn current_for_app(cx: &App) -> Theme {
+    let settings = cx
+        .try_global::<ThemeSettings>()
+        .copied()
+        .unwrap_or_default();
+    Theme::new(is_dark(cx.window_appearance(), settings.mode), settings.accent)
+}
+
+fn is_dark(appearance: WindowAppearance, mode: Mode) -> bool {
+    match mode {
         Mode::Light => false,
         Mode::Dark => true,
         Mode::System => matches!(appearance, WindowAppearance::Dark | WindowAppearance::VibrantDark),
-    };
-    Theme::new(dark, settings.accent)
+    }
 }
 
 pub fn mode(cx: &App) -> Mode {

@@ -32,11 +32,14 @@ pub mod update_prompt;
 // The palette A1 replaces with `theme.rs` (CSS `--tk-*` tokens). Kept here so the stubs look like
 // the app they stand in for and so no view invents a colour of its own.
 pub const SURFACE: u32 = 0x161c2b;
+#[allow(dead_code)] // the rows still being ported use these
 pub const RAISED: u32 = 0x1d2436;
 pub const TEXT: u32 = 0xe7ebf4;
 pub const MUTED: u32 = 0x8b93a7;
 pub const FAINT: u32 = 0x697189;
+#[allow(dead_code)]
 pub const OK: u32 = 0x6ee7a8;
+#[allow(dead_code)]
 pub const WARN: u32 = 0xf2b24f;
 pub const BORDER: u32 = 0xffffff14;
 
@@ -74,9 +77,12 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Screens colour themselves from the window's appearance; the page area behind them has to
+        // follow the same palette (the rest of this shell still carries A2's temporary dark tokens).
+        let page_theme = tenkai_app::theme::current(window, cx);
         let state = self.state.read(cx);
-        let theme = theme::for_app(cx);
+        let theme = theme::current_for_app(cx);
         let accent = theme.accent;
         let route = state.route;
         let peers = state.live_peers().len();
@@ -110,6 +116,8 @@ impl Render for Shell {
                             .flex_1()
                             .min_w_0()
                             .overflow_y_scroll()
+                            .bg(page_theme.ink)
+                            .text_color(page_theme.fg)
                             .p_6()
                             .child(page(route, &self.state, cx)),
                     ),
@@ -212,7 +220,9 @@ fn nav_item(
 }
 
 /// Dispatch one page; adding a `Route` without a view is a compile error here.
-fn page(route: Route, state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
+///
+/// `&mut` so a screen can create a widget entity during its first paint (Home's add-by-IP field).
+fn page(route: Route, state: &Entity<AppState>, cx: &mut Context<Shell>) -> AnyElement {
     match route {
         Route::Home => home::render(state, cx),
         Route::Devices => devices::render(state, cx),

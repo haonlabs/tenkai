@@ -7687,6 +7687,7 @@ dependencies = [
 name = "tenkai-app"
 version = "0.0.0"
 dependencies = [
+ "auto-launch",
  "base64 0.23.1",
  "cpal",
  "env_logger",
@@ -7711,6 +7712,7 @@ dependencies = [
  "tray-icon 0.28.0",
  "unicode-segmentation",
  "ureq",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]

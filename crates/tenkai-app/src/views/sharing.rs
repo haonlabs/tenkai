@@ -16,7 +16,7 @@ use super::Shell;
 use crate::state::{AppState, Route};
 
 pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
-    let theme = theme::for_app(cx);
+    let theme = theme::current_for_app(cx);
     let s = state.read(cx);
     let sharing = s.device.sharing.clone();
     let received = received_dir(&s.core);

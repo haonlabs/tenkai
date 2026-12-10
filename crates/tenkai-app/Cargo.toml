@@ -19,6 +19,7 @@ env_logger = "0.11"
 log = "0.4"
 cpal = "0.18.2"
 unicode-segmentation = "1"
+auto-launch = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = "1"
@@ -32,3 +33,12 @@ tar = "0.4"
 tempfile = "3"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.60", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_Pipes",
+] }

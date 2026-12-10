@@ -20,7 +20,7 @@ use super::Shell;
 use crate::state::{AppState, Route, TransferRow, TransferState};
 
 pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
-    let theme = theme::for_app(cx);
+    let theme = theme::current_for_app(cx);
     let now = Instant::now();
     keep_clock(cx);
 

@@ -14,7 +14,7 @@ use super::Shell;
 use crate::state::{AppState, Route};
 
 pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
-    let theme = theme::for_app(cx);
+    let theme = theme::current_for_app(cx);
     let prefs = state.read(cx).device.cursor;
     let mac = cfg!(target_os = "macos");
 
