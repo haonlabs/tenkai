@@ -6,7 +6,6 @@
 
 use gpui::prelude::*;
 use gpui::*;
-use tenkai_app::theme;
 
 use crate::state::{AppState, Route};
 
@@ -67,23 +66,26 @@ pub fn rgba_from_hex(hex: &str) -> Rgba {
 /// The main window: title bar, sidebar, and whichever page `state.route` names.
 pub struct Shell {
     state: Entity<AppState>,
+    observed_bounds: bool,
 }
 
 impl Shell {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        Self { state }
+        Self { state, observed_bounds: false }
     }
 }
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Screens colour themselves from the window's appearance; the page area behind them has to
-        // follow the same palette (the rest of this shell still carries A2's temporary dark tokens).
-        let page_theme = tenkai_app::theme::current(window, cx);
         let state = self.state.read(cx);
-        let theme = theme::current_for_app(cx);
-        let accent = theme.accent;
+        let accent = accent(cx);
+        let theme = tenkai_app::theme::current(window, cx);
+        // The Windows caption glyphs follow the maximised state; repaint on resize.
+        if !self.observed_bounds {
+            self.observed_bounds = true;
+            cx.observe_window_bounds(window, |_, _, cx| cx.notify()).detach();
+        }
         let route = state.route;
         let peers = state.live_peers().len();
         let paired = state.device.paired.len();
@@ -102,24 +104,24 @@ impl Render for Shell {
             .text_color(theme.fg)
             .font_family(".SystemUIFont")
             .on_action(cx.listener(|_this, _: &crate::HideMain, window, _cx| window.remove_window()))
-            .child(title_bar::render(&self.state, cx))
+            .child(title_bar::render(&self.state, &theme, window.is_maximized(), cx))
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .flex_1()
                     .min_h_0()
-                    .child(sidebar(&self.state, route, accent, peers, paired, &theme, cx))
+                    .child(sidebar(&self.state, route, accent, &theme, peers, paired, cx))
                     .child(
                         div()
                             .id("page")
                             .flex_1()
                             .min_w_0()
                             .overflow_y_scroll()
-                            .bg(page_theme.ink)
-                            .text_color(page_theme.fg)
+                            .bg(theme.ink)
+                            .text_color(theme.fg)
                             .p_6()
-                            .child(page(route, &self.state, cx)),
+                            .child(page(route, &self.state, &theme, cx)),
                     ),
             )
             .child(
@@ -144,9 +146,9 @@ fn sidebar(
     state: &Entity<AppState>,
     route: Route,
     accent: Rgba,
+    theme: &tenkai_app::theme::Theme,
     peers: usize,
     paired: usize,
-    theme: &theme::Theme,
     cx: &Context<Shell>,
 ) -> Stateful<Div> {
     div()
@@ -162,22 +164,22 @@ fn sidebar(
         .border_r_1()
         .border_color(theme.line)
         .bg(theme.raised)
-        .child(section_label("Nearby", theme))
+        .child(section_label(theme, "Nearby"))
         .child(nav_item(state, Route::Home, route, format!("Home · {peers} live"), accent, theme, cx))
         .child(nav_item(state, Route::Devices, route, "Devices".into(), accent, theme, cx))
         .child(nav_item(state, Route::Pairing, route, "Pairing".into(), accent, theme, cx))
-        .child(section_label("This computer", theme))
+        .child(section_label(theme, "This computer"))
         .child(nav_item(state, Route::Checks, route, "Checks".into(), accent, theme, cx))
         .child(nav_item(state, Route::Calibrate, route, "Calibrate".into(), accent, theme, cx))
         .child(nav_item(state, Route::Mark, route, "Marks".into(), accent, theme, cx))
         .child(nav_item(state, Route::Portal, route, "Portal".into(), accent, theme, cx))
-        .child(section_label("Across the link", theme))
+        .child(section_label(theme, "Across the link"))
         .child(nav_item(state, Route::Transfers, route, "Transfers".into(), accent, theme, cx))
         .child(nav_item(state, Route::Remote, route, "Remote".into(), accent, theme, cx))
         .child(nav_item(state, Route::Terminal, route, "Terminal".into(), accent, theme, cx))
         .child(nav_item(state, Route::ClipHistory, route, "Clip history".into(), accent, theme, cx))
         .child(nav_item(state, Route::Outbox, route, "Outbox".into(), accent, theme, cx))
-        .child(section_label("This app", theme))
+        .child(section_label(theme, "This app"))
         .child(nav_item(state, Route::Sharing, route, "Sharing".into(), accent, theme, cx))
         .child(nav_item(state, Route::Pointer, route, "Pointer".into(), accent, theme, cx))
         .child(nav_item(state, Route::About, route, "About".into(), accent, theme, cx))
@@ -186,7 +188,7 @@ fn sidebar(
         .child(div().text_xs().text_color(theme.faint).child(format!("{paired} paired · GPUI shell A2")))
 }
 
-fn section_label(text: &'static str, theme: &theme::Theme) -> Div {
+fn section_label(theme: &tenkai_app::theme::Theme, text: &'static str) -> Div {
     div().px_2().pt_3().pb_1().text_xs().text_color(theme.faint).child(text)
 }
 
@@ -196,11 +198,15 @@ fn nav_item(
     current: Route,
     label: String,
     accent: Rgba,
-    theme: &theme::Theme,
+    theme: &tenkai_app::theme::Theme,
     cx: &Context<Shell>,
 ) -> Stateful<Div> {
     let active = target == current;
     let entity = state.clone();
+    let wash = theme.wash(0.06);
+    let muted = theme.muted;
+    let text = theme.fg;
+    let accent_text = theme.accent_text;
     div()
         .id(("nav", target as usize))
         .px_2()
@@ -208,8 +214,8 @@ fn nav_item(
         .rounded_md()
         .text_sm()
         .cursor_pointer()
-        .when(active, |d| d.bg(accent.alpha(0.16)).text_color(theme.accent_text))
-        .when(!active, |d| d.text_color(theme.muted).hover(|s| s.bg(theme.wash(0.06)).text_color(theme.fg)))
+        .when(active, |d| d.bg(accent.alpha(0.16)).text_color(accent_text))
+        .when(!active, |d| d.text_color(muted).hover(move |s| s.bg(wash).text_color(text)))
         .child(label)
         .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
             entity.update(cx, |state, cx| {
@@ -222,12 +228,12 @@ fn nav_item(
 /// Dispatch one page; adding a `Route` without a view is a compile error here.
 ///
 /// `&mut` so a screen can create a widget entity during its first paint (Home's add-by-IP field).
-fn page(route: Route, state: &Entity<AppState>, cx: &mut Context<Shell>) -> AnyElement {
+fn page(route: Route, state: &Entity<AppState>, theme: &tenkai_app::theme::Theme, cx: &mut Context<Shell>) -> AnyElement {
     match route {
         Route::Home => home::render(state, cx),
         Route::Devices => devices::render(state, cx),
         Route::AddHost => add_host::render(state, cx),
-        Route::Mark => mark::render(state, cx),
+        Route::Mark => mark::render(state, theme, cx),
         Route::Pairing => pairing::render(state, cx),
         Route::Checks => checks::render(state, cx),
         Route::Calibrate => calibrate::render(state, cx),
