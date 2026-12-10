@@ -12,6 +12,10 @@ mod host;
 mod native;
 mod state;
 mod views;
+// The update prompt (S11) will call this; until then only the debug-only
+// TENKAI_UPDATE hook below does, so a release build would call it dead.
+#[allow(dead_code)]
+mod updater;
 
 use std::{
     cell::RefCell,
@@ -181,7 +185,41 @@ fn main() {
             log::warn!("global-hotkey failed: {e}");
         }
 
+        // U1 only wires the updater to the environment so a local feed can
+        // drive a real update before S11 adds the prompt. Debug builds only:
+        // a release build must not accept update configuration from its
+        // environment. The download is blocking, hence the thread.
+        #[cfg(debug_assertions)]
+        if let Ok(mode) = std::env::var("TENKAI_UPDATE") {
+            std::thread::spawn(move || {
+                let result = match mode.as_str() {
+                    "check" => updater::check().map(|update| {
+                        match update {
+                            Some(update) => eprintln!(
+                                "update available: {} ({})",
+                                update.version,
+                                update.notes.as_deref().unwrap_or("no notes")
+                            ),
+                            None => eprintln!("up to date"),
+                        }
+                        None
+                    }),
+                    "install" => updater::check_and_install(|done, total| {
+                        eprintln!(
+                            "update: {done} bytes{}",
+                            total.map(|t| format!(" / {t}")).unwrap_or_default()
+                        );
+                    }),
+                    other => Err(format!("unknown TENKAI_UPDATE={other}")),
+                };
+                if let Err(e) = result {
+                    eprintln!("update failed: {e}");
+                }
+            });
+        }
+
         // tray and hotkey callbacks arrive on the main run loop; forward them into GPUI from here
+
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(100)).await;
