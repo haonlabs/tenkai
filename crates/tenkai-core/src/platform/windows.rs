@@ -177,7 +177,8 @@ impl SpatialPlatformEngine for WindowsEngine {
         // tao owns LAYERED/TRANSPARENT and rewrites the whole ex-style on every flag change
         // (show, ignore-cursor), so our bits are re-applied after it, not once.
         window.set_ignore_cursor_events(ignore)?;
-        let hwnd = window.hwnd()? as HWND;
+        let handle = window.window_handle()?;
+        let hwnd: HWND = super::hwnd(&handle)?;
         unsafe {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ((ex & !WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) as isize);

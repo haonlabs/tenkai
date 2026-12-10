@@ -1,22 +1,12 @@
 // Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
-//! What `Core` still needs from its host UI: windows, the tray, native notifications' neighbours and the
-//! domains not yet moved into `tenkai-core` (pairing prompts, portals, transfers, remote services).
+//! What `Core` still needs from its host UI: windows, the tray and the domains not yet moved into
+//! `tenkai-core` (checks, C2d).
 //!
-//! Every method here is a seam a later piece (C2b–C2d, C3) deletes by moving that domain into `Core`.
+//! Every method here is a seam a later piece (C2d, C3) deletes by moving that domain into `Core`.
 //! The Tauri app implements it today; the GPUI app will implement it later, unchanged.
 
-use crate::{
-    kvm,
-    network::{
-        discovery::Peer,
-        secure::Stream,
-    },
-    platform::{Edge, Portal, Rect},
-};
-use std::{future::Future, net::SocketAddr, pin::Pin};
-
-/// A pairing prompt's answer, awaited by the KVM receiver.
-pub type Prompt = Pin<Box<dyn Future<Output = kvm::PairAnswer> + Send>>;
+use crate::platform::{Edge, Portal, Rect};
+use std::path::PathBuf;
 
 pub trait Host: Send + Sync + 'static {
     /// Every monitor of this computer, global physical px (the host knows its own windows/monitors).
@@ -34,22 +24,16 @@ pub trait Host: Send + Sync + 'static {
     /// Pairings or portals changed: the tray's device list follows.
     fn refresh_tray(&self);
 
-    /// Ask this computer's user to pair `from`, showing `code`; resolves with their answer.
-    fn ask_pair(&self, from: Peer, code: String) -> Prompt;
-    /// Put `fp` on `edge` here (`None`: off this computer's screens). `false`: not paired, or no room.
-    fn mirror_portal(&self, fp: &str, edge: Option<Edge>) -> bool;
-    /// Drop `fp`: pairing, portal and its overlay.
-    fn forget(&self, fp: &str);
-
-    fn allows_service(&self, service: kvm::Service, fp: &str) -> bool;
-    fn on_service(&self, service: kvm::Service, fp: String, stream: Stream);
-
-    /// Hand this computer's clipboard picture or files to `fp` beside the crossing.
-    fn sync_clipboard(&self, to: SocketAddr, fp: String);
-    /// A file drag hovering the edge goes to `fp`; returns the batch the cursor carries along.
-    fn hand_off_drag(&self, to: SocketAddr, fp: String) -> Option<u64>;
-    /// The cursor arrived with drag `batch`, its button still held: hold it on this OS too.
-    fn hold_drag(&self, label: &str, batch: u64);
+    /// Cache files (clipboard history, transfer staging). Defaults to the OS temp folder.
+    fn cache_dir(&self) -> PathBuf {
+        std::env::temp_dir()
+    }
+    /// Where received files go when the user hasn't picked a folder.
+    fn download_dir(&self) -> PathBuf {
+        std::env::temp_dir()
+    }
+    /// Close window `label` for good (a portal whose device went away).
+    fn close_window(&self, label: &str);
 
     /// Window `label`'s outer position and size in physical px, for diagnostics. `None`: no such window.
     fn window_geometry(&self, _label: &str) -> Option<(i32, i32, u32, u32)> {
@@ -79,29 +63,14 @@ impl<T: Host + ?Sized> Host for std::sync::Arc<T> {
     fn refresh_tray(&self) {
         (**self).refresh_tray()
     }
-    fn ask_pair(&self, from: Peer, code: String) -> Prompt {
-        (**self).ask_pair(from, code)
+    fn cache_dir(&self) -> PathBuf {
+        (**self).cache_dir()
     }
-    fn mirror_portal(&self, fp: &str, edge: Option<Edge>) -> bool {
-        (**self).mirror_portal(fp, edge)
+    fn download_dir(&self) -> PathBuf {
+        (**self).download_dir()
     }
-    fn forget(&self, fp: &str) {
-        (**self).forget(fp)
-    }
-    fn allows_service(&self, service: kvm::Service, fp: &str) -> bool {
-        (**self).allows_service(service, fp)
-    }
-    fn on_service(&self, service: kvm::Service, fp: String, stream: Stream) {
-        (**self).on_service(service, fp, stream)
-    }
-    fn sync_clipboard(&self, to: SocketAddr, fp: String) {
-        (**self).sync_clipboard(to, fp)
-    }
-    fn hand_off_drag(&self, to: SocketAddr, fp: String) -> Option<u64> {
-        (**self).hand_off_drag(to, fp)
-    }
-    fn hold_drag(&self, label: &str, batch: u64) {
-        (**self).hold_drag(label, batch)
+    fn close_window(&self, label: &str) {
+        (**self).close_window(label)
     }
     fn window_geometry(&self, label: &str) -> Option<(i32, i32, u32, u32)> {
         (**self).window_geometry(label)

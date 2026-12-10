@@ -8,12 +8,11 @@ use crate::{
         transfer,
     },
     platform::{Edge, SpatialPlatformEngine},
-    transfers::send_files,
     AppState,
 };
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
-use tenkai_core::journal;
+use tenkai_core::{api::transfers::send_files, journal, Core};
 
 /// The overlay window `label`, created if needed. `to`: the paired device a drop on it goes to
 /// (`None`: the band, whose drops go back to whoever drives us).
@@ -83,7 +82,8 @@ pub(crate) fn open_overlay(app: &AppHandle, label: &str, to: Option<String>, edg
             }
             let _ = h.emit_to(&label, "spatial", packet);
             let files = tokio::task::spawn_blocking(move || transfer::expand(&paths)).await.unwrap_or_default();
-            send_files(h, addr, fp, files, None).await;
+            let core = h.state::<Arc<Core>>().inner().clone();
+            send_files(&core, addr, fp, files, None).await;
         });
     });
     Ok(w)
@@ -107,17 +107,11 @@ impl tenkai_core::platform::OverlayWindow for Overlay {
     fn set_ignore_cursor_events(&self, ignore: bool) -> Result<(), String> {
         self.0.set_ignore_cursor_events(ignore).map_err(|e| e.to_string())
     }
-    #[cfg(target_os = "macos")]
-    fn ns_window(&self) -> Result<*mut std::ffi::c_void, String> {
-        self.0.ns_window().map(|p| p.cast()).map_err(|e| e.to_string())
-    }
-    #[cfg(target_os = "macos")]
-    fn ns_view(&self) -> Result<*mut std::ffi::c_void, String> {
-        self.0.ns_view().map(|p| p.cast()).map_err(|e| e.to_string())
-    }
-    #[cfg(target_os = "windows")]
-    fn hwnd(&self) -> Result<*mut std::ffi::c_void, String> {
-        self.0.hwnd().map(|h| h.0 as *mut std::ffi::c_void).map_err(|e| e.to_string())
+
+    /// Tauri's own raw-window-handle 0.6 handle, so no Tauri pointer crosses into tenkai-core.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, String> {
+        raw_window_handle::HasWindowHandle::window_handle(&self.0).map_err(|e| e.to_string())
     }
 }
 

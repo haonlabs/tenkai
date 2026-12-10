@@ -7,13 +7,17 @@
 //! the viewer stops). `len == 0` is a keepalive sent every `PING`, so a viewer notices an owner that went
 //! to sleep. The viewer never writes; anything from it, or EOF, ends `serve`.
 
-use crate::{kvm::Service, network::secure::Stream};
+use crate::{event::Event, kvm::Service, network::secure::Stream, Core};
 use serde::{Deserialize, Serialize};
-use std::{io, sync::Mutex, time::Duration};
-use tauri::{async_runtime::JoinHandle, AppHandle, Emitter};
+use std::{
+    io,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     sync::mpsc,
+    task::JoinHandle,
 };
 
 /// Fits the capped fields even when every char needs a 6-byte JSON escape.
@@ -159,25 +163,24 @@ fn watch(_tx: mpsc::Sender<Note>) -> io::Result<()> {
 static MIRRORS: Mutex<Vec<(String, JoinHandle<()>)>> = Mutex::new(Vec::new());
 
 /// Viewer side: show paired device `fingerprint`'s notifications here while `on`.
-#[tauri::command]
-pub async fn set_mirroring(app: AppHandle, fingerprint: String, on: bool) -> Result<(), String> {
+pub async fn set_mirroring(core: &Arc<Core>, fingerprint: String, on: bool) -> Result<(), String> {
     let mut mirrors = MIRRORS.lock().unwrap();
     if let Some(i) = mirrors.iter().position(|(f, _)| *f == fingerprint) {
         mirrors.swap_remove(i).1.abort();
     }
     if on {
-        let task = tauri::async_runtime::spawn(mirror(app, fingerprint.clone()));
+        let task = core.handle().spawn(mirror(core.clone(), fingerprint.clone()));
         mirrors.push((fingerprint, task));
     }
     Ok(())
 }
 
 /// Reconnects quietly while the device is unreachable; stops only when it refuses.
-async fn mirror(app: AppHandle, device: String) {
+async fn mirror(core: Arc<Core>, device: String) {
     let error = loop {
-        match crate::open_service(&app, &device, Service::Notifications).await {
+        match core.open_service(&device, Service::Notifications).await {
             Ok(mut s) => {
-                if let Some(e) = show_all(&app, &mut s).await {
+                if let Some(e) = show_all(&core, &mut s).await {
                     break e;
                 }
             }
@@ -186,17 +189,16 @@ async fn mirror(app: AppHandle, device: String) {
         }
         tokio::time::sleep(RETRY).await;
     };
-    let _ = app.emit("mirror", serde_json::json!({ "device": device, "on": false, "error": error }));
+    core.emit(Event::MirrorStopped { device, error });
 }
 
 /// Shows notifications until the link drops (None) or the owner reports it can't read them (Some).
-async fn show_all(app: &AppHandle, s: &mut (impl AsyncRead + Unpin)) -> Option<String> {
-    use tauri_plugin_notification::NotificationExt;
+async fn show_all(core: &Core, s: &mut (impl AsyncRead + Unpin)) -> Option<String> {
     loop {
         match tokio::time::timeout(PING * 2, recv(s)).await {
             Ok(Ok(Some(Msg::Note(n)))) => {
                 let title = if n.app.is_empty() { n.title } else { format!("{}: {}", n.app, n.title) };
-                let _ = app.notification().builder().title(title).body(n.body).show();
+                core.emit(Event::Notify { title, body: n.body });
             }
             Ok(Ok(Some(Msg::Error(e)))) => return Some(e),
             Ok(Ok(None)) => {}

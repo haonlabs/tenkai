@@ -5,16 +5,11 @@
 //! React UI's `invoke` names and payloads stay exactly as they were.
 
 use std::sync::Arc;
-use tauri::{AppHandle, Manager, State};
+use tauri::State;
 use tenkai_core::{
     api::checks::{Check, Step},
     Core,
 };
-
-/// The support report a paired device asks for over the Diagnostics service (`remote::on_service`).
-pub(crate) fn report(app: &AppHandle) -> String {
-    app.state::<Arc<Core>>().inner().report()
-}
 
 #[tauri::command]
 pub async fn check_device(core: State<'_, Arc<Core>>, fingerprint: String) -> Result<Check, String> {

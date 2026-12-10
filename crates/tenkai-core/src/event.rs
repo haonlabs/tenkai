@@ -5,6 +5,7 @@
 //! `Entity<AppState>` later). Pieces C2b–C2d add their variants here as those domains move into `Core`.
 
 use crate::{
+    carry::Step,
     network::{discovery::Peer, telemetry::SpatialPacket, transfer::TransferEvent},
     platform::Edge,
 };
@@ -35,4 +36,22 @@ pub enum Event {
     Transfer(TransferEvent),
     /// updater download progress
     Update { done: u64, total: u64 },
+    /// files handed to Tenkai (Send to / Open With): the main window asks where to send them
+    Outbox,
+    /// the clipboard history changed (React's `clip-history`)
+    ClipHistory,
+    /// playing another device's sound (`mic`: its microphone) stopped on its own
+    AudioStopped { mic: bool, device: String, error: String },
+    /// mirroring another device's notifications stopped on its own
+    MirrorStopped { device: String, error: String },
+    /// host-internal: start a native drag from overlay `window`
+    Drag { window: String, step: Step },
+    /// host-internal: hold the carried drag's button on overlay `window`, then start it
+    HoldDrag { window: String, step: Step },
+    /// ask this computer's user to pair a nearby device (React's `pair-request`)
+    PairRequest { id: u64, peer: Peer, code: String },
+    /// that prompt was answered or timed out (React's `pair-request-closed`)
+    PairRequestClosed(u64),
+    /// the code both screens show while pairing with `fingerprint` (React's `pair-code`)
+    PairCode { fingerprint: String, code: String },
 }

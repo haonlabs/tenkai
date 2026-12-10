@@ -3,16 +3,14 @@
 //! viewer exposes it on `127.0.0.1:PORT` (one service stream per local connection) and mounts it as a
 //! network drive. Wire format = plain HTTP/1.1 WebDAV inside the TLS stream.
 
-use std::{convert::Infallible, io, path::PathBuf};
+use std::{convert::Infallible, io, path::PathBuf, sync::Arc};
 
 use dav_server::{localfs::LocalFs, memls::MemLs, DavHandler};
 use hyper::{server::conn::http1, service::service_fn};
 use hyper_util::rt::TokioIo;
-use tauri::AppHandle;
-use tenkai_core::journal;
 use tokio::net::TcpListener;
 
-use crate::network::secure::Stream;
+use crate::{kvm, network::secure::Stream, Core};
 
 /// Owner: WebDAV for `root` on this one stream until the viewer hangs up.
 pub async fn serve(s: Stream, root: PathBuf) -> io::Result<()> {
@@ -30,10 +28,9 @@ pub async fn serve(s: Stream, root: PathBuf) -> io::Result<()> {
 static PROXIES: tokio::sync::Mutex<Vec<(String, u16)>> = tokio::sync::Mutex::const_new(Vec::new());
 
 /// Viewer: open paired device `fingerprint`'s shared folder in Explorer/Finder; returns where it is.
-#[tauri::command]
-pub async fn open_share(app: AppHandle, fingerprint: String) -> Result<String, String> {
+pub async fn open(core: &Arc<Core>, fingerprint: String) -> Result<String, String> {
     // fail now with the owner's readable reason (not sharing, offline…) instead of an empty drive
-    drop(crate::open_service(&app, &fingerprint, crate::kvm::Service::Files).await?);
+    drop(core.open_service(&fingerprint, kvm::Service::Files).await?);
     let port = {
         let mut proxies = PROXIES.lock().await;
         match proxies.iter().find(|(fp, _)| *fp == fingerprint) {
@@ -41,7 +38,7 @@ pub async fn open_share(app: AppHandle, fingerprint: String) -> Result<String, S
             None => {
                 let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| format!("Couldn't open the shared folder: {e}"))?;
                 let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-                tauri::async_runtime::spawn(proxy(listener, app.clone(), fingerprint.clone()));
+                core.spawn(proxy(core.clone(), listener, fingerprint.clone()));
                 proxies.push((fingerprint, port));
                 port
             }
@@ -50,11 +47,11 @@ pub async fn open_share(app: AppHandle, fingerprint: String) -> Result<String, S
     mount(port).await
 }
 
-async fn proxy(listener: TcpListener, app: AppHandle, fingerprint: String) {
+async fn proxy(core: Arc<Core>, listener: TcpListener, fingerprint: String) {
     while let Ok((mut local, _)) = listener.accept().await {
-        let (app, fingerprint) = (app.clone(), fingerprint.clone());
-        tauri::async_runtime::spawn(async move {
-            match crate::open_service(&app, &fingerprint, crate::kvm::Service::Files).await {
+        let (target, fingerprint) = (core.clone(), fingerprint.clone());
+        core.spawn(async move {
+            match target.open_service(&fingerprint, kvm::Service::Files).await {
                 Ok(mut remote) => {
                     let _ = tokio::io::copy_bidirectional(&mut local, &mut remote).await;
                 }
@@ -78,7 +75,7 @@ async fn mount(port: u16) -> Result<String, String> {
 
 #[cfg(target_os = "macos")]
 async fn mount(port: u16) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let script = format!("POSIX path of (mount volume \"http://127.0.0.1:{port}/\")");
         let out = std::process::Command::new("osascript").args(["-e", &script]).output().map_err(|e| e.to_string())?;
         if !out.status.success() {

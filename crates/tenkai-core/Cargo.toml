@@ -16,6 +16,15 @@ rcgen = { version = "0.13", default-features = false, features = ["crypto", "rin
 ring = "0.17"
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 arboard = { version = "3.7.0", default-features = false, features = ["image-data"] }
+raw-window-handle = "0.6"
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.23.1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+cpal = "0.18.2"
+portable-pty = "0.9.0"
+dav-server = "0.11.0"
+hyper = { version = "1.12.0", features = ["server", "http1"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
 
 [dev-dependencies]
 uuid = { version = "1", features = ["v4"] }
