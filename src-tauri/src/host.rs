@@ -97,4 +97,11 @@ impl tenkai_core::Host for TauriHost {
     fn hold_drag(&self, label: &str, batch: u64) {
         crate::transfers::hold_drag(&self.0, label, batch)
     }
+
+    fn window_geometry(&self, label: &str) -> Option<(i32, i32, u32, u32)> {
+        let w = self.0.get_webview_window(label)?;
+        let at = w.outer_position().ok()?;
+        let size = w.outer_size().ok()?;
+        Some((at.x, at.y, size.width, size.height))
+    }
 }

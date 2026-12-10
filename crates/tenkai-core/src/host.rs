@@ -50,6 +50,11 @@ pub trait Host: Send + Sync + 'static {
     fn hand_off_drag(&self, to: SocketAddr, fp: String) -> Option<u64>;
     /// The cursor arrived with drag `batch`, its button still held: hold it on this OS too.
     fn hold_drag(&self, label: &str, batch: u64);
+
+    /// Window `label`'s outer position and size in physical px, for diagnostics. `None`: no such window.
+    fn window_geometry(&self, _label: &str) -> Option<(i32, i32, u32, u32)> {
+        None
+    }
 }
 
 impl<T: Host + ?Sized> Host for std::sync::Arc<T> {
@@ -97,5 +102,8 @@ impl<T: Host + ?Sized> Host for std::sync::Arc<T> {
     }
     fn hold_drag(&self, label: &str, batch: u64) {
         (**self).hold_drag(label, batch)
+    }
+    fn window_geometry(&self, label: &str) -> Option<(i32, i32, u32, u32)> {
+        (**self).window_geometry(label)
     }
 }

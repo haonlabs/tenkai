@@ -2,4 +2,5 @@
 
 //! Driving another device and being driven: crossings, sessions, the receiver, the tracker.
 
+pub mod checks;
 pub mod session;

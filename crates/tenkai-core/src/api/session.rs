@@ -37,6 +37,11 @@ pub fn last_crossing() -> Option<(String, Duration)> {
     LAST_CROSSING.lock().unwrap().as_ref().map(|(e, at)| (e.clone(), at.elapsed()))
 }
 
+/// Forget the last failed crossing, so troubleshoot's own attempt only reports its own failure.
+pub(crate) fn reset_last_crossing() {
+    *LAST_CROSSING.lock().unwrap() = None;
+}
+
 /// The reason a crossing failed, as a notification: the main window showing it is usually hidden.
 /// The same reason again within 30 s stays quiet (the cursor keeps pushing the edge).
 pub(crate) fn crossing_failed(core: &Core, error: String) {
@@ -252,7 +257,7 @@ impl Core {
     }
 
     /// `e` from talking to device `fp`, as a message the user can act on (`kvm::explain`).
-    fn explain(&self, fp: &str, e: &std::io::Error) -> String {
+    pub(crate) fn explain(&self, fp: &str, e: &std::io::Error) -> String {
         let (alias, os, heard) = self.state.lock().unwrap().who(fp);
         kvm::explain(e, &alias, &os, &kvm::hint(std::env::consts::OS, &os, &alias, heard))
     }
