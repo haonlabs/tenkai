@@ -7,13 +7,10 @@
 
 use crate::{
     kvm,
-    network::{
-        discovery::Peer,
-        secure::Stream,
-    },
+    network::discovery::Peer,
     platform::{Edge, Portal, Rect},
 };
-use std::{future::Future, net::SocketAddr, pin::Pin};
+use std::{future::Future, path::PathBuf, pin::Pin};
 
 /// A pairing prompt's answer, awaited by the KVM receiver.
 pub type Prompt = Pin<Box<dyn Future<Output = kvm::PairAnswer> + Send>>;
@@ -41,15 +38,18 @@ pub trait Host: Send + Sync + 'static {
     /// Drop `fp`: pairing, portal and its overlay.
     fn forget(&self, fp: &str);
 
-    fn allows_service(&self, service: kvm::Service, fp: &str) -> bool;
-    fn on_service(&self, service: kvm::Service, fp: String, stream: Stream);
-
-    /// Hand this computer's clipboard picture or files to `fp` beside the crossing.
-    fn sync_clipboard(&self, to: SocketAddr, fp: String);
-    /// A file drag hovering the edge goes to `fp`; returns the batch the cursor carries along.
-    fn hand_off_drag(&self, to: SocketAddr, fp: String) -> Option<u64>;
-    /// The cursor arrived with drag `batch`, its button still held: hold it on this OS too.
-    fn hold_drag(&self, label: &str, batch: u64);
+    /// Cache files (clipboard history, transfer staging). Defaults to the OS temp folder.
+    fn cache_dir(&self) -> PathBuf {
+        std::env::temp_dir()
+    }
+    /// Where received files go when the user hasn't picked a folder.
+    fn download_dir(&self) -> PathBuf {
+        std::env::temp_dir()
+    }
+    /// This computer's support report, until checks move into `Core` (C2d).
+    fn diagnostics(&self) -> String {
+        String::new()
+    }
 }
 
 impl<T: Host + ?Sized> Host for std::sync::Arc<T> {
@@ -83,19 +83,13 @@ impl<T: Host + ?Sized> Host for std::sync::Arc<T> {
     fn forget(&self, fp: &str) {
         (**self).forget(fp)
     }
-    fn allows_service(&self, service: kvm::Service, fp: &str) -> bool {
-        (**self).allows_service(service, fp)
+    fn cache_dir(&self) -> PathBuf {
+        (**self).cache_dir()
     }
-    fn on_service(&self, service: kvm::Service, fp: String, stream: Stream) {
-        (**self).on_service(service, fp, stream)
+    fn download_dir(&self) -> PathBuf {
+        (**self).download_dir()
     }
-    fn sync_clipboard(&self, to: SocketAddr, fp: String) {
-        (**self).sync_clipboard(to, fp)
-    }
-    fn hand_off_drag(&self, to: SocketAddr, fp: String) -> Option<u64> {
-        (**self).hand_off_drag(to, fp)
-    }
-    fn hold_drag(&self, label: &str, batch: u64) {
-        (**self).hold_drag(label, batch)
+    fn diagnostics(&self) -> String {
+        (**self).diagnostics()
     }
 }

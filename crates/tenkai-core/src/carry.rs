@@ -11,7 +11,7 @@ use std::{collections::HashMap, path::PathBuf};
 
 use crate::platform;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 pub enum Step {
     /// start a native drag of these files now
     Start(Vec<PathBuf>),

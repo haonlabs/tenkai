@@ -4,13 +4,18 @@
 #[macro_use]
 pub mod journal;
 pub mod api;
+pub mod audio;
 pub mod carry;
+pub mod clip;
 pub mod event;
 pub mod host;
 pub mod kvm;
 pub mod network;
+pub mod notify;
 pub mod platform;
 pub mod settings;
+pub mod share;
+pub mod shell;
 pub mod state;
 
 pub use api::session::{last_crossing, PROBE};
@@ -98,7 +103,7 @@ mod tests {
         platform::{Edge, Portal, Rect},
         settings::Settings,
     };
-    use std::{collections::HashMap, net::SocketAddr, path::PathBuf};
+    use std::{collections::HashMap, path::PathBuf};
 
     /// Only the seams tests touch; the rest would panic if a test ever needed them.
     struct NoHost;
@@ -123,15 +128,6 @@ mod tests {
             false
         }
         fn forget(&self, _: &str) {}
-        fn allows_service(&self, _: kvm::Service, _: &str) -> bool {
-            false
-        }
-        fn on_service(&self, _: kvm::Service, _: String, _: crate::network::secure::Stream) {}
-        fn sync_clipboard(&self, _: SocketAddr, _: String) {}
-        fn hand_off_drag(&self, _: SocketAddr, _: String) -> Option<u64> {
-            None
-        }
-        fn hold_drag(&self, _: &str, _: u64) {}
     }
 
     fn harness() -> (Arc<Core>, tokio::sync::mpsc::UnboundedReceiver<Event>) {

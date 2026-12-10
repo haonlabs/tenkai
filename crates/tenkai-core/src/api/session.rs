@@ -2,6 +2,7 @@
 
 //! Driving another device and being driven: crossings, sessions, the receiver, the tracker.
 
+use super::remote;
 use crate::{
     event::Event,
     kvm,
@@ -151,9 +152,9 @@ impl Core {
                 }
             };
             let c = core.clone();
-            let allow_service = move |service: kvm::Service, fp: &str| c.host.allows_service(service, fp);
+            let allow_service = move |service: kvm::Service, fp: &str| remote::allow_service(&c.state, service, fp);
             let c = core.clone();
-            let on_service = move |service: kvm::Service, fp: String, stream: secure::Stream| c.host.on_service(service, fp, stream);
+            let on_service = move |service: kvm::Service, _fp: String, stream: secure::Stream| remote::on_service(&c, service, stream);
             let c = core.clone();
             let make = move |fp: &str, edge: Edge| {
                 let screens = c.host.screens();
@@ -178,7 +179,7 @@ impl Core {
                     journal!("overlay: {e}");
                 }
                 c.engine.show_cursor(true);
-                Some(EngineSink { engine: c.engine.clone(), screens, state: c.state.clone(), host: c.host.clone() })
+                Some(EngineSink { core: c.clone(), engine: c.engine.clone(), screens, state: c.state.clone(), host: c.host.clone() })
             };
             if let Err(e) = kvm::serve(core.tls.clone(), PORTS.2, allow, ask, allow_service, on_service, on_place, make).await {
                 journal!("kvm receiver stopped: {e}");
@@ -201,7 +202,7 @@ impl Core {
             return Err("already controlling another device".into());
         }
         if let Some(t) = transfer_to {
-            self.host.sync_clipboard(t, fp.clone());
+            self.sync_clipboard(t, fp.clone());
         }
         let (os, text) = peer.unwrap_or_default();
         // an Android keymap is US only: characters go as text in this keyboard's layout; computers map keys themselves
@@ -220,7 +221,7 @@ impl Core {
                 Err(e) => journal!("session with {alias} ended: {e} ({:?})", e.kind()),
             }
             if let Ok(Some(batch)) = r {
-                core.host.hold_drag(&label, batch); // a drag came back with the cursor
+                core.hold_drag(&label, batch); // a drag came back with the cursor
             }
             // another app's input hook got in front of ours this session: say which, once per launch
             if let Some(apps) = platform::LEAKED.lock().unwrap().take() {
@@ -251,8 +252,14 @@ impl Core {
         Ok(())
     }
 
+    /// A stream to paired device `fingerprint`'s `service` (it must share it). Err = user-readable message.
+    pub(crate) async fn open_service(&self, fingerprint: &str, service: kvm::Service) -> Result<secure::Stream, String> {
+        let to = self.state.lock().unwrap().addr(fingerprint, |i| i.kvm_port).ok_or("that device isn't paired or isn't on the network")?;
+        kvm::open(&self.tls, to, fingerprint, service).await.map_err(|e| self.explain(fingerprint, &e))
+    }
+
     /// `e` from talking to device `fp`, as a message the user can act on (`kvm::explain`).
-    fn explain(&self, fp: &str, e: &std::io::Error) -> String {
+    pub(crate) fn explain(&self, fp: &str, e: &std::io::Error) -> String {
         let (alias, os, heard) = self.state.lock().unwrap().who(fp);
         kvm::explain(e, &alias, &os, &kvm::hint(std::env::consts::OS, &os, &alias, heard))
     }
@@ -275,6 +282,7 @@ async fn watch_controllable(engine: Arc<dyn SpatialPlatformEngine>, me: watch::S
 
 /// Received mouse/keyboard goes to this OS, across all of its monitors.
 struct EngineSink {
+    core: Arc<Core>,
     engine: Arc<dyn SpatialPlatformEngine>,
     screens: Vec<Rect>,
     state: crate::state::SharedState,
@@ -304,7 +312,7 @@ impl Drop for EngineSink {
         };
         self.host.refresh_tray();
         if let Some((addr, fp)) = to {
-            self.host.sync_clipboard(addr, fp);
+            self.core.sync_clipboard(addr, fp);
         }
         self.host.hide_window(BAND);
     }
@@ -339,7 +347,7 @@ impl kvm::Sink for EngineSink {
         platform::set_clipboard_text(&text);
     }
     fn drag(&mut self, batch: u64) {
-        self.host.hold_drag(BAND, batch);
+        self.core.hold_drag(BAND, batch);
     }
     fn hop(&self, x: f64, y: f64) -> Option<kvm::Hop> {
         let s = self.state.lock().unwrap();
@@ -486,7 +494,7 @@ async fn track(core: Arc<Core>) {
             if c.button_down && core.state.lock().unwrap().hover.is_some() {
                 let to = core.state.lock().unwrap().addr(&door.fp, |i| i.transfer_port);
                 if let Some(to) = to {
-                    drag = core.host.hand_off_drag(to, door.fp.clone());
+                    drag = core.hand_off_drag(to, door.fp.clone());
                     if let (Some(batch), true) = (drag, door.band) {
                         kvm::DRAG_OUT.store(batch, Ordering::SeqCst); // rides back with the next push through the edge
                         continue;

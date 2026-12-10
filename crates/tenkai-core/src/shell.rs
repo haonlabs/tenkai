@@ -15,12 +15,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
-use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::AppHandle;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
-use crate::network::secure::Stream;
+use crate::{kvm, network::secure::Stream, Core};
 
 const DATA: u8 = 1;
 const RESIZE: u8 = 2;
@@ -119,17 +117,16 @@ fn size_bytes(cols: u16, rows: u16) -> [u8; 4] {
     [c[0], c[1], r[0], r[1]]
 }
 
-/// Opens a shell on paired device `fingerprint`. Output arrives on `on_data` as `ArrayBuffer`s; an empty
-/// one means the session ended.
-#[tauri::command]
-pub async fn term_open(app: AppHandle, fingerprint: String, cols: u16, rows: u16, on_data: Channel<InvokeResponseBody>) -> Result<u64, String> {
-    let s = crate::open_service(&app, &fingerprint, crate::kvm::Service::Shell).await?;
+/// Opens a shell on paired device `fingerprint`. Raw output arrives on the returned receiver; an empty
+/// chunk means the session ended. The caller forwards it to its UI (Tauri: the React terminal's Channel).
+pub async fn open(core: &Arc<Core>, fingerprint: String, cols: u16, rows: u16) -> Result<(u64, mpsc::UnboundedReceiver<Vec<u8>>), String> {
+    let s = core.open_service(&fingerprint, kvm::Service::Shell).await?;
     let (mut rd, mut wr) = tokio::io::split(s);
     wr.write_all(&size_bytes(cols, rows)).await.map_err(|e| e.to_string())?;
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     SESSIONS.lock().unwrap().insert(id, tx);
-    tauri::async_runtime::spawn(async move {
+    core.spawn(async move {
         while let Some(f) = rx.recv().await {
             if wr.write_all(&f).await.is_err() {
                 break;
@@ -137,17 +134,18 @@ pub async fn term_open(app: AppHandle, fingerprint: String, cols: u16, rows: u16
         }
         let _ = wr.shutdown().await;
     });
-    tauri::async_runtime::spawn(async move {
+    let (out_tx, out_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    core.spawn(async move {
         let mut buf = vec![0u8; 16384];
         while let Ok(n @ 1..) = rd.read(&mut buf).await {
-            if on_data.send(InvokeResponseBody::Raw(buf[..n].to_vec())).is_err() {
+            if out_tx.send(buf[..n].to_vec()).is_err() {
                 break;
             }
         }
         SESSIONS.lock().unwrap().remove(&id);
-        let _ = on_data.send(InvokeResponseBody::Raw(Vec::new()));
+        let _ = out_tx.send(Vec::new());
     });
-    Ok(id)
+    Ok((id, out_rx))
 }
 
 fn push(id: u64, frames: impl IntoIterator<Item = Vec<u8>>) {
@@ -159,18 +157,18 @@ fn push(id: u64, frames: impl IntoIterator<Item = Vec<u8>>) {
     }
 }
 
-#[tauri::command]
-pub fn term_write(id: u64, data: String) {
+/// Keyboard input from the UI.
+pub fn write(id: u64, data: String) {
     push(id, data.as_bytes().chunks(u16::MAX as usize).map(|c| [&[DATA][..], &(c.len() as u16).to_le_bytes(), c].concat()));
 }
 
-#[tauri::command]
-pub fn term_resize(id: u64, cols: u16, rows: u16) {
+/// The UI's viewport changed.
+pub fn resize(id: u64, cols: u16, rows: u16) {
     push(id, [[&[RESIZE][..], &size_bytes(cols, rows)].concat()]);
 }
 
-#[tauri::command]
-pub fn term_close(id: u64) {
+/// The user closed the pane: drop the session.
+pub fn close(id: u64) {
     SESSIONS.lock().unwrap().remove(&id);
 }
 

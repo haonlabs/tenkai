@@ -12,7 +12,6 @@ use crate::{
     portal_label,
     portals::place_overlay,
     settings::{CursorPrefs, PairedDevice},
-    transfers::received_dir,
     tray::refresh_tray,
     AppState, BAND,
 };
@@ -87,7 +86,7 @@ pub struct Device {
 
 #[tauri::command]
 pub fn get_device(app: AppHandle, state: State<AppState>, me: State<watch::Sender<DeviceInfo>>) -> Device {
-    let received = received_dir(&app);
+    let received = tenkai_core::api::transfers::received_dir(app.state::<Arc<Core>>().inner());
     let s = state.lock().unwrap();
     Device {
         info: me.borrow().clone(),
