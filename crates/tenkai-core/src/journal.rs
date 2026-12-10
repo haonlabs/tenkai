@@ -47,7 +47,9 @@ fn lock() -> std::sync::MutexGuard<'static, Option<Log>> {
 }
 
 pub fn write(line: &str) {
-    eprintln!("{line}");
+    // A release Windows build is a GUI app with no console: there stderr is an invalid handle and
+    // `eprintln!` would panic. Keep the console line where there is one, never fail on it.
+    let _ = writeln!(std::io::stderr(), "{line}");
     let line = format!("{} {line}\n", stamp(SystemTime::now()));
     let mut g = lock();
     let Some(log) = g.as_mut() else { return };
@@ -65,8 +67,13 @@ pub fn write(line: &str) {
 
 /// The last `n` lines of the log (across the rotation).
 pub fn tail(n: usize) -> String {
-    let Some(path) = lock().as_ref().map(|l| l.path.clone()) else { return "(no log)".into() };
-    let text = [path.with_file_name("tenkai.1.log"), path].iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect::<String>();
+    let Some(path) = lock().as_ref().map(|l| l.path.clone()) else {
+        return "(no log)".into();
+    };
+    let text = [path.with_file_name("tenkai.1.log"), path]
+        .iter()
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .collect::<String>();
     let lines: Vec<&str> = text.lines().collect();
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
@@ -86,7 +93,12 @@ fn stamp(t: SystemTime) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}.{ms:03}Z", rest / 3600, rest / 60 % 60, rest % 60)
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}.{ms:03}Z",
+        rest / 3600,
+        rest / 60 % 60,
+        rest % 60
+    )
 }
 
 #[cfg(test)]
@@ -98,7 +110,13 @@ mod tests {
     fn stamps_utc() {
         assert_eq!(stamp(UNIX_EPOCH), "1970-01-01 00:00:00.000Z");
         // 2024-02-29 23:59:59.5 (leap day)
-        assert_eq!(stamp(UNIX_EPOCH + Duration::from_millis(1_709_251_199_500)), "2024-02-29 23:59:59.500Z");
-        assert_eq!(stamp(UNIX_EPOCH + Duration::from_secs(1_709_251_200)), "2024-03-01 00:00:00.000Z");
+        assert_eq!(
+            stamp(UNIX_EPOCH + Duration::from_millis(1_709_251_199_500)),
+            "2024-02-29 23:59:59.500Z"
+        );
+        assert_eq!(
+            stamp(UNIX_EPOCH + Duration::from_secs(1_709_251_200)),
+            "2024-03-01 00:00:00.000Z"
+        );
     }
 }

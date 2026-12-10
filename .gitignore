@@ -1,6 +1,5 @@
-node_modules
-dist
 /target
-src-tauri/target*
-src-tauri/gen/schemas
-docs/mwb-lockscreen-system-service.md
+target/
+*.dmg
+*.app.tar.gz
+*.sig

@@ -8,24 +8,34 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc::{channel, Receiver, Sender},
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, Sender, channel},
     },
 };
 
 use tenkai_core::{
-    platform::{Edge, Portal, Rect},
     Host,
+    platform::{Edge, Portal, Rect},
 };
 
 /// One thing Core wants the main loop to do. All of them are cheap: no reply, no waiting, so a
 /// session teardown on a tokio thread never blocks on a busy UI thread.
 #[derive(Clone, Debug)]
 pub enum HostRequest {
-    OpenOverlay { label: String, to: Option<String>, edge: Edge },
-    PlaceOverlay { label: String, portal: Portal },
-    SetClickThrough { label: String, ignore: bool },
+    OpenOverlay {
+        label: String,
+        to: Option<String>,
+        edge: Edge,
+    },
+    PlaceOverlay {
+        label: String,
+        portal: Portal,
+    },
+    SetClickThrough {
+        label: String,
+        ignore: bool,
+    },
     HideWindow(String),
     CloseWindow(String),
     ShowMain,
@@ -74,7 +84,14 @@ pub fn new(cache: PathBuf, downloads: PathBuf) -> (GpuiHost, HostLink) {
         cache,
         downloads,
     };
-    (host, HostLink { requests: receiver, screens, geometry })
+    (
+        host,
+        HostLink {
+            requests: receiver,
+            screens,
+            geometry,
+        },
+    )
 }
 
 impl GpuiHost {
@@ -90,17 +107,27 @@ impl Host for GpuiHost {
     }
 
     fn open_overlay(&self, label: &str, to: Option<String>, edge: Edge) -> Result<(), String> {
-        self.post(HostRequest::OpenOverlay { label: label.into(), to, edge });
+        self.post(HostRequest::OpenOverlay {
+            label: label.into(),
+            to,
+            edge,
+        });
         Ok(())
     }
 
     fn place_overlay(&self, label: &str, portal: &Portal) -> Result<(), String> {
-        self.post(HostRequest::PlaceOverlay { label: label.into(), portal: *portal });
+        self.post(HostRequest::PlaceOverlay {
+            label: label.into(),
+            portal: *portal,
+        });
         Ok(())
     }
 
     fn set_click_through(&self, label: &str, ignore: bool) {
-        self.post(HostRequest::SetClickThrough { label: label.into(), ignore });
+        self.post(HostRequest::SetClickThrough {
+            label: label.into(),
+            ignore,
+        });
     }
 
     fn hide_window(&self, label: &str) {

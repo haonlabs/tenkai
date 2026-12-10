@@ -21,7 +21,11 @@ pub fn allow_service(state: &SharedState, service: kvm::Service, fp: &str) -> bo
 }
 
 /// Runs `service` for the paired device on `stream`.
-pub fn on_service(core: &Arc<Core>, service: kvm::Service, mut stream: crate::network::secure::Stream) {
+pub fn on_service(
+    core: &Arc<Core>,
+    service: kvm::Service,
+    mut stream: crate::network::secure::Stream,
+) {
     let folder = core.state.lock().unwrap().settings.sharing.folder.clone();
     let c = core.clone();
     core.spawn(async move {
@@ -44,7 +48,10 @@ pub fn on_service(core: &Arc<Core>, service: kvm::Service, mut stream: crate::ne
             kvm::Service::Notifications => notify::serve(stream).await,
         };
         if let Err(e) = r {
-            journal!("{service:?}: {e}");
+            // A terminal ends when its viewer closes the pane: EOF on the stream is the normal end.
+            if e.kind() != std::io::ErrorKind::UnexpectedEof {
+                journal!("{service:?}: {e}");
+            }
         }
     });
 }
@@ -54,7 +61,11 @@ pub fn on_service(core: &Arc<Core>, service: kvm::Service, mut stream: crate::ne
 /// `Event::AudioStopped` / `Event::MirrorStopped`; these calls only start and stop them.
 impl Core {
     /// Play `fingerprint`'s sound here (`on`) or stop.
-    pub async fn set_listening(self: &Arc<Self>, fingerprint: String, on: bool) -> Result<(), String> {
+    pub async fn set_listening(
+        self: &Arc<Self>,
+        fingerprint: String,
+        on: bool,
+    ) -> Result<(), String> {
         audio::set_listening(self, fingerprint, on).await
     }
 
@@ -64,7 +75,11 @@ impl Core {
     }
 
     /// Show `fingerprint`'s notifications here (`on`) or stop.
-    pub async fn set_mirroring(self: &Arc<Self>, fingerprint: String, on: bool) -> Result<(), String> {
+    pub async fn set_mirroring(
+        self: &Arc<Self>,
+        fingerprint: String,
+        on: bool,
+    ) -> Result<(), String> {
         notify::set_mirroring(self, fingerprint, on).await
     }
 
@@ -78,12 +93,19 @@ impl Core {
 mod tests {
     use super::*;
     use crate::{kvm, settings::Settings, State};
-    use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex}};
+    use std::{
+        collections::HashMap,
+        path::PathBuf,
+        sync::{Arc, Mutex},
+    };
 
     fn state(sharing: crate::settings::Sharing, paired: &str) -> SharedState {
         let mut settings = Settings::default();
         settings.sharing = sharing;
-        settings.pair(crate::settings::PairedDevice { fingerprint: paired.into(), alias: "test".into() });
+        settings.pair(crate::settings::PairedDevice {
+            fingerprint: paired.into(),
+            alias: "test".into(),
+        });
         Arc::new(Mutex::new(State {
             settings,
             peers: HashMap::new(),
@@ -102,15 +124,26 @@ mod tests {
 
     #[test]
     fn services_follow_the_sharing_settings_and_pairing() {
-        let mut sharing = crate::settings::Sharing::default();
-        sharing.terminal = true;
-        sharing.notifications = true;
+        let sharing = crate::settings::Sharing {
+            terminal: true,
+            notifications: true,
+            ..Default::default()
+        };
         let s = state(sharing, "fp");
         assert!(allow_service(&s, kvm::Service::Shell, "fp"));
         assert!(allow_service(&s, kvm::Service::Notifications, "fp"));
-        assert!(!allow_service(&s, kvm::Service::Files, "fp"), "no folder shared");
+        assert!(
+            !allow_service(&s, kvm::Service::Files, "fp"),
+            "no folder shared"
+        );
         assert!(!allow_service(&s, kvm::Service::Mic, "fp"), "mic off");
-        assert!(!allow_service(&s, kvm::Service::Shell, "other"), "not paired");
-        assert!(allow_service(&s, kvm::Service::Diagnostics, "fp"), "diagnostics need only pairing");
+        assert!(
+            !allow_service(&s, kvm::Service::Shell, "other"),
+            "not paired"
+        );
+        assert!(
+            allow_service(&s, kvm::Service::Diagnostics, "fp"),
+            "diagnostics need only pairing"
+        );
     }
 }

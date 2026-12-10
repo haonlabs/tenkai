@@ -3,7 +3,7 @@
 //! `tenkai-core` (checks, C2d).
 //!
 //! Every method here is a seam a later piece (C2d, C3) deletes by moving that domain into `Core`.
-//! The Tauri app implements it today; the GPUI app will implement it later, unchanged.
+//! The GPUI app implements it; nothing here knows about GPUI or any window type.
 
 use crate::platform::{Edge, Portal, Rect};
 use std::path::PathBuf;

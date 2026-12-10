@@ -1,9 +1,8 @@
-# Workspace: tenkai-core is the app logic without Tauri/GPUI; src-tauri hosts it until the switch-over.
+# Workspace: tenkai-core is the app logic (no UI); tenkai-app is the GPUI app.
 [workspace]
 resolver = "2"
-members = ["crates/*", "src-tauri"]
+members = ["crates/*"]
 
-# The one version a release reads. tenkai-app inherits it, and X2 bumps it to
-# 0.10.0 for the GPUI switch-over.
+# The one version a release reads. tenkai-app inherits it.
 [workspace.package]
-version = "0.9.12"
+version = "0.10.0"

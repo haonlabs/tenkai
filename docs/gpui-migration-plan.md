@@ -1,6 +1,7 @@
 # Tenkai: move from Tauri 2 + React 19 to pure Rust + GPUI
 
-Status: plan only. No code has changed. Written 2026-12-10 against `main` at `5f98e5b` (0.9.12).
+Status: executed. The switch-over release 0.10.0 shipped this plan; the document is kept as
+the migration record. Written 2026-12-10 against `main` at `5f98e5b` (0.9.12).
 
 ## 0. Summary
 

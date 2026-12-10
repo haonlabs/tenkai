@@ -9,11 +9,10 @@
 //! is painted with one shaped line per row plus quads for cell backgrounds,
 //! selection and the cursor.
 
-use std::{
-    cell::Cell as StdCell,
-    io::{Read, Write},
-    rc::Rc,
-};
+use std::{cell::Cell as StdCell, rc::Rc};
+
+#[cfg(debug_assertions)]
+use std::io::{Read, Write};
 
 use alacritty_terminal::{
     selection::SelectionType,
@@ -164,6 +163,7 @@ impl TerminalView {
             cell_w: px(8.),
             cell_h: px(16.),
         };
+        #[cfg_attr(not(debug_assertions), allow(unused_mut))]
         let mut view = Self {
             state,
             focus: cx.focus_handle(),
@@ -960,11 +960,14 @@ impl Render for TerminalView {
         if self.model.is_none() && self.status == Status::Picker {
             let target = {
                 let state = self.state.read(cx);
-                state
-                    .remote
-                    .device
-                    .as_deref()
-                    .and_then(|fp| state.device.paired.iter().find(|p| p.fingerprint == fp).cloned())
+                state.remote.device.as_deref().and_then(|fp| {
+                    state
+                        .device
+                        .paired
+                        .iter()
+                        .find(|p| p.fingerprint == fp)
+                        .cloned()
+                })
             };
             if let Some(device) = target {
                 self.begin_remote(device, window, cx);

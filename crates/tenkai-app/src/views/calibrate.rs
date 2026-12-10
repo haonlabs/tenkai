@@ -24,7 +24,7 @@ use tenkai_core::{
     settings::{Look, LookColor, Motion},
 };
 
-use super::{rgba_from_hex, Shell};
+use super::{Shell, rgba_from_hex};
 use crate::state::AppState;
 use tenkai_app::{
     fonts,
@@ -64,34 +64,77 @@ fn edge_name(edge: Edge) -> &'static str {
 
 /// Every portal except `fingerprint`'s own.
 fn others(portals: &HashMap<String, Portal>, fingerprint: &str) -> Vec<Portal> {
-    portals.iter().filter(|(f, _)| f.as_str() != fingerprint).map(|(_, p)| *p).collect()
+    portals
+        .iter()
+        .filter(|(f, _)| f.as_str() != fingerprint)
+        .map(|(_, p)| *p)
+        .collect()
 }
 
 /// A `length`-long segment as near `centre` as the free stretch of `edge` allows.
 /// Mirrors the React screen's `slot`; the free-stretch maths itself comes from Core.
-fn slot(screens: &[Rect], monitor: Rect, edge: Edge, taken: &[Portal], centre: f64, length: f64) -> Option<Portal> {
+fn slot(
+    screens: &[Rect],
+    monitor: Rect,
+    edge: Edge,
+    taken: &[Portal],
+    centre: f64,
+    length: f64,
+) -> Option<Portal> {
     let spans: Vec<(f64, f64)> = platform::free_spans(screens, monitor, edge, taken)
         .into_iter()
         .filter(|(a, b)| b - a >= MIN_LENGTH)
         .collect();
-    let distance = |(a, b): (f64, f64)| if centre < a { a - centre } else if centre > b { centre - b } else { 0.0 };
-    let (a, b) = *spans.iter().min_by(|x, y| distance(**x).total_cmp(&distance(**y)))?;
+    let distance = |(a, b): (f64, f64)| {
+        if centre < a {
+            a - centre
+        } else if centre > b {
+            centre - b
+        } else {
+            0.0
+        }
+    };
+    let (a, b) = *spans
+        .iter()
+        .min_by(|x, y| distance(**x).total_cmp(&distance(**y)))?;
     let len = length.min(b - a);
     if len < MIN_LENGTH {
         return None;
     }
     let start = (centre - len / 2.0).clamp(a, b - len);
-    Some(Portal { edge, monitor, start, end: start + len, reach: 120.0 })
+    Some(Portal {
+        edge,
+        monitor,
+        start,
+        end: start + len,
+        reach: 120.0,
+    })
 }
 
-fn first_fit(screens: &[Rect], portals: &HashMap<String, Portal>, fingerprint: &str) -> Option<Portal> {
+fn first_fit(
+    screens: &[Rect],
+    portals: &HashMap<String, Portal>,
+    fingerprint: &str,
+) -> Option<Portal> {
     let taken = others(portals, fingerprint);
-    FIRST_EDGES.iter().find_map(|edge| platform::fit(screens, *edge, &taken))
+    FIRST_EDGES
+        .iter()
+        .find_map(|edge| platform::fit(screens, *edge, &taken))
 }
 
 /// The free spot nearest map point `(at_x, at_y)`, if one is within `SNAP`.
 #[allow(clippy::too_many_arguments)]
-fn snap(screens: &[Rect], portals: &HashMap<String, Portal>, fingerprint: &str, at_x: f32, at_y: f32, min_x: f64, min_y: f64, scale: f64, length: f64) -> Option<Portal> {
+fn snap(
+    screens: &[Rect],
+    portals: &HashMap<String, Portal>,
+    fingerprint: &str,
+    at_x: f32,
+    at_y: f32,
+    min_x: f64,
+    min_y: f64,
+    scale: f64,
+    length: f64,
+) -> Option<Portal> {
     let px = min_x + f64::from(at_x - PAD) / scale;
     let py = min_y + f64::from(at_y - PAD) / scale;
     let taken = others(portals, fingerprint);
@@ -105,7 +148,11 @@ fn snap(screens: &[Rect], portals: &HashMap<String, Portal>, fingerprint: &str, 
                 Edge::Top => monitor.y,
                 Edge::Bottom => monitor.y + monitor.h,
             };
-            let along = if v { (py - monitor.y) / monitor.h } else { (px - monitor.x) / monitor.w };
+            let along = if v {
+                (py - monitor.y) / monitor.h
+            } else {
+                (px - monitor.x) / monitor.w
+            };
             let past = (-along).max(0.0).max(along - 1.0) * if v { monitor.h } else { monitor.w };
             let distance = (if v { px - line } else { py - line }).hypot(past) * scale;
             if distance > f64::from(SNAP) || best.is_some_and(|(closest, _)| distance >= closest) {
@@ -139,8 +186,13 @@ fn layout(portal: &Portal, aspect: f32, min_x: f64, min_y: f64, scale: f64) -> L
     let v = vertical(portal.edge);
     let map_x = |x: f64| ((x - min_x) * scale) as f32 + PAD;
     let map_y = |y: f64| ((y - min_y) * scale) as f32 + PAD;
-    let along = if v { map_y(monitor.y + portal.start * monitor.h) } else { map_x(monitor.x + portal.start * monitor.w) };
-    let length = ((portal.end - portal.start) * if v { monitor.h } else { monitor.w } * scale) as f32;
+    let along = if v {
+        map_y(monitor.y + portal.start * monitor.h)
+    } else {
+        map_x(monitor.x + portal.start * monitor.w)
+    };
+    let length =
+        ((portal.end - portal.start) * if v { monitor.h } else { monitor.w } * scale) as f32;
     let depth = (PAD - 14.0).min((if v { length * aspect } else { length / aspect }).max(34.0));
     let line = match portal.edge {
         Edge::Left => map_x(monitor.x),
@@ -149,16 +201,40 @@ fn layout(portal: &Portal, aspect: f32, min_x: f64, min_y: f64, scale: f64) -> L
         Edge::Bottom => map_y(monitor.y + monitor.h),
     };
     // left/top tiles sit outside the screen, right/bottom ones just past the line
-    let out = if matches!(portal.edge, Edge::Left | Edge::Top) { line - 8.0 - depth } else { line + 8.0 };
-    let bar = if v {
-        Frame { x: line - BAR / 2.0, y: along, w: BAR, h: length }
+    let out = if matches!(portal.edge, Edge::Left | Edge::Top) {
+        line - 8.0 - depth
     } else {
-        Frame { x: along, y: line - BAR / 2.0, w: length, h: BAR }
+        line + 8.0
+    };
+    let bar = if v {
+        Frame {
+            x: line - BAR / 2.0,
+            y: along,
+            w: BAR,
+            h: length,
+        }
+    } else {
+        Frame {
+            x: along,
+            y: line - BAR / 2.0,
+            w: length,
+            h: BAR,
+        }
     };
     let tile = if v {
-        Frame { x: out, y: along, w: depth, h: length }
+        Frame {
+            x: out,
+            y: along,
+            w: depth,
+            h: length,
+        }
     } else {
-        Frame { x: along, y: out, w: length, h: depth }
+        Frame {
+            x: along,
+            y: out,
+            w: length,
+            h: depth,
+        }
     };
     Layout { bar, tile }
 }
@@ -175,8 +251,14 @@ enum State {
     Update,
 }
 
-fn state_of(peer: Option<&Peer>, paired: bool, me: &tenkai_core::network::discovery::DeviceInfo) -> State {
-    let Some(peer) = peer else { return State::Offline };
+fn state_of(
+    peer: Option<&Peer>,
+    paired: bool,
+    me: &tenkai_core::network::discovery::DeviceInfo,
+) -> State {
+    let Some(peer) = peer else {
+        return State::Offline;
+    };
     if peer.info.proto != me.proto {
         State::Update
     } else if paired && !peer.info.controllable {
@@ -201,7 +283,9 @@ fn state_reason(state: State, alias: &str, os: &str) -> Option<String> {
         State::Ready => None,
         State::Setup => Some(format!("{alias} is not ready. {}", setup_how(os))),
         State::Update => Some(format!("{alias} needs a Tenkai update on both devices.")),
-        State::Offline => Some(format!("{alias} is not on the network. Turn it on and open Tenkai there.")),
+        State::Offline => Some(format!(
+            "{alias} is not on the network. Turn it on and open Tenkai there."
+        )),
     }
 }
 
@@ -275,7 +359,13 @@ fn portals_now(state: &Entity<AppState>, cx: &App) -> HashMap<String, Portal> {
 // ---------------------------------------------------------------------------
 
 /// Store (or remove) a portal and wait for Core's answer off the UI thread.
-fn run_portal(state: &Entity<AppState>, fingerprint: String, portal: Option<Portal>, sync: bool, cx: &mut App) {
+fn run_portal(
+    state: &Entity<AppState>,
+    fingerprint: String,
+    portal: Option<Portal>,
+    sync: bool,
+    cx: &mut App,
+) {
     UI.with(|ui| ui.borrow_mut().pending.insert(fingerprint.clone(), portal));
     state.update(cx, |_, cx| cx.notify());
     let core = state.read(cx).core.clone();
@@ -329,7 +419,11 @@ fn pair_then_place(state: &Entity<AppState>, item: Item, portal: Portal, sync: b
         core.spawn(async move {
             let answer = worker.pair(fingerprint.clone()).await;
             let placed = if matches!(answer, Ok(kvm::PairAnswer::Accepted)) {
-                Some(worker.set_portal(fingerprint.clone(), Some(portal), sync).await)
+                Some(
+                    worker
+                        .set_portal(fingerprint.clone(), Some(portal), sync)
+                        .await,
+                )
             } else {
                 None
             };
@@ -348,9 +442,15 @@ fn pair_then_place(state: &Entity<AppState>, item: Item, portal: Portal, sync: b
                             None => notice(None),
                         }
                     }
-                    Ok((Ok(kvm::PairAnswer::Declined), _)) => notice(Some(format!("{alias} declined the pairing."))),
-                    Ok((Ok(kvm::PairAnswer::NoAnswer), _)) => notice(Some(format!("{alias} did not answer in time."))),
-                    Ok((Ok(kvm::PairAnswer::Unknown), _)) => notice(Some(format!("{alias} no longer sees this computer."))),
+                    Ok((Ok(kvm::PairAnswer::Declined), _)) => {
+                        notice(Some(format!("{alias} declined the pairing.")))
+                    }
+                    Ok((Ok(kvm::PairAnswer::NoAnswer), _)) => {
+                        notice(Some(format!("{alias} did not answer in time.")))
+                    }
+                    Ok((Ok(kvm::PairAnswer::Unknown), _)) => {
+                        notice(Some(format!("{alias} no longer sees this computer.")))
+                    }
                     Ok((Err(e), _)) => notice(Some(e)),
                     Err(_) => notice(Some("The pairing did not finish.".into())),
                 }
@@ -371,7 +471,13 @@ fn put(state: &Entity<AppState>, item: Item, to: Portal, from: Option<Portal>, c
 // Small pieces of the page
 // ---------------------------------------------------------------------------
 
-fn chip(id: (&'static str, usize), label: &'static str, on: bool, theme: &Theme, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Stateful<Div> {
+fn chip(
+    id: (&'static str, usize),
+    label: &'static str,
+    on: bool,
+    theme: &Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let selected = theme.clone();
     let idle = theme.clone();
     let hover = theme.clone();
@@ -402,16 +508,32 @@ fn field(label: impl Into<SharedString>, control: impl IntoElement, theme: &Them
         .flex_row()
         .items_center()
         .gap_4()
-        .child(div().w(px(86.)).flex_none().text_sm().text_color(theme.muted).child(label.into().to_string()))
+        .child(
+            div()
+                .w(px(86.))
+                .flex_none()
+                .text_sm()
+                .text_color(theme.muted)
+                .child(label.into().to_string()),
+        )
         .child(div().flex_1().min_w_0().child(control))
 }
 
 fn rect_at(position: Frame) -> Div {
-    div().absolute().left(px(position.x)).top(px(position.y)).w(px(position.w)).h(px(position.h))
+    div()
+        .absolute()
+        .left(px(position.x))
+        .top(px(position.y))
+        .w(px(position.w))
+        .h(px(position.h))
 }
 
 fn peer_dot(position: (f32, f32), state: State, theme: &Theme) -> Div {
-    let color = if state == State::Offline { theme.muted } else { theme.danger };
+    let color = if state == State::Offline {
+        theme.muted
+    } else {
+        theme.danger
+    };
     div()
         .absolute()
         .left(px(position.0))
@@ -454,7 +576,14 @@ fn device_mark(seed: &str, size: f32, state: State, selected: bool, theme: &Them
         .flex()
         .items_center()
         .justify_center()
-        .child(div().size(px(inner)).rounded_full().bg(color.alpha(if state == State::Ready { 0.55 } else { 0.35 })).border_1().border_color(color.alpha(opacity)))
+        .child(
+            div()
+                .size(px(inner))
+                .rounded_full()
+                .bg(color.alpha(if state == State::Ready { 0.55 } else { 0.35 }))
+                .border_1()
+                .border_color(color.alpha(opacity)),
+        )
 }
 
 // ---------------------------------------------------------------------------
@@ -471,7 +600,9 @@ pub fn render(state: &Entity<AppState>, window: &Window, cx: &Context<Shell>) ->
     if screens.is_empty() {
         body = body.child(
             Section::new("The desk map")
-                .subtitle("No screens were reported, so there is nothing to place a device beside yet.")
+                .subtitle(
+                    "No screens were reported, so there is nothing to place a device beside yet.",
+                )
                 .render(&theme),
         );
     } else {
@@ -483,7 +614,13 @@ pub fn render(state: &Entity<AppState>, window: &Window, cx: &Context<Shell>) ->
     body.into_any_element()
 }
 
-fn map_screen(state: &Entity<AppState>, screens: &[Rect], theme: &Theme, window: &Window, cx: &Context<Shell>) -> AnyElement {
+fn map_screen(
+    state: &Entity<AppState>,
+    screens: &[Rect],
+    theme: &Theme,
+    window: &Window,
+    cx: &Context<Shell>,
+) -> AnyElement {
     let s = state.read(cx);
     let portals = portals_now(state, cx);
     let live_peers = s.live_peers();
@@ -506,21 +643,42 @@ fn map_screen(state: &Entity<AppState>, screens: &[Rect], theme: &Theme, window:
         })
         .collect();
 
-    let placed: Vec<Item> = paired.iter().filter(|item| portals.contains_key(&item.fingerprint)).cloned().collect();
-    let mut waiting: Vec<Item> = paired.iter().filter(|item| !portals.contains_key(&item.fingerprint)).cloned().collect();
+    let placed: Vec<Item> = paired
+        .iter()
+        .filter(|item| portals.contains_key(&item.fingerprint))
+        .cloned()
+        .collect();
+    let mut waiting: Vec<Item> = paired
+        .iter()
+        .filter(|item| !portals.contains_key(&item.fingerprint))
+        .cloned()
+        .collect();
     waiting.extend(
         live_peers
             .iter()
-            .filter(|peer| peer.info.proto == me.proto && s.device.paired.iter().all(|d| d.fingerprint != peer.info.fingerprint))
+            .filter(|peer| {
+                peer.info.proto == me.proto
+                    && s.device
+                        .paired
+                        .iter()
+                        .all(|d| d.fingerprint != peer.info.fingerprint)
+            })
             .map(|peer| Item {
                 fingerprint: peer.info.fingerprint.clone(),
                 alias: peer.info.alias.clone(),
-                aspect: if peer.info.aspect_ratio.is_finite() && peer.info.aspect_ratio > 0.0 { peer.info.aspect_ratio } else { 16.0 / 10.0 },
+                aspect: if peer.info.aspect_ratio.is_finite() && peer.info.aspect_ratio > 0.0 {
+                    peer.info.aspect_ratio
+                } else {
+                    16.0 / 10.0
+                },
                 peer: Some((*peer).clone()),
             }),
     );
 
-    let to_place: Vec<&Item> = paired.iter().filter(|item| !portals.contains_key(&item.fingerprint)).collect();
+    let to_place: Vec<&Item> = paired
+        .iter()
+        .filter(|item| !portals.contains_key(&item.fingerprint))
+        .collect();
     let selected = UI.with(|ui| ui.borrow().selected.clone());
     let guided = to_place
         .iter()
@@ -529,10 +687,22 @@ fn map_screen(state: &Entity<AppState>, screens: &[Rect], theme: &Theme, window:
         .map(|item| (*item).clone());
 
     // Fit every screen into the map, with room around them for tiles.
-    let min_x = screens.iter().map(|screen| screen.x).fold(f64::INFINITY, f64::min);
-    let min_y = screens.iter().map(|screen| screen.y).fold(f64::INFINITY, f64::min);
-    let max_x = screens.iter().map(|screen| screen.x + screen.w).fold(f64::NEG_INFINITY, f64::max);
-    let max_y = screens.iter().map(|screen| screen.y + screen.h).fold(f64::NEG_INFINITY, f64::max);
+    let min_x = screens
+        .iter()
+        .map(|screen| screen.x)
+        .fold(f64::INFINITY, f64::min);
+    let min_y = screens
+        .iter()
+        .map(|screen| screen.y)
+        .fold(f64::INFINITY, f64::min);
+    let max_x = screens
+        .iter()
+        .map(|screen| screen.x + screen.w)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let max_y = screens
+        .iter()
+        .map(|screen| screen.y + screen.h)
+        .fold(f64::NEG_INFINITY, f64::max);
     let scale = (f64::from(MAP_W) / (max_x - min_x)).min(f64::from(MAP_H) / (max_y - min_y));
     let map_w = ((max_x - min_x) * scale) as f32 + 2.0 * PAD;
     let map_h = ((max_y - min_y) * scale) as f32 + 2.0 * PAD;
@@ -564,19 +734,24 @@ fn map_screen(state: &Entity<AppState>, screens: &[Rect], theme: &Theme, window:
 
     for (index, screen) in screens.iter().enumerate() {
         map = map.child(
-            rect_at(Frame { x: map_x(screen.x) + 3.0, y: map_y(screen.y) + 3.0, w: (screen.w * scale) as f32 - 6.0, h: (screen.h * scale) as f32 - 6.0 })
-                .rounded(theme.node_radius())
-                .bg(theme.wash(0.05))
-                .border_1()
-                .border_color(theme.line)
-                .flex()
-                .items_center()
-                .justify_center()
-                .font_family(fonts::DISPLAY)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(14.))
-                .text_color(theme.faint)
-                .child((index + 1).to_string()),
+            rect_at(Frame {
+                x: map_x(screen.x) + 3.0,
+                y: map_y(screen.y) + 3.0,
+                w: (screen.w * scale) as f32 - 6.0,
+                h: (screen.h * scale) as f32 - 6.0,
+            })
+            .rounded(theme.node_radius())
+            .bg(theme.wash(0.05))
+            .border_1()
+            .border_color(theme.line)
+            .flex()
+            .items_center()
+            .justify_center()
+            .font_family(fonts::DISPLAY)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(px(14.))
+            .text_color(theme.faint)
+            .child((index + 1).to_string()),
         );
     }
 
@@ -584,12 +759,30 @@ fn map_screen(state: &Entity<AppState>, screens: &[Rect], theme: &Theme, window:
         let portal = portals[&item.fingerprint];
         let view = layout(&portal, item.aspect, min_x, min_y, scale);
         let selected_now = selected.as_deref() == Some(item.fingerprint.as_str());
-        let peer = live_peers.iter().find(|peer| peer.info.fingerprint == item.fingerprint).copied();
+        let peer = live_peers
+            .iter()
+            .find(|peer| peer.info.fingerprint == item.fingerprint)
+            .copied();
         let device_state = state_of(peer, true, &me);
-        let reason = state_reason(device_state, &item.alias, peer.map_or("", |peer| peer.info.os.as_str()));
+        let reason = state_reason(
+            device_state,
+            &item.alias,
+            peer.map_or("", |peer| peer.info.os.as_str()),
+        );
 
         map = map.child(bar(view.bar, theme, selected_now));
-        map = map.child(placed_tile(item, portal, view.tile, selected_now, device_state, reason, map_bounds.clone(), focus.clone(), theme, cx));
+        map = map.child(placed_tile(
+            item,
+            portal,
+            view.tile,
+            selected_now,
+            device_state,
+            reason,
+            map_bounds.clone(),
+            focus.clone(),
+            theme,
+            cx,
+        ));
     }
 
     // The ghost under the pointer, or the place it will land.
@@ -608,7 +801,13 @@ fn map_screen(state: &Entity<AppState>, screens: &[Rect], theme: &Theme, window:
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(device_mark(&drag.item.fingerprint, 32.0, State::Ready, true, theme)),
+                    .child(device_mark(
+                        &drag.item.fingerprint,
+                        32.0,
+                        State::Ready,
+                        true,
+                        theme,
+                    )),
             );
         } else {
             let size = 40.0;
@@ -617,7 +816,13 @@ fn map_screen(state: &Entity<AppState>, screens: &[Rect], theme: &Theme, window:
                     .absolute()
                     .left(px(drag.at.0 - size / 2.0))
                     .top(px(drag.at.1 - size / 2.0))
-                    .child(device_mark(&drag.item.fingerprint, size, State::Ready, true, theme)),
+                    .child(device_mark(
+                        &drag.item.fingerprint,
+                        size,
+                        State::Ready,
+                        true,
+                        theme,
+                    )),
             );
         }
     }
@@ -632,15 +837,32 @@ fn map_screen(state: &Entity<AppState>, screens: &[Rect], theme: &Theme, window:
                 None => return,
             };
             let portals = portals_now(&state, cx);
-            let Some(portal) = portals.get(&fingerprint).copied() else { return };
+            let Some(portal) = portals.get(&fingerprint).copied() else {
+                return;
+            };
             let key = event.keystroke.key.as_str();
             match key {
                 "up" | "left" | "down" | "right" => {
-                    let direction = if key == "up" || key == "left" { -1.0 } else { 1.0 };
-                    let step = if event.keystroke.modifiers.shift { 0.05 } else { 0.01 };
+                    let direction = if key == "up" || key == "left" {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    let step = if event.keystroke.modifiers.shift {
+                        0.05
+                    } else {
+                        0.01
+                    };
                     let centre = (portal.start + portal.end) / 2.0 + direction * step;
                     let taken = others(&portals, &fingerprint);
-                    if let Some(to) = slot(&screens, portal.monitor, portal.edge, &taken, centre, portal.end - portal.start) {
+                    if let Some(to) = slot(
+                        &screens,
+                        portal.monitor,
+                        portal.edge,
+                        &taken,
+                        centre,
+                        portal.end - portal.start,
+                    ) {
                         run_portal(&state, fingerprint, Some(to), false, cx);
                     }
                 }
@@ -675,40 +897,56 @@ fn map_screen(state: &Entity<AppState>, screens: &[Rect], theme: &Theme, window:
     if !waiting.is_empty() {
         let mut row = div().flex().flex_row().flex_wrap().gap_2();
         for item in &waiting {
-            row = row.child(waiting_tile(item.clone(), map_bounds.clone(), focus.clone(), theme, cx));
+            row = row.child(waiting_tile(
+                item.clone(),
+                map_bounds.clone(),
+                focus.clone(),
+                theme,
+                cx,
+            ));
         }
         tray = tray.child(row);
     }
 
     // A drop in the tray takes a placed device off; a click places it on the first free side.
-    tray = tray.on_mouse_up(MouseButton::Left, cx.listener({
-        let state = state.clone();
-        let screens = screens.to_vec();
-        move |_shell, _event: &MouseUpEvent, _window, cx| {
-            let drag = UI.with(|ui| ui.borrow_mut().drag.take());
-            let Some(drag) = drag else { return };
-            if drag.moved {
-                if drag.from.is_some() {
-                    run_portal(&state, drag.item.fingerprint, None, true, cx);
-                }
-            } else if drag.from_tray {
-                let portals = portals_now(&state, cx);
-                match first_fit(&screens, &portals, &drag.item.fingerprint) {
-                    Some(to) => put(&state, drag.item, to, None, cx),
-                    None => {
-                        notice(Some("Every edge is taken: take a device off first.".into()));
-                        cx.notify();
+    tray = tray.on_mouse_up(
+        MouseButton::Left,
+        cx.listener({
+            let state = state.clone();
+            let screens = screens.to_vec();
+            move |_shell, _event: &MouseUpEvent, _window, cx| {
+                let drag = UI.with(|ui| ui.borrow_mut().drag.take());
+                let Some(drag) = drag else { return };
+                if drag.moved {
+                    if drag.from.is_some() {
+                        run_portal(&state, drag.item.fingerprint, None, true, cx);
+                    }
+                } else if drag.from_tray {
+                    let portals = portals_now(&state, cx);
+                    match first_fit(&screens, &portals, &drag.item.fingerprint) {
+                        Some(to) => put(&state, drag.item, to, None, cx),
+                        None => {
+                            notice(Some("Every edge is taken: take a device off first.".into()));
+                            cx.notify();
+                        }
                     }
                 }
             }
-        }
-    }));
+        }),
+    );
 
     // The selected device's side, length and removal, plus the status line.
     let mut controls = div().flex().flex_col().gap_3().pt_2();
-    if let Some(fingerprint) = selected.clone().filter(|fingerprint| portals.contains_key(fingerprint)) {
+    if let Some(fingerprint) = selected
+        .clone()
+        .filter(|fingerprint| portals.contains_key(fingerprint))
+    {
         let portal = portals[&fingerprint];
-        let alias = placed.iter().find(|item| item.fingerprint == fingerprint).map(|item| item.alias.clone()).unwrap_or_else(|| fingerprint.clone());
+        let alias = placed
+            .iter()
+            .find(|item| item.fingerprint == fingerprint)
+            .map(|item| item.alias.clone())
+            .unwrap_or_else(|| fingerprint.clone());
         let mut sides = div().flex().flex_row().flex_wrap().gap_1p5();
         for edge in EDGES {
             let state = state.clone();
@@ -728,36 +966,60 @@ fn map_screen(state: &Entity<AppState>, screens: &[Rect], theme: &Theme, window:
                     match platform::fit(&screens, edge, &taken) {
                         Some(to) => run_portal(&state, fingerprint.clone(), Some(to), true, cx),
                         None => {
-                            notice(Some(format!("No room left on the {} edge.", edge_name(edge).to_lowercase())));
+                            notice(Some(format!(
+                                "No room left on the {} edge.",
+                                edge_name(edge).to_lowercase()
+                            )));
                             cx.notify();
                         }
                     }
                 }),
             ));
         }
-        sides = sides.child(chip(("edge", 9), "Take off", false, theme, cx.listener({
-            let state = state.clone();
-            let fingerprint = fingerprint.clone();
-            move |_shell, _: &ClickEvent, _window, cx| run_portal(&state, fingerprint.clone(), None, true, cx)
-        })));
+        sides = sides.child(chip(
+            ("edge", 9),
+            "Take off",
+            false,
+            theme,
+            cx.listener({
+                let state = state.clone();
+                let fingerprint = fingerprint.clone();
+                move |_shell, _: &ClickEvent, _window, cx| {
+                    run_portal(&state, fingerprint.clone(), None, true, cx)
+                }
+            }),
+        ));
 
         let length = portal.end - portal.start;
         let size_slider = {
             let state = state.clone();
             let screens = screens.to_vec();
             let fingerprint = fingerprint.clone();
-            Slider::new(("edge-length", 0usize), "Size", ((length - MIN_LENGTH) / (1.0 - MIN_LENGTH)) as f32)
-                .value_text(format!("{:.0}%", length * 100.0))
-                .on_change(move |value, _window, cx| {
-                    let portals = portals_now(&state, cx);
-                    let Some(portal) = portals.get(&fingerprint).copied() else { return };
-                    let length = MIN_LENGTH + f64::from(value) * (1.0 - MIN_LENGTH);
-                    let taken = others(&portals, &fingerprint);
-                    if let Some(to) = slot(&screens, portal.monitor, portal.edge, &taken, (portal.start + portal.end) / 2.0, length) {
-                        run_portal(&state, fingerprint.clone(), Some(to), false, cx);
-                    }
-                })
-                .render(theme)
+            Slider::new(
+                ("edge-length", 0usize),
+                "Size",
+                ((length - MIN_LENGTH) / (1.0 - MIN_LENGTH)) as f32,
+            )
+            .value_text(format!("{:.0}%", length * 100.0))
+            .on_change(move |value, _window, cx| {
+                let portals = portals_now(&state, cx);
+                let Some(portal) = portals.get(&fingerprint).copied() else {
+                    return;
+                };
+                let length = MIN_LENGTH + f64::from(value) * (1.0 - MIN_LENGTH);
+                let taken = others(&portals, &fingerprint);
+                if let Some(to) = slot(
+                    &screens,
+                    portal.monitor,
+                    portal.edge,
+                    &taken,
+                    (portal.start + portal.end) / 2.0,
+                    length,
+                ) {
+                    run_portal(&state, fingerprint.clone(), Some(to), false, cx);
+                }
+            })
+            .render(theme)
         };
 
         controls = controls
@@ -793,7 +1055,10 @@ fn map_screen(state: &Entity<AppState>, screens: &[Rect], theme: &Theme, window:
                     match platform::fit(&screens, edge, &taken) {
                         Some(to) => put(&state, item.clone(), to, None, cx),
                         None => {
-                            notice(Some(format!("No room left on the {} edge.", edge_name(edge).to_lowercase())));
+                            notice(Some(format!(
+                                "No room left on the {} edge.",
+                                edge_name(edge).to_lowercase()
+                            )));
                             cx.notify();
                         }
                     }
@@ -836,7 +1101,14 @@ fn map_screen(state: &Entity<AppState>, screens: &[Rect], theme: &Theme, window:
         "Drag a device beside the edge it sits on at your desk. The other computer puts this one on its matching edge; drag in a nearby device that is not paired yet to pair it first.",
     );
     if has_guided {
-        section = section.child(guided_card.p_4().rounded(theme.node_radius()).bg(theme.wash(0.04)).border_1().border_color(theme.line));
+        section = section.child(
+            guided_card
+                .p_4()
+                .rounded(theme.node_radius())
+                .bg(theme.wash(0.04))
+                .border_1()
+                .border_color(theme.line),
+        );
     }
     section = section
         .child(div().w_full().flex().justify_center().child(map))
@@ -854,14 +1126,31 @@ fn map_screen(state: &Entity<AppState>, screens: &[Rect], theme: &Theme, window:
             let screens = screens.to_vec();
             let map_bounds = map_bounds.clone();
             move |_shell, event: &MouseMoveEvent, _window, cx| {
-                let Some(mut drag) = UI.with(|ui| ui.borrow().drag.clone()) else { return };
-                let Some(bounds) = map_bounds.get() else { return };
-                let at = ((event.position.x - bounds.left()).as_f32(), (event.position.y - bounds.top()).as_f32());
+                let Some(mut drag) = UI.with(|ui| ui.borrow().drag.clone()) else {
+                    return;
+                };
+                let Some(bounds) = map_bounds.get() else {
+                    return;
+                };
+                let at = (
+                    (event.position.x - bounds.left()).as_f32(),
+                    (event.position.y - bounds.top()).as_f32(),
+                );
                 if !drag.moved && (at.0 - drag.origin.0).hypot(at.1 - drag.origin.1) < 5.0 {
                     return;
                 }
                 let portals = portals_now(&state, cx);
-                let to = snap(&screens, &portals, &drag.item.fingerprint, at.0, at.1, min_x, min_y, scale, drag.length);
+                let to = snap(
+                    &screens,
+                    &portals,
+                    &drag.item.fingerprint,
+                    at.0,
+                    at.1,
+                    min_x,
+                    min_y,
+                    scale,
+                    drag.length,
+                );
                 drag.at = at;
                 drag.moved = true;
                 drag.to = to;
@@ -869,23 +1158,33 @@ fn map_screen(state: &Entity<AppState>, screens: &[Rect], theme: &Theme, window:
                 cx.notify();
             }
         }))
-        .on_mouse_up(MouseButton::Left, cx.listener({
-            let state = state.clone();
-            move |_shell, _event: &MouseUpEvent, _window, cx| {
-                let Some(drag) = UI.with(|ui| ui.borrow_mut().drag.take()) else { return };
-                if !drag.moved {
-                    UI.with(|ui| ui.borrow_mut().selected = Some(drag.item.fingerprint.clone()));
-                } else if let Some(to) = drag.to {
-                    put(&state, drag.item, to, drag.from, cx);
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener({
+                let state = state.clone();
+                move |_shell, _event: &MouseUpEvent, _window, cx| {
+                    let Some(drag) = UI.with(|ui| ui.borrow_mut().drag.take()) else {
+                        return;
+                    };
+                    if !drag.moved {
+                        UI.with(|ui| {
+                            ui.borrow_mut().selected = Some(drag.item.fingerprint.clone())
+                        });
+                    } else if let Some(to) = drag.to {
+                        put(&state, drag.item, to, drag.from, cx);
+                    }
+                    cx.notify();
                 }
-                cx.notify();
-            }
-        }))
-        .on_mouse_up_out(MouseButton::Left, cx.listener(|_shell, _: &MouseUpEvent, _window, cx| {
-            if UI.with(|ui| ui.borrow_mut().drag.take()).is_some() {
-                cx.notify();
-            }
-        }));
+            }),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|_shell, _: &MouseUpEvent, _window, cx| {
+                if UI.with(|ui| ui.borrow_mut().drag.take()).is_some() {
+                    cx.notify();
+                }
+            }),
+        );
 
     page.into_any_element()
 }
@@ -925,11 +1224,19 @@ fn placed_tile(
     let item = item.clone();
     let theme_for_events = theme.clone();
     rect_at(tile)
-        .id(ElementId::Name(format!("device-tile-{}", item.fingerprint).into()))
+        .id(ElementId::Name(
+            format!("device-tile-{}", item.fingerprint).into(),
+        ))
         .role(Role::Button)
         .aria_label(match &reason {
-            Some(reason) => format!("{}. {reason} Arrow keys slide it, Delete takes it off.", item.alias),
-            None => format!("{}, beside the map. Arrow keys slide it, Delete takes it off.", item.alias),
+            Some(reason) => format!(
+                "{}. {reason} Arrow keys slide it, Delete takes it off.",
+                item.alias
+            ),
+            None => format!(
+                "{}, beside the map. Arrow keys slide it, Delete takes it off.",
+                item.alias
+            ),
         })
         .cursor(CursorStyle::OpenHand)
         .rounded(theme.node_radius())
@@ -946,7 +1253,13 @@ fn placed_tile(
         .justify_center()
         .gap_1()
         .overflow_hidden()
-        .child(device_mark(&item.fingerprint, mark_size, state, selected, theme))
+        .child(device_mark(
+            &item.fingerprint,
+            mark_size,
+            state,
+            selected,
+            theme,
+        ))
         .when(show_alias, |tile| {
             tile.child(
                 div()
@@ -969,36 +1282,51 @@ fn placed_tile(
                     .text_center()
                     .text_size(px(10.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if state == State::Offline { theme.muted } else { theme.danger })
+                    .text_color(if state == State::Offline {
+                        theme.muted
+                    } else {
+                        theme.danger
+                    })
                     .child(state_label(state)),
             )
         })
-        .when(state != State::Ready, |tile| tile.child(peer_dot(dot_at, state, theme)))
-        .on_mouse_down(MouseButton::Left, cx.listener({
-            let item = item.clone();
-            let from = Some(portal);
-            let map_bounds = map_bounds.clone();
-            let focus = focus.clone();
-            move |_shell, event: &MouseDownEvent, window, cx| {
-                let at = map_bounds.get().map_or((0.0, 0.0), |bounds| ((event.position.x - bounds.left()).as_f32(), (event.position.y - bounds.top()).as_f32()));
-                UI.with(|ui| {
-                    let mut ui = ui.borrow_mut();
-                    let from = from.or_else(|| ui.pending.get(&item.fingerprint).copied().flatten());
-                    ui.drag = Some(Drag {
-                        item: item.clone(),
-                        from,
-                        length: from.map_or(0.3, |portal| portal.end - portal.start),
-                        origin: at,
-                        at,
-                        to: from,
-                        moved: false,
-                        from_tray: false,
+        .when(state != State::Ready, |tile| {
+            tile.child(peer_dot(dot_at, state, theme))
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener({
+                let item = item.clone();
+                let from = Some(portal);
+                let map_bounds = map_bounds.clone();
+                let focus = focus.clone();
+                move |_shell, event: &MouseDownEvent, window, cx| {
+                    let at = map_bounds.get().map_or((0.0, 0.0), |bounds| {
+                        (
+                            (event.position.x - bounds.left()).as_f32(),
+                            (event.position.y - bounds.top()).as_f32(),
+                        )
                     });
-                });
-                window.focus(&focus, cx);
-                cx.notify();
-            }
-        }))
+                    UI.with(|ui| {
+                        let mut ui = ui.borrow_mut();
+                        let from =
+                            from.or_else(|| ui.pending.get(&item.fingerprint).copied().flatten());
+                        ui.drag = Some(Drag {
+                            item: item.clone(),
+                            from,
+                            length: from.map_or(0.3, |portal| portal.end - portal.start),
+                            origin: at,
+                            at,
+                            to: from,
+                            moved: false,
+                            from_tray: false,
+                        });
+                    });
+                    window.focus(&focus, cx);
+                    cx.notify();
+                }
+            }),
+        )
 }
 
 fn waiting_tile(
@@ -1012,9 +1340,15 @@ fn waiting_tile(
     let alias = item.alias.clone();
     let theme_for_hover = theme.clone();
     div()
-        .id(ElementId::Name(format!("waiting-{}", item.fingerprint).into()))
+        .id(ElementId::Name(
+            format!("waiting-{}", item.fingerprint).into(),
+        ))
         .role(Role::Button)
-        .aria_label(if has_peer { format!("{alias}, not paired. Pair it and place it beside your screens.") } else { format!("{alias}. Place it beside your screens.") })
+        .aria_label(if has_peer {
+            format!("{alias}, not paired. Pair it and place it beside your screens.")
+        } else {
+            format!("{alias}. Place it beside your screens.")
+        })
         .w(px(112.))
         .p_2()
         .rounded(theme.node_radius())
@@ -1024,31 +1358,63 @@ fn waiting_tile(
         .items_center()
         .gap_1()
         .hover(move |style| style.bg(theme_for_hover.wash(0.05)))
-        .child(device_mark(&item.fingerprint, 40.0, State::Ready, false, theme))
-        .child(div().w_full().truncate().text_center().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.fg).child(alias))
-        .child(div().text_size(px(10.5)).text_color(theme.faint).child(if has_peer { "Drag to pair" } else { "Needs a side" }))
-        .on_mouse_down(MouseButton::Left, cx.listener({
-            let item = item.clone();
-            let map_bounds = map_bounds.clone();
-            let focus = focus.clone();
-            move |_shell, event: &MouseDownEvent, window, cx| {
-                let at = map_bounds.get().map_or((0.0, 0.0), |bounds| ((event.position.x - bounds.left()).as_f32(), (event.position.y - bounds.top()).as_f32()));
-                UI.with(|ui| {
-                    ui.borrow_mut().drag = Some(Drag {
-                        item: item.clone(),
-                        from: None,
-                        length: 0.3,
-                        origin: at,
-                        at,
-                        to: None,
-                        moved: false,
-                        from_tray: true,
+        .child(device_mark(
+            &item.fingerprint,
+            40.0,
+            State::Ready,
+            false,
+            theme,
+        ))
+        .child(
+            div()
+                .w_full()
+                .truncate()
+                .text_center()
+                .text_size(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.fg)
+                .child(alias),
+        )
+        .child(
+            div()
+                .text_size(px(10.5))
+                .text_color(theme.faint)
+                .child(if has_peer {
+                    "Drag to pair"
+                } else {
+                    "Needs a side"
+                }),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener({
+                let item = item.clone();
+                let map_bounds = map_bounds.clone();
+                let focus = focus.clone();
+                move |_shell, event: &MouseDownEvent, window, cx| {
+                    let at = map_bounds.get().map_or((0.0, 0.0), |bounds| {
+                        (
+                            (event.position.x - bounds.left()).as_f32(),
+                            (event.position.y - bounds.top()).as_f32(),
+                        )
                     });
-                });
-                window.focus(&focus, cx);
-                cx.notify();
-            }
-        }))
+                    UI.with(|ui| {
+                        ui.borrow_mut().drag = Some(Drag {
+                            item: item.clone(),
+                            from: None,
+                            length: 0.3,
+                            origin: at,
+                            at,
+                            to: None,
+                            moved: false,
+                            from_tray: true,
+                        });
+                    });
+                    window.focus(&focus, cx);
+                    cx.notify();
+                }
+            }),
+        )
 }
 
 fn focus_handle(window: &Window, cx: &App) -> FocusHandle {
@@ -1070,7 +1436,12 @@ fn focus_handle(window: &Window, cx: &App) -> FocusHandle {
 // Look and accent controls (the same settings the React Calibrate screen carried)
 // ---------------------------------------------------------------------------
 
-fn look_screen(state: &Entity<AppState>, look: &Look, theme: &Theme, cx: &Context<Shell>) -> AnyElement {
+fn look_screen(
+    state: &Entity<AppState>,
+    look: &Look,
+    theme: &Theme,
+    cx: &Context<Shell>,
+) -> AnyElement {
     let mut swatches = div().flex().flex_row().items_center().gap_2();
     for color in LookColor::ALL {
         let entity = state.clone();
@@ -1088,7 +1459,10 @@ fn look_screen(state: &Entity<AppState>, look: &Look, theme: &Theme, cx: &Contex
                 .hover(|style| style.opacity(0.85))
                 .on_click(cx.listener(move |_shell, _: &ClickEvent, _window, cx| {
                     entity.update(cx, |state, cx| {
-                        let look = Look { color, ..state.look };
+                        let look = Look {
+                            color,
+                            ..state.look
+                        };
                         state.set_look(look);
                         theme::set_accent(cx, rgba_from_hex(color.hex()));
                         cx.notify();
@@ -1101,7 +1475,10 @@ fn look_screen(state: &Entity<AppState>, look: &Look, theme: &Theme, cx: &Contex
         let entity = state.clone();
         move |value: f32, _window: &mut Window, cx: &mut App| {
             entity.update(cx, |state, cx| {
-                let look = Look { opacity: 0.1 + value * 0.9, ..state.look };
+                let look = Look {
+                    opacity: 0.1 + value * 0.9,
+                    ..state.look
+                };
                 state.set_look(look);
                 cx.notify();
             });
@@ -1111,7 +1488,10 @@ fn look_screen(state: &Entity<AppState>, look: &Look, theme: &Theme, cx: &Contex
         let entity = state.clone();
         move |value: f32, _window: &mut Window, cx: &mut App| {
             entity.update(cx, |state, cx| {
-                let look = Look { width: 0.5 + value * 1.5, ..state.look };
+                let look = Look {
+                    width: 0.5 + value * 1.5,
+                    ..state.look
+                };
                 state.set_look(look);
                 cx.notify();
             });
@@ -1121,50 +1501,85 @@ fn look_screen(state: &Entity<AppState>, look: &Look, theme: &Theme, cx: &Contex
     let mut visible = div().flex().flex_row().gap_1p5();
     for (label, hidden) in [("Always", false), ("When near", true)] {
         let entity = state.clone();
-        visible = visible.child(chip(("visible", usize::from(hidden)), label, look.auto_hide == hidden, theme, cx.listener(move |_shell, _: &ClickEvent, _window, cx| {
-            entity.update(cx, |state, cx| {
-                let look = Look { auto_hide: hidden, ..state.look };
-                state.set_look(look);
-                cx.notify();
-            });
-        })));
+        visible = visible.child(chip(
+            ("visible", usize::from(hidden)),
+            label,
+            look.auto_hide == hidden,
+            theme,
+            cx.listener(move |_shell, _: &ClickEvent, _window, cx| {
+                entity.update(cx, |state, cx| {
+                    let look = Look {
+                        auto_hide: hidden,
+                        ..state.look
+                    };
+                    state.set_look(look);
+                    cx.notify();
+                });
+            }),
+        ));
     }
 
     let mut motion = div().flex().flex_row().gap_1p5();
-    for (label, value) in [("Ripple", Motion::Ripple), ("Pulse", Motion::Pulse), ("Calm", Motion::Calm)] {
+    for (label, value) in [
+        ("Ripple", Motion::Ripple),
+        ("Pulse", Motion::Pulse),
+        ("Calm", Motion::Calm),
+    ] {
         let entity = state.clone();
-        motion = motion.child(chip(("motion", value as usize), label, look.motion == value, theme, cx.listener(move |_shell, _: &ClickEvent, _window, cx| {
-            entity.update(cx, |state, cx| {
-                let look = Look { motion: value, ..state.look };
-                state.set_look(look);
-                cx.notify();
-            });
-        })));
+        motion = motion.child(chip(
+            ("motion", value as usize),
+            label,
+            look.motion == value,
+            theme,
+            cx.listener(move |_shell, _: &ClickEvent, _window, cx| {
+                entity.update(cx, |state, cx| {
+                    let look = Look {
+                        motion: value,
+                        ..state.look
+                    };
+                    state.set_look(look);
+                    cx.notify();
+                });
+            }),
+        ));
     }
 
-    let body = div()
-        .flex()
-        .flex_col()
-        .gap_4()
-        .child(field("Accent", swatches, theme))
-        .child(
-            Slider::new(("opacity", 0usize), "Opacity", ((look.opacity - 0.1) / 0.9).clamp(0.0, 1.0))
+    let body =
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(field("Accent", swatches, theme))
+            .child(
+                Slider::new(
+                    ("opacity", 0usize),
+                    "Opacity",
+                    ((look.opacity - 0.1) / 0.9).clamp(0.0, 1.0),
+                )
                 .value_text(format!("{:.0}%", look.opacity * 100.0))
                 .on_change(opacity)
                 .render(theme),
-        )
-        .child(
-            Slider::new(("thickness", 0usize), "Thickness", ((look.width - 0.5) / 1.5).clamp(0.0, 1.0))
+            )
+            .child(
+                Slider::new(
+                    ("thickness", 0usize),
+                    "Thickness",
+                    ((look.width - 0.5) / 1.5).clamp(0.0, 1.0),
+                )
                 .value_text(format!("{:.1}×", look.width))
                 .on_change(width)
                 .render(theme),
-        )
-        .child(field("Visible", visible, theme))
-        .child(field("Motion", motion, theme))
-        .child(div().text_size(px(11.)).text_color(theme.faint).child("Saved with the rest of settings.json, so the edge glow survives a restart."));
+            )
+            .child(field("Visible", visible, theme))
+            .child(field("Motion", motion, theme))
+            .child(div().text_size(px(11.)).text_color(theme.faint).child(
+                "Saved with the rest of settings.json, so the edge glow survives a restart.",
+            ));
 
     Section::new("Edge light and accent")
-        .subtitle("The colour, strength and movement of the light on the edge leading to each device.")
+        .subtitle(
+            "The colour, strength and movement of the light on the edge leading to each device.",
+        )
         .child(body)
         .render(theme)
         .into_any_element()
@@ -1172,7 +1587,7 @@ fn look_screen(state: &Entity<AppState>, look: &Look, theme: &Theme, cx: &Contex
 
 #[cfg(test)]
 mod tests {
-    use super::{slot, state_of, State};
+    use super::{State, slot, state_of};
     use tenkai_core::{
         kvm,
         network::discovery::Peer,
@@ -1186,25 +1601,38 @@ mod tests {
     #[test]
     fn a_side_slot_stays_between_the_corner_keep_outs() {
         let screens = [screen(0.0, 0.0, 1920.0, 1080.0)];
-        let first = slot(&screens, screens[0], Edge::Right, &[], 0.5, 0.2).expect("room on the right edge");
+        let first =
+            slot(&screens, screens[0], Edge::Right, &[], 0.5, 0.2).expect("room on the right edge");
         assert!((first.start - 0.4).abs() < 1e-9);
         assert!((first.end - 0.6).abs() < 1e-9);
 
         // A later placement avoids the first one's stretch.
-        let second = slot(&screens, screens[0], Edge::Right, &[first], 0.5, 0.2).expect("room left beside it");
+        let second = slot(&screens, screens[0], Edge::Right, &[first], 0.5, 0.2)
+            .expect("room left beside it");
         assert!(second.end <= first.start + 1e-9 || second.start >= first.end - 1e-9);
-        assert!(second.start >= 150.0 / 1080.0 - 1e-9, "the caption-button corner stays free");
+        assert!(
+            second.start >= 150.0 / 1080.0 - 1e-9,
+            "the caption-button corner stays free"
+        );
     }
 
     #[test]
     fn two_monitors_use_the_free_screen_for_a_side() {
-        let screens = [screen(0.0, 0.0, 1920.0, 1080.0), screen(1920.0, 0.0, 2560.0, 1440.0)];
-        let right = platform::fit(&screens, Edge::Right, &[]).expect("the second screen has a free right edge");
-        assert_eq!(right.monitor, screens[1], "the first screen's right edge touches the second one");
+        let screens = [
+            screen(0.0, 0.0, 1920.0, 1080.0),
+            screen(1920.0, 0.0, 2560.0, 1440.0),
+        ];
+        let right = platform::fit(&screens, Edge::Right, &[])
+            .expect("the second screen has a free right edge");
+        assert_eq!(
+            right.monitor, screens[1],
+            "the first screen's right edge touches the second one"
+        );
         assert!(right.start >= 150.0 / 1440.0 - 1e-9);
         assert!(right.end <= 1.0 - 150.0 / 1440.0 + 1e-9);
 
-        let left = platform::fit(&screens, Edge::Left, &[]).expect("the first screen has a free left edge");
+        let left = platform::fit(&screens, Edge::Left, &[])
+            .expect("the first screen has a free left edge");
         assert_eq!(left.monitor, screens[0]);
     }
 
@@ -1226,7 +1654,11 @@ mod tests {
             controllable: true,
             text: true,
         };
-        let mut peer = Peer { info: me.clone(), addr: "127.0.0.1".parse().unwrap(), seen: std::time::Instant::now() };
+        let mut peer = Peer {
+            info: me.clone(),
+            addr: "127.0.0.1".parse().unwrap(),
+            seen: std::time::Instant::now(),
+        };
 
         assert_eq!(state_of(None, true, &me), State::Offline);
         assert_eq!(state_of(Some(&peer), true, &me), State::Ready);
@@ -1235,6 +1667,10 @@ mod tests {
         peer.info.proto = me.proto;
         peer.info.controllable = false;
         assert_eq!(state_of(Some(&peer), true, &me), State::Setup);
-        assert_eq!(state_of(Some(&peer), false, &me), State::Ready, "setup only matters once paired");
+        assert_eq!(
+            state_of(Some(&peer), false, &me),
+            State::Ready,
+            "setup only matters once paired"
+        );
     }
 }

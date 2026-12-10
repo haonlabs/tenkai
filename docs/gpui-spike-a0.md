@@ -42,7 +42,7 @@ Screenshots: `A0-03-overlay.png`, `A0-02-hidden.png`.
 
 ### 3. Tray icon + muda menu
 
-- `tray-icon` 0.28 with the existing `src-tauri/icons/tray@2x.png` as a template image, and a `muda` menu: **Open Tenkai**, separator, **Quit Tenkai**.
+- `tray-icon` 0.28 with the existing `crates/tenkai-app/assets/icons/tray@2x.png` as a template image, and a `muda` menu: **Open Tenkai**, separator, **Quit Tenkai**.
 - Menu events are drained on the GPUI main loop every 100 ms; there is no cross-thread app-state access from Cocoa callbacks.
 - Verified both by opening the menu through the status item and by the demo hook; Quit exits.
 - **Notch caveat on this Mac:** the status item's frame is `x ≈ 2060 physical (1028 pt), y = 0`, which lands under the notch/Dynamic Island overlay on this display, so the glyph is not visible in the menu-bar screenshot. The menu still opens from that rect. On a Mac without that overlay it should be visible; the app-level evidence is `TrayIcon::rect()`.

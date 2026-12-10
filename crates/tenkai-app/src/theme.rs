@@ -207,14 +207,20 @@ pub fn current_for_app(cx: &App) -> Theme {
         .try_global::<ThemeSettings>()
         .copied()
         .unwrap_or_default();
-    Theme::new(is_dark(cx.window_appearance(), settings.mode), settings.accent)
+    Theme::new(
+        is_dark(cx.window_appearance(), settings.mode),
+        settings.accent,
+    )
 }
 
 fn is_dark(appearance: WindowAppearance, mode: Mode) -> bool {
     match mode {
         Mode::Light => false,
         Mode::Dark => true,
-        Mode::System => matches!(appearance, WindowAppearance::Dark | WindowAppearance::VibrantDark),
+        Mode::System => matches!(
+            appearance,
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        ),
     }
 }
 

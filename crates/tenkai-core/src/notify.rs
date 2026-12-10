@@ -36,7 +36,11 @@ impl Note {
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     fn new(app: &str, title: &str, body: &str) -> Self {
         let cap = |s: &str, n| s.chars().take(n).collect();
-        Note { app: cap(app, 64), title: cap(title, 256), body: cap(body, 1024) }
+        Note {
+            app: cap(app, 64),
+            title: cap(title, 256),
+            body: cap(body, 1024),
+        }
     }
 }
 
@@ -61,7 +65,10 @@ async fn recv(r: &mut (impl AsyncRead + Unpin)) -> io::Result<Option<Msg>> {
         return Ok(None);
     }
     if len > MAX_FRAME {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "notification frame too large"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "notification frame too large",
+        ));
     }
     let mut buf = vec![0; len];
     r.read_exact(&mut buf).await?;
@@ -106,11 +113,19 @@ fn watch(tx: mpsc::Sender<Note>) -> io::Result<()> {
         Management::{UserNotificationListener, UserNotificationListenerAccessStatus as Access},
         NotificationKinds, UserNotification,
     };
-    let denied = || io::Error::other("Allow notification access for Tenkai in Settings › Privacy & security › Notifications");
-    let listener = UserNotificationListener::Current().map_err(|_| io::Error::other("Reading notifications needs a newer Windows"))?;
+    let denied = || {
+        io::Error::other(
+            "Allow notification access for Tenkai in Settings › Privacy & security › Notifications",
+        )
+    };
+    let listener = UserNotificationListener::Current()
+        .map_err(|_| io::Error::other("Reading notifications needs a newer Windows"))?;
     let mut status = listener.GetAccessStatus().map_err(io::Error::other)?;
     if status == Access::Unspecified {
-        status = listener.RequestAccessAsync().and_then(|op| op.join()).map_err(|_| denied())?;
+        status = listener
+            .RequestAccessAsync()
+            .and_then(|op| op.join())
+            .map_err(|_| denied())?;
     }
     if status != Access::Allowed {
         return Err(denied());
@@ -118,15 +133,36 @@ fn watch(tx: mpsc::Sender<Note>) -> io::Result<()> {
     let generic = KnownNotificationBindings::ToastGeneric().map_err(io::Error::other)?;
     let read = |n: &UserNotification| -> Option<Note> {
         let info = n.AppInfo().ok();
-        let aumid = info.as_ref().and_then(|i| i.AppUserModelId().ok()).map(|s| s.to_string()).unwrap_or_default();
+        let aumid = info
+            .as_ref()
+            .and_then(|i| i.AppUserModelId().ok())
+            .map(|s| s.to_string())
+            .unwrap_or_default();
         // our own (and, in dev builds, the PowerShell id tauri-plugin-notification falls back to): mirroring
         // both ways would bounce them forever
-        if aumid.eq_ignore_ascii_case("id.haonlabs.tenkai") || aumid.to_ascii_lowercase().ends_with("\\powershell.exe") {
+        if aumid.eq_ignore_ascii_case("id.haonlabs.tenkai")
+            || aumid.to_ascii_lowercase().ends_with("\\powershell.exe")
+        {
             return None;
         }
-        let app = info.and_then(|i| i.DisplayInfo().ok()).and_then(|d| d.DisplayName().ok()).map(|s| s.to_string());
-        let texts = n.Notification().ok()?.Visual().ok()?.GetBinding(&generic).ok()?.GetTextElements().ok()?;
-        let texts: Vec<String> = texts.into_iter().filter_map(|t| t.Text().ok()).map(|t| t.to_string()).collect();
+        let app = info
+            .and_then(|i| i.DisplayInfo().ok())
+            .and_then(|d| d.DisplayName().ok())
+            .map(|s| s.to_string());
+        let texts = n
+            .Notification()
+            .ok()?
+            .Visual()
+            .ok()?
+            .GetBinding(&generic)
+            .ok()?
+            .GetTextElements()
+            .ok()?;
+        let texts: Vec<String> = texts
+            .into_iter()
+            .filter_map(|t| t.Text().ok())
+            .map(|t| t.to_string())
+            .collect();
         let (title, body) = texts.split_first()?;
         Some(Note::new(&app.unwrap_or_default(), title, &body.join("\n")))
     };
@@ -134,7 +170,10 @@ fn watch(tx: mpsc::Sender<Note>) -> io::Result<()> {
     let mut seen: Option<HashSet<u32>> = None;
     while !tx.is_closed() {
         // polling, not NotificationChanged: that event needs package identity, Tenkai runs unpackaged
-        let list = listener.GetNotificationsAsync(NotificationKinds::Toast).and_then(|op| op.join()).map_err(io::Error::other)?;
+        let list = listener
+            .GetNotificationsAsync(NotificationKinds::Toast)
+            .and_then(|op| op.join())
+            .map_err(io::Error::other)?;
         let mut now = HashSet::new();
         for n in &list {
             let Ok(id) = n.Id() else { continue };
@@ -157,7 +196,9 @@ fn watch(tx: mpsc::Sender<Note>) -> io::Result<()> {
 /// SQLite database, which needs Full Disk Access and changes layout between releases.
 #[cfg(not(target_os = "windows"))]
 fn watch(_tx: mpsc::Sender<Note>) -> io::Result<()> {
-    Err(io::Error::other("Reading notifications isn't possible on macOS"))
+    Err(io::Error::other(
+        "Reading notifications isn't possible on macOS",
+    ))
 }
 
 static MIRRORS: Mutex<Vec<(String, JoinHandle<()>)>> = Mutex::new(Vec::new());
@@ -169,7 +210,9 @@ pub async fn set_mirroring(core: &Arc<Core>, fingerprint: String, on: bool) -> R
         mirrors.swap_remove(i).1.abort();
     }
     if on {
-        let task = core.handle().spawn(mirror(core.clone(), fingerprint.clone()));
+        let task = core
+            .handle()
+            .spawn(mirror(core.clone(), fingerprint.clone()));
         mirrors.push((fingerprint, task));
     }
     Ok(())
@@ -197,8 +240,15 @@ async fn show_all(core: &Core, s: &mut (impl AsyncRead + Unpin)) -> Option<Strin
     loop {
         match tokio::time::timeout(PING * 2, recv(s)).await {
             Ok(Ok(Some(Msg::Note(n)))) => {
-                let title = if n.app.is_empty() { n.title } else { format!("{}: {}", n.app, n.title) };
-                core.emit(Event::Notify { title, body: n.body });
+                let title = if n.app.is_empty() {
+                    n.title
+                } else {
+                    format!("{}: {}", n.app, n.title)
+                };
+                core.emit(Event::Notify {
+                    title,
+                    body: n.body,
+                });
             }
             Ok(Ok(Some(Msg::Error(e)))) => return Some(e),
             Ok(Ok(None)) => {}
@@ -220,17 +270,27 @@ mod tests {
         send(&mut a, &Msg::Note(note)).await.unwrap();
         send(&mut a, &Msg::Error("no".into())).await.unwrap();
         a.write_all(&0u32.to_le_bytes()).await.unwrap();
-        let Some(Msg::Note(got)) = recv(&mut b).await.unwrap() else { panic!() };
+        let Some(Msg::Note(got)) = recv(&mut b).await.unwrap() else {
+            panic!()
+        };
         assert_eq!(got, Note::new(&long, &long, &long));
         assert_eq!(recv(&mut b).await.unwrap(), Some(Msg::Error("no".into())));
         assert_eq!(recv(&mut b).await.unwrap(), None);
 
-        a.write_all(&(MAX_FRAME as u32 + 1).to_le_bytes()).await.unwrap();
-        assert_eq!(recv(&mut b).await.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        a.write_all(&(MAX_FRAME as u32 + 1).to_le_bytes())
+            .await
+            .unwrap();
+        assert_eq!(
+            recv(&mut b).await.unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
 
         let (mut a, mut b) = tokio::io::duplex(1024);
         a.write_all(&4u32.to_le_bytes()).await.unwrap();
         a.write_all(b"nope").await.unwrap();
-        assert_eq!(recv(&mut b).await.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            recv(&mut b).await.unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
     }
 }

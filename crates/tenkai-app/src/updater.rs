@@ -25,8 +25,9 @@ pub const DEFAULT_ENDPOINT: &str =
 /// environment could otherwise point it at a malicious update.
 const ENV_OVERRIDES: bool = cfg!(debug_assertions);
 
-/// The Tenkai updater public key from `src-tauri/tauri.conf.json` (base64 of a
-/// whole `minisign.pub` file).
+/// The Tenkai updater public key from the 0.9.x Tauri build's `tauri.conf.json`
+/// (base64 of a whole `minisign.pub`; unchanged, so installed 0.9.x apps
+/// verify the 0.10.0 update).
 const PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM5MDFERUExNzQ3OEI1NzEKUldSeHRYaDBvZDRCeWR2Vms4a29JTnNpSUQrSTFyeHRpNEdNZnBlSDlKUHd1cjNBcWYyUlAyQ1cK";
 
 /// Downloading an update keeps the whole artifact in memory (a `.app.tar.gz`
@@ -300,6 +301,7 @@ fn install(bytes: &[u8]) -> Result<(), String> {
     let setup =
         std::env::temp_dir().join(format!("tenkai-{}-setup.exe", env!("CARGO_PKG_VERSION")));
     std::fs::write(&setup, bytes).map_err(|e| format!("could not save the installer: {e}"))?;
+    // The NSIS setup is a GUI exe, so it shows no console of its own; no CREATE_NO_WINDOW needed.
     std::process::Command::new(&setup)
         .args(NSIS_ARGS)
         .spawn()
@@ -386,7 +388,7 @@ mod tests {
 
     #[test]
     fn bundled_key_decodes() {
-        // The key in tauri.conf.json must stay usable here; a typo would only
+        // The key from the old tauri.conf.json must stay usable here; a typo would only
         // show up as "every update is forged".
         assert!(public_key().is_ok());
     }

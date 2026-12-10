@@ -1,3 +1,10 @@
+// A release exe is a GUI app, so Windows never opens a console next to the window. Debug builds
+// keep the console for logs.
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 //! Tenkai on GPUI: the app shell with the real Core behind it. Pure Rust, no WebView.
 //!
 //! Builds `Core`, implements `Host`, drains Core's `Event` channel into `Entity<AppState>`, and
@@ -15,9 +22,9 @@ mod native;
 mod notify;
 mod state;
 mod tray;
+mod updater;
 mod views;
 mod windows;
-mod updater;
 
 use std::{
     cell::RefCell,
@@ -43,7 +50,7 @@ use tenkai_core::{
 };
 
 use host::{GeometryMap, HostLink, HostRequest};
-use state::{spawn_event_drain, AppState, Route};
+use state::{AppState, Route, spawn_event_drain};
 use views::Shell;
 
 actions!(tenkai, [HideMain]);
@@ -82,6 +89,8 @@ fn main() {
     // fails with "cannot open windows while headless", so there the default Windowed connects.
     #[cfg(target_os = "macos")]
     let app = app.with_windowing(WindowingRequest::Headless);
+    // Explicit on every OS: closing the last window (X / Alt+F4 on Windows) only hides it to the
+    // tray; the tray's Quit, or a system logout/restart/shutdown, is what ends the process.
     let app = app.with_quit_mode(QuitMode::Explicit).with_assets(());
 
     app.on_reopen(open_main_window);
@@ -104,10 +113,22 @@ fn main() {
             "Tenkai app (GPUI A2) starting on {} {}{}",
             std::env::consts::OS,
             std::env::consts::ARCH,
-            if autostarted { ", with the computer" } else { "" }
+            if autostarted {
+                ", with the computer"
+            } else {
+                ""
+            }
         );
 
-        let settings = Settings::load(&data);
+        let mut settings = Settings::load(&data);
+        // 0.10.0 switch-over: the Tauri build's WebViews are gone, so clear their folders once.
+        if !settings.webview_cleanup_done {
+            for line in tenkai_core::settings::cleanup_webview_leftovers(&data) {
+                tenkai_core::journal!("{line}");
+            }
+            settings.webview_cleanup_done = true;
+            settings.save();
+        }
         let manual_start = settings.manual_start;
         let tls = Arc::new(Tls::new(&Identity::load_or_create(&data)));
         let screens = native::screens();
@@ -494,7 +515,12 @@ async fn handle_host_request(
             // diagnostics reads this back through Host::window_geometry
             geometry.lock().unwrap().insert(
                 label,
-                (band.x as i32, band.y as i32, band.w.max(1.0) as u32, band.h.max(1.0) as u32),
+                (
+                    band.x as i32,
+                    band.y as i32,
+                    band.w.max(1.0) as u32,
+                    band.h.max(1.0) as u32,
+                ),
             );
         }
         HostRequest::SetClickThrough { label, ignore } => {
@@ -561,7 +587,7 @@ fn open_main_window(cx: &mut App) {
                     let _ = handle.update(cx, |_, window, _| window.activate_window());
                 });
             }
-            Err(e) => eprintln!("main window failed: {e}"),
+            Err(e) => log::error!("main window failed: {e}"),
         }
     })
     .detach();
@@ -584,6 +610,7 @@ fn hide_main_window(cx: &mut App) {
 
 /// Close the main window the way the close light / Cmd+W does: just remove it. The event loop's
 /// [`sync_visibility_policy`] sees it gone and drops the Dock icon.
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
 fn close_main_window(cx: &mut App) {
     if let Some(handle) = MAIN.with(|m| *m.borrow()) {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
@@ -606,58 +633,54 @@ fn sync_visibility_policy(cx: &mut App) {
     }
 }
 
-fn home_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default()
-}
-
 /// The same folder the Tauri build uses (`app_data_dir`), so pairings and settings carry over.
 fn data_dir() -> PathBuf {
-    #[cfg(target_os = "macos")]
-    {
-        home_dir().join("Library/Application Support/id.haonlabs.tenkai")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_default()
-            .join("id.haonlabs.tenkai")
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        home_dir().join(".local/share/id.haonlabs.tenkai")
-    }
+    // `dirs` reads USERPROFILE on Windows, HOME (or XDG_DATA_HOME) elsewhere, like Tauri did.
+    dirs::data_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("id.haonlabs.tenkai")
 }
 
 fn cache_dir() -> PathBuf {
-    #[cfg(target_os = "macos")]
-    {
-        home_dir().join("Library/Caches/id.haonlabs.tenkai")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_default()
-            .join("id.haonlabs.tenkai")
-            .join("cache")
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        home_dir().join(".cache/id.haonlabs.tenkai")
+    let dir = dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("id.haonlabs.tenkai");
+    if cfg!(target_os = "windows") {
+        dir.join("cache")
+    } else {
+        dir
     }
 }
 
+/// Where received files go when the user hasn't picked a folder: Downloads/Tenkai. `dirs` finds the
+/// shell's known Downloads folder (`FOLDERID_Downloads` on Windows), so files keep the 0.9.12 place.
 fn download_dir() -> PathBuf {
-    home_dir().join("Downloads")
+    dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+        .unwrap_or_else(|| {
+            let data = data_dir();
+            tenkai_core::journal!(
+                "no Downloads folder found; received files go to {}",
+                data.display()
+            );
+            data
+        })
 }
 
 /// The pixel mapping A0 pinned, still the one overlays and KVM space use.
 #[cfg(test)]
 mod tests {
+    use super::{cache_dir, data_dir, download_dir};
     use crate::native;
+
+    #[test]
+    fn folders_for_received_files_are_absolute() {
+        // An empty HOME used to make "Downloads" relative, so files landed in the process cwd.
+        for dir in [download_dir(), data_dir(), cache_dir()] {
+            assert!(dir.is_absolute(), "not absolute: {}", dir.display());
+            assert!(!dir.as_os_str().is_empty());
+        }
+    }
 
     #[test]
     fn logical_to_kvm_physical() {

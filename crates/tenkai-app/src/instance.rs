@@ -12,7 +12,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::{channel, Receiver, Sender},
+    sync::mpsc::{Receiver, Sender, channel},
 };
 
 use gpui::Application;
@@ -65,7 +65,11 @@ pub fn own_files() -> Vec<PathBuf> {
 /// A batch as it goes over the socket or pipe.
 fn pack(files: &[PathBuf]) -> Vec<u8> {
     let cwd = std::env::current_dir().unwrap_or_default();
-    let joined = files.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\0");
+    let joined = files
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("\0");
     format!("{}\0\0{joined}", cwd.to_string_lossy()).into_bytes()
 }
 
@@ -74,7 +78,11 @@ fn unpack(bytes: &[u8]) -> Vec<PathBuf> {
     let text = String::from_utf8_lossy(bytes);
     let (cwd, files) = text.split_once("\0\0").unwrap_or(("", text.as_ref()));
     let cwd = PathBuf::from(cwd);
-    files.split('\0').filter(|s| !s.is_empty()).map(|s| cwd.join(s)).collect()
+    files
+        .split('\0')
+        .filter(|s| !s.is_empty())
+        .map(|s| cwd.join(s))
+        .collect()
 }
 
 /// `file:///Users/me/My%20file.txt` → `/Users/me/My file.txt`. Non-file URLs are dropped.
@@ -215,7 +223,10 @@ const PIPE: &str = r"\\.\pipe\id.haonlabs.tenkai";
 #[cfg(target_os = "windows")]
 fn wide(name: &str) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
-    std::ffi::OsStr::new(name).encode_wide().chain(Some(0)).collect()
+    std::ffi::OsStr::new(name)
+        .encode_wide()
+        .chain(Some(0))
+        .collect()
 }
 
 #[cfg(target_os = "windows")]
@@ -227,20 +238,42 @@ fn forward(_data_dir: &Path) -> bool {
     };
     let name = wide(PIPE);
     unsafe {
-        let mut handle = CreateFileW(name.as_ptr(), GENERIC_READ | GENERIC_WRITE, 0, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut());
+        let mut handle = CreateFileW(
+            name.as_ptr(),
+            GENERIC_READ | GENERIC_WRITE,
+            0,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            0,
+            std::ptr::null_mut(),
+        );
         if handle == INVALID_HANDLE_VALUE {
             // the instance is starting its next pipe instance
             if WaitNamedPipeW(name.as_ptr(), 2000) == 0 {
                 return false;
             }
-            handle = CreateFileW(name.as_ptr(), GENERIC_READ | GENERIC_WRITE, 0, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut());
+            handle = CreateFileW(
+                name.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                0,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            );
             if handle == INVALID_HANDLE_VALUE {
                 return false;
             }
         }
         let bytes = pack(&own_files());
         let mut written = 0u32;
-        let _ = WriteFile(handle, bytes.as_ptr(), bytes.len() as u32, &mut written, std::ptr::null_mut());
+        let _ = WriteFile(
+            handle,
+            bytes.as_ptr(),
+            bytes.len() as u32,
+            &mut written,
+            std::ptr::null_mut(),
+        );
         let _ = FlushFileBuffers(handle);
         let _ = CloseHandle(handle);
         true
@@ -250,48 +283,60 @@ fn forward(_data_dir: &Path) -> bool {
 #[cfg(target_os = "windows")]
 fn listen(_data_dir: &Path, tx: Sender<Vec<PathBuf>>) {
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, GetLastError, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE},
+        Foundation::{CloseHandle, ERROR_PIPE_CONNECTED, GetLastError, INVALID_HANDLE_VALUE},
         Storage::FileSystem::{PIPE_ACCESS_DUPLEX, ReadFile},
         System::Pipes::{
-            ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES,
-            PIPE_WAIT,
+            ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+            PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
         },
     };
     let name = wide(PIPE);
-    std::thread::spawn(move || loop {
-        unsafe {
-            let pipe = CreateNamedPipeW(
-                name.as_ptr(),
-                PIPE_ACCESS_DUPLEX,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-                PIPE_UNLIMITED_INSTANCES,
-                64 * 1024,
-                64 * 1024,
-                0,
-                std::ptr::null(),
-            );
-            if pipe == INVALID_HANDLE_VALUE {
-                log::warn!("single instance: cannot create the named pipe");
-                break;
-            }
-            // 0 = error; the client may also have connected between create and connect
-            if ConnectNamedPipe(pipe, std::ptr::null_mut()) == 0 && GetLastError() != ERROR_PIPE_CONNECTED {
-                let _ = CloseHandle(pipe);
-                continue;
-            }
-            let mut bytes = Vec::new();
-            let mut chunk = [0u8; 8192];
-            loop {
-                let mut read = 0u32;
-                if ReadFile(pipe, chunk.as_mut_ptr(), chunk.len() as u32, &mut read, std::ptr::null_mut()) == 0 || read == 0 {
+    std::thread::spawn(move || {
+        loop {
+            unsafe {
+                let pipe = CreateNamedPipeW(
+                    name.as_ptr(),
+                    PIPE_ACCESS_DUPLEX,
+                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                    PIPE_UNLIMITED_INSTANCES,
+                    64 * 1024,
+                    64 * 1024,
+                    0,
+                    std::ptr::null(),
+                );
+                if pipe == INVALID_HANDLE_VALUE {
+                    log::warn!("single instance: cannot create the named pipe");
                     break;
                 }
-                bytes.extend_from_slice(&chunk[..read as usize]);
-            }
-            let _ = DisconnectNamedPipe(pipe);
-            let _ = CloseHandle(pipe);
-            if tx.send(unpack(&bytes)).is_err() {
-                break;
+                // 0 = error; the client may also have connected between create and connect
+                if ConnectNamedPipe(pipe, std::ptr::null_mut()) == 0
+                    && GetLastError() != ERROR_PIPE_CONNECTED
+                {
+                    let _ = CloseHandle(pipe);
+                    continue;
+                }
+                let mut bytes = Vec::new();
+                let mut chunk = [0u8; 8192];
+                loop {
+                    let mut read = 0u32;
+                    if ReadFile(
+                        pipe,
+                        chunk.as_mut_ptr(),
+                        chunk.len() as u32,
+                        &mut read,
+                        std::ptr::null_mut(),
+                    ) == 0
+                        || read == 0
+                    {
+                        break;
+                    }
+                    bytes.extend_from_slice(&chunk[..read as usize]);
+                }
+                let _ = DisconnectNamedPipe(pipe);
+                let _ = CloseHandle(pipe);
+                if tx.send(unpack(&bytes)).is_err() {
+                    break;
+                }
             }
         }
     });
@@ -303,14 +348,23 @@ mod tests {
 
     #[test]
     fn a_batch_keeps_its_paths_and_working_directory() {
-        let files = vec![PathBuf::from("relative.txt"), PathBuf::from("/tmp/absolute.txt")];
+        let files = vec![
+            PathBuf::from("relative.txt"),
+            PathBuf::from("/tmp/absolute.txt"),
+        ];
         let batch = unpack(&pack(&files));
         assert_eq!(batch.len(), 2);
-        assert!(batch[0].is_absolute(), "a relative path resolves against the sender's working directory");
+        assert!(
+            batch[0].is_absolute(),
+            "a relative path resolves against the sender's working directory"
+        );
         assert!(batch[0].ends_with("relative.txt"));
         assert_eq!(batch[1], PathBuf::from("/tmp/absolute.txt"));
 
-        assert!(unpack(&pack(&[])).is_empty(), "an empty batch is just 'show the window'");
+        assert!(
+            unpack(&pack(&[])).is_empty(),
+            "an empty batch is just 'show the window'"
+        );
     }
 
     #[cfg(unix)]
@@ -342,11 +396,23 @@ mod tests {
         let paths = url_paths(&urls);
         #[cfg(unix)]
         {
-            assert_eq!(paths, vec![PathBuf::from("/Users/me/My file.txt"), PathBuf::from("/tmp/b")]);
+            assert_eq!(
+                paths,
+                vec![
+                    PathBuf::from("/Users/me/My file.txt"),
+                    PathBuf::from("/tmp/b")
+                ]
+            );
         }
         #[cfg(windows)]
         {
-            assert_eq!(paths, vec![PathBuf::from("Users/me/My file.txt"), PathBuf::from("tmp/b")]);
+            assert_eq!(
+                paths,
+                vec![
+                    PathBuf::from("Users/me/My file.txt"),
+                    PathBuf::from("tmp/b")
+                ]
+            );
         }
         let _ = paths;
         assert_eq!(percent_decode(b"a%2Fb%zz%"), b"a/b%zz%");

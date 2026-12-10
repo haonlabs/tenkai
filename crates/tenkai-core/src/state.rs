@@ -71,7 +71,9 @@ pub type SharedState = Arc<Mutex<State>>;
 
 impl State {
     pub fn live_peers(&self) -> impl Iterator<Item = &Peer> {
-        self.peers.values().filter(|p| p.seen.elapsed() < discovery::STALE)
+        self.peers
+            .values()
+            .filter(|p| p.seen.elapsed() < discovery::STALE)
     }
 
     /// A paired device we know an address for (not only live ones: a few lost heartbeats must not
@@ -81,15 +83,25 @@ impl State {
     }
 
     pub fn addr(&self, fp: &str, port: impl Fn(&DeviceInfo) -> u16) -> Option<SocketAddr> {
-        self.paired_peer(fp).map(|p| SocketAddr::new(p.addr, port(&p.info)))
+        self.paired_peer(fp)
+            .map(|p| SocketAddr::new(p.addr, port(&p.info)))
     }
 
     /// Name and OS of device `fp` for messages, and whether its announcements still arrive.
     pub fn who(&self, fp: &str) -> (String, String, bool) {
         if let Some(p) = self.peers.get(fp) {
-            return (p.info.alias.clone(), p.info.os.clone(), p.seen.elapsed() < discovery::STALE);
+            return (
+                p.info.alias.clone(),
+                p.info.os.clone(),
+                p.seen.elapsed() < discovery::STALE,
+            );
         }
-        let alias = self.settings.paired.iter().find(|d| d.fingerprint == fp).map_or_else(|| "The other device".into(), |d| d.alias.clone());
+        let alias = self
+            .settings
+            .paired
+            .iter()
+            .find(|d| d.fingerprint == fp)
+            .map_or_else(|| "The other device".into(), |d| d.alias.clone());
         (alias, String::new(), false)
     }
 }

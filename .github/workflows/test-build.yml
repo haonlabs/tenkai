@@ -1,0 +1,71 @@
+name: Test build
+
+# Unsigned TEST installers for trying Tenkai on real machines: no release, no
+# tag, no signing secrets. Packaging config lives in crates/tenkai-app/Cargo.toml.
+# Without a private key cargo-packager skips signing and the updater artifacts,
+# leaving just the .dmg / -setup.exe we want.
+on:
+  push:
+    branches: ["x2-gpui-0.10.0"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS arm64
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: . -> target
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --version 0.11.8 --locked
+      # --target + CARGO_BUILD_TARGET also drive the beforePackagingCommand, so
+      # an x64 runner still produces an arm64 bundle. No signing env vars.
+      - name: Package
+        env:
+          CARGO_BUILD_TARGET: aarch64-apple-darwin
+        run: cargo packager --release -p tenkai-app --target aarch64-apple-darwin
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tenkai-0.10.0-macos-arm64
+          if-no-files-found: error
+          retention-days: 14
+          path: target/release/bundle/*.dmg
+
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: . -> target
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --version 0.11.8 --locked
+      # NSIS -setup.exe only, cargo-packager's Windows default. No signing env vars.
+      - name: Package
+        env:
+          CARGO_BUILD_TARGET: x86_64-pc-windows-msvc
+        run: cargo packager --release -p tenkai-app --target x86_64-pc-windows-msvc
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tenkai-0.10.0-windows-x64
+          if-no-files-found: error
+          retention-days: 14
+          path: target/release/bundle/*-setup.exe

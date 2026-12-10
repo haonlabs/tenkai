@@ -1,7 +1,7 @@
 # Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
 [package]
 name = "tenkai-core"
-version = "0.9.12"
+version.workspace = true
 edition = "2021"
 license = "Apache-2.0"
 

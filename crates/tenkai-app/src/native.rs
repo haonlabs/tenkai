@@ -246,7 +246,12 @@ impl ScreenInfo {
     /// A physical rect on this display, in the logical points GPUI windows use.
     pub fn to_logical(&self, x: f64, y: f64, w: f64, h: f64) -> (f64, f64, f64, f64) {
         let (sx, sy, _, _) = self.physical(0.0, 0.0);
-        (self.origin_x + (x - sx) / self.scale, self.origin_y + (y - sy) / self.scale, w / self.scale, h / self.scale)
+        (
+            self.origin_x + (x - sx) / self.scale,
+            self.origin_y + (y - sy) / self.scale,
+            w / self.scale,
+            h / self.scale,
+        )
     }
 }
 

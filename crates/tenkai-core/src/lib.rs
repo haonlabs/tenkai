@@ -1,5 +1,5 @@
 // Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
-//! Tenkai's app logic, independent of the UI host (Tauri today, GPUI later).
+//! Tenkai's app logic, independent of the UI host (the GPUI app).
 
 #[macro_use]
 pub mod journal;
@@ -25,10 +25,7 @@ pub use host::Host;
 pub use state::{portal_label, SharedState, State, BAND, DRIVER_UPS, DRIVING, MAIN_WINDOW, PORTS};
 
 use crate::{
-    network::{
-        discovery::DeviceInfo,
-        secure::Tls,
-    },
+    network::{discovery::DeviceInfo, secure::Tls},
     platform::SpatialPlatformEngine,
 };
 use std::{
@@ -44,7 +41,7 @@ use tokio::{
 };
 
 /// The app logic with a UI host attached: owns the tokio runtime, the shared state and the one event
-/// channel the UI drains. Every host (Tauri today, GPUI later) holds one `Arc<Core>` and either calls
+/// channel the UI drains. The GPUI host holds one `Arc<Core>` and either calls
 /// its methods or sends them to [`Core::handle`].
 pub struct Core {
     /// settings, peers and the live session; the host's own commands lock the same handle.
@@ -62,11 +59,29 @@ pub struct Core {
 
 impl Core {
     /// `me` is this computer's discovery announcement; the host keeps its receiver for discovery.
-    pub fn new(host: Arc<dyn Host>, state: SharedState, me: watch::Sender<DeviceInfo>, tls: Arc<Tls>) -> Self {
+    pub fn new(
+        host: Arc<dyn Host>,
+        state: SharedState,
+        me: watch::Sender<DeviceInfo>,
+        tls: Arc<Tls>,
+    ) -> Self {
         let (events, events_rx) = unbounded_channel();
-        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().thread_name("tenkai").build().expect("tokio runtime");
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .thread_name("tenkai")
+            .build()
+            .expect("tokio runtime");
         let engine: Arc<dyn SpatialPlatformEngine> = platform::engine().into();
-        Self { state, host, tls, me, engine, runtime, events, events_rx: Mutex::new(Some(events_rx)) }
+        Self {
+            state,
+            host,
+            tls,
+            me,
+            engine,
+            runtime,
+            events,
+            events_rx: Mutex::new(Some(events_rx)),
+        }
     }
 
     /// The event channel, once: the host drains it in one loop and fans it out to its windows.
@@ -141,7 +156,20 @@ mod tests {
             outbox: Vec::<PathBuf>::new(),
         }));
         let tls = Arc::new(Tls::new(&crate::network::secure::Identity::generate()));
-        let me = DeviceInfo { alias: "test".into(), device_type: DeviceType::Desktop, os: "test".into(), fingerprint: tls.me.clone(), aspect_ratio: 1.0, telemetry_port: 1, transfer_port: 2, kvm_port: 3, proto: kvm::PROTOCOL, mac: None, controllable: true, text: true };
+        let me = DeviceInfo {
+            alias: "test".into(),
+            device_type: DeviceType::Desktop,
+            os: "test".into(),
+            fingerprint: tls.me.clone(),
+            aspect_ratio: 1.0,
+            telemetry_port: 1,
+            transfer_port: 2,
+            kvm_port: 3,
+            proto: kvm::PROTOCOL,
+            mac: None,
+            controllable: true,
+            text: true,
+        };
         let (me, _) = watch::channel(me);
         let core = Arc::new(Core::new(Arc::new(NoHost), state, me, tls));
         let events = core.take_events().expect("the channel is taken once");
@@ -153,12 +181,17 @@ mod tests {
         let (core, mut events) = harness();
         core.emit(Event::Device);
         core.emit(Event::Lock(true));
-        core.emit(Event::Notify { title: "Tenkai".into(), body: "x".into() });
+        core.emit(Event::Notify {
+            title: "Tenkai".into(),
+            body: "x".into(),
+        });
         assert!(matches!(events.try_recv(), Ok(Event::Device)));
         assert!(matches!(events.try_recv(), Ok(Event::Lock(true))));
         assert!(matches!(events.try_recv(), Ok(Event::Notify { .. })));
         assert!(events.try_recv().is_err(), "nothing else queued");
-        assert!(core.take_events().is_none(), "the receiver is handed out once");
+        assert!(
+            core.take_events().is_none(),
+            "the receiver is handed out once"
+        );
     }
 }
-

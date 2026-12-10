@@ -10,11 +10,10 @@ Thanks for helping. Bug reports, fixes and small features are all welcome.
 
 ## Setup
 
-You need Node 22+, Rust stable and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS.
+You need Rust stable, Xcode command-line tools on macOS, and the MSVC build tools on Windows. There is no Node, npm or other JavaScript tooling: Tenkai is pure Rust on GPUI.
 
 ```sh
-npm install
-npm run tauri dev   # run the app
+cargo run -p tenkai-app   # run the app
 ```
 
 With two computers on the same network you can pair them and test the whole flow; a single machine still exercises the UI and the local parts.
@@ -22,14 +21,16 @@ With two computers on the same network you can pair them and test the whole flow
 ## Before opening a pull request
 
 ```sh
-npm run build
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
 
-CI runs the same two commands on every pull request.
+CI runs the same commands on macOS and Windows for every pull request.
 
 - Keep a pull request to one change, and say how you tested it (which OSes, one or two machines).
-- OS-specific code stays in `src-tauri/src/platform/` behind `cfg`, so both targets still compile.
+- OS-specific code stays in `crates/tenkai-core/src/platform/` behind `cfg`, so both targets still compile.
+- The GPUI app lives in `crates/tenkai-app` (`views/` per screen); the logic and networking live in `crates/tenkai-core`.
 - Changing the network protocol (`kvm.rs`, `discovery.rs`, `telemetry.rs`, `transfer.rs`) breaks older versions on the other computer: mention it in the pull request.
 
 By contributing you agree your work is licensed under [Apache 2.0](LICENSE).

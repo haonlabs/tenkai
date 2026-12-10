@@ -49,8 +49,8 @@ fn deliver(title: &str, body: &str) {
 mod tests {
     use super::*;
 
-    /// The id must match `tauri.conf.json` / the packager so an upgrade keeps one notification
-    /// source instead of two.
+    /// The id must match the packager identifier so an upgrade keeps one notification source
+    /// instead of two.
     #[test]
     fn app_id_matches_the_bundle_identifier() {
         assert_eq!(APP_ID, "id.haonlabs.tenkai");

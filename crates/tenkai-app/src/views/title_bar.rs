@@ -221,10 +221,9 @@ fn caption_button(
         .justify_center()
         .text_color(idle)
         .hover(move |style| {
-            let style = style
-                .bg(hover_fill_danger.unwrap_or(hover_fill))
-                .text_color(hover_text);
             style
+                .bg(hover_fill_danger.unwrap_or(hover_fill))
+                .text_color(hover_text)
         })
         .child(svg().data(glyph).size(glyph_size).text_color(idle))
         .into_any_element()

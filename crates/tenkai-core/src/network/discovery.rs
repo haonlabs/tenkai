@@ -98,7 +98,13 @@ pub fn local_ipv4() -> Vec<Ipv4Addr> {
 /// Announce out of every interface (the OS default one may be a VPN or Hyper-V adapter), joining the group
 /// on interfaces that came up since last time, then by unicast to each manual host.
 /// Send errors are expected (adapter going down, no route) and must not stop discovery.
-async fn broadcast(sock: &UdpSocket, joined: &mut HashSet<Ipv4Addr>, me: &DeviceInfo, announce: bool, hosts: &[IpAddr]) {
+async fn broadcast(
+    sock: &UdpSocket,
+    joined: &mut HashSet<Ipv4Addr>,
+    me: &DeviceInfo,
+    announce: bool,
+    hosts: &[IpAddr],
+) {
     let s = socket2::SockRef::from(sock);
     let ifaces = local_ipv4();
     // a new network (Wi-Fi joined after launch): ask everyone there to answer
@@ -123,13 +129,19 @@ async fn broadcast(sock: &UdpSocket, joined: &mut HashSet<Ipv4Addr>, me: &Device
 }
 
 fn encode(me: &DeviceInfo, announce: bool) -> Vec<u8> {
-    serde_json::to_vec(&Announcement { info: me.clone(), announce }).expect("plain struct")
+    serde_json::to_vec(&Announcement {
+        info: me.clone(),
+        announce,
+    })
+    .expect("plain struct")
 }
 
 /// Ask `host` to answer right away (manual add), from a throwaway socket: answers go to our discovery port.
 pub async fn poke(host: IpAddr, me: &DeviceInfo) -> io::Result<()> {
     let sock = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
-    sock.send_to(&encode(me, true), (host, PORT)).await.map(drop)
+    sock.send_to(&encode(me, true), (host, PORT))
+        .await
+        .map(drop)
 }
 
 /// Announce `me` (again whenever it changes, and every few seconds), answer newcomers,
@@ -201,7 +213,11 @@ mod tests {
             controllable: false,
             text: true,
         };
-        let v: serde_json::Value = serde_json::to_value(Announcement { info, announce: true }).unwrap();
+        let v: serde_json::Value = serde_json::to_value(Announcement {
+            info,
+            announce: true,
+        })
+        .unwrap();
         assert_eq!(v["deviceType"], "desktop");
         assert_eq!(v["telemetryPort"], 1);
         assert_eq!(v["proto"], 2);
@@ -212,6 +228,9 @@ mod tests {
         old.as_object_mut().unwrap().remove("controllable");
         let old = serde_json::from_value::<Announcement>(old).unwrap().info;
         assert_eq!(old.proto, 0, "a v0.5 device announces no version");
-        assert!(old.controllable, "an older device doesn't announce it: counts as controllable");
+        assert!(
+            old.controllable,
+            "an older device doesn't announce it: counts as controllable"
+        );
     }
 }

@@ -47,7 +47,7 @@ impl Gallery {
             speed: 0.5,
             sound_on: sound::enabled(),
             smooth_scroll: true,
-            auto_hide: false,
+            auto_hide: true,
             disclosure_open: true,
             sheet_open: std::env::var("GALLERY_SHEET").is_ok(),
             progress: 0.62,
