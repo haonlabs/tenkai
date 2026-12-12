@@ -68,6 +68,18 @@ jobs:
         env:
           CARGO_BUILD_TARGET: aarch64-apple-darwin
         run: cargo packager --release -p tenkai-app --target aarch64-apple-darwin
+      # cargo-packager builds this archive only for its own signing pass, which
+      # is gone above, so create it here. Layout matches the 0.9.12 feed: the
+      # bundle is the tar's root entry and updater.rs strips that first component.
+      - name: Archive the app for the updater
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd target/release/bundle
+          # COPYFILE_DISABLE stops bsdtar adding ._ AppleDouble files for the
+          # bundle's extended attributes; unpacked into the app they would
+          # change its contents after codesigning.
+          COPYFILE_DISABLE=1 tar -czf Tenkai.app.tar.gz Tenkai.app
       # cargo-packager 0.11.8 signs with minisign 0.7, which treats an empty
       # password as "not encrypted" and rejects the key Tauri's minisign 0.9
       # scrypt-encrypted with the empty TAURI_SIGNING_PRIVATE_KEY_PASSWORD.
