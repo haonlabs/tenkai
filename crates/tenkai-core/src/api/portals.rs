@@ -124,4 +124,29 @@ impl Core {
         self.emit(Event::Device); // the layout map follows
         true
     }
+
+    /// A device paired just now starts on this computer's right edge, full height, unless it already
+    /// has a place (a re-pair keeps the user's layout). The other device is told, so it puts this
+    /// computer on its opposite edge.
+    pub(crate) async fn place_new(&self, fingerprint: &str) {
+        let screens = self.host.screens();
+        let portal = {
+            let s = self.state.lock().unwrap();
+            if s.settings.portals.contains_key(fingerprint) {
+                return;
+            }
+            let taken: Vec<Portal> = s.settings.portals.values().copied().collect();
+            let Some(portal) = platform::default_portal(&screens, &taken) else {
+                return;
+            };
+            portal
+        };
+        match self
+            .set_portal(fingerprint.to_string(), Some(portal), true)
+            .await
+        {
+            Ok(_) => self.emit(Event::Device),
+            Err(e) => journal!("default placement: {e}"),
+        }
+    }
 }

@@ -639,6 +639,8 @@ mod tests {
         let mut s = Settings::load(&dir);
         assert_eq!(s.look, Look::default());
         assert_eq!(s.look.color.hex(), "#ffb23e");
+        assert_eq!(s.look.motion, Motion::Ripple);
+        assert_eq!((s.look.opacity, s.look.width), (1.0, 1.0));
         assert!(
             s.look.auto_hide,
             "the edge glow stays dark until the cursor nears it"
