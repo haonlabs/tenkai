@@ -356,11 +356,26 @@ struct EngineSink {
 impl Drop for EngineSink {
     fn drop(&mut self) {
         self.engine.show_cursor(false);
-        // A carried OLE drag runs on its own thread now. End it with the session (a short grace lets a drop
-        // already in flight finish) and prove the cursor is drawn again; otherwise an old drag can keep both
-        // machines' cursors hidden after the session is over.
+        // Every way a driven session ends comes through here: the edge Return, Ctrl+Alt+Esc / Leave, a
+        // dropped link, another driver taking over. The cursor is still where the driver left it (its entry
+        // edge), not where this user's hand is: remember that spot so the tracker below never reads it as
+        // this computer pushing its own portal, then blank the arrow on Windows. A real local mouse move
+        // takes the cursor (and the draw) back.
+        let at = self.engine.cursor().map(|c| (c.x, c.y)).or_else(|| {
+            let p = *PLACED.lock().unwrap();
+            (p.0.is_finite() && p.1.is_finite()).then_some(p)
+        });
+        if let Some((x, y)) = at {
+            crate::kvm::mark_left(x, y);
+        }
         #[cfg(target_os = "windows")]
-        crate::platform::end_session_drag_cleanup();
+        {
+            crate::platform::hide_idle_cursor();
+            // A carried OLE drag runs on its own thread now. End it with the session (a short grace lets a
+            // drop already in flight finish) and prove the cursor is drawn again; otherwise an old drag can
+            // keep both machines' cursors hidden after the session is over.
+            crate::platform::end_session_drag_cleanup();
+        }
         #[cfg(target_os = "macos")]
         if !crate::platform::cursor_visible() {
             journal!(
@@ -380,6 +395,8 @@ impl Drop for EngineSink {
         if let Some((addr, fp)) = to {
             self.core.sync_clipboard(addr, fp);
         }
+        // a band made interactive by a returning file drag must not catch clicks once the session is gone
+        self.host.set_click_through(BAND, true);
         self.host.hide_window(BAND);
     }
 }
@@ -557,6 +574,15 @@ async fn track(core: Arc<Core>) {
         if driving {
             continue;
         }
+        // A driven session parks the cursor at its entry edge when it ends, and a game can hold or warp the
+        // pointer where it likes: neither is this user pushing a portal. `left_behind` clears on the first
+        // real move of the local mouse; `cursor_is_free` is false while an app hides or confines the pointer.
+        // Troubleshoot's probe supplies its own point, so it is unaffected by either.
+        let probing = probe.is_some();
+        let left = !probing && kvm::left_behind(c.x, c.y);
+        let free = probing || core.engine.cursor_is_free();
+        // the cursor is a real pointer of this user's only now
+        let ours = !left && free;
         {
             // the button of a carried drag went up before its files came: they get saved instead
             let mut s = core.state.lock().unwrap();
@@ -573,12 +599,16 @@ async fn track(core: Arc<Core>) {
         was_down = c.button_down;
         // within a pixel: a Mac reports points, so ×2 on Retina its cursor can stop a pixel short of the right/bottom edge
         let at_edge = hit.is_some_and(|(d, _, p)| (1.0 - p as f64) * d.portal.reach < 1.5);
-        let on_edge = at_edge && !locked;
+        let on_edge = kvm::local_push(at_edge, locked, left, free);
         let why = hit.filter(|_| at_edge).and_then(|(d, ..)| {
             let reason = if d.band {
                 "the way back while it drives this computer: not crossing from here"
             } else if locked {
                 "not crossing: cursor lock is on (Scroll Lock / F14)"
+            } else if !free {
+                "not crossing: an app hides or holds the pointer (raw mouse input, a game)"
+            } else if left {
+                "not crossing: the cursor a returning driver left at this edge"
             } else if c.button_down && core.state.lock().unwrap().hover.is_none() {
                 "not crossing: a button is held (crosses with the button up, or with a file drag)"
             } else {
@@ -659,7 +689,9 @@ async fn track(core: Arc<Core>) {
             resting = None;
         }
         // near a portal, button or not: its overlay may be hidden until then (glow auto-hide); local only
-        let near = hit.map(|(d, y, p)| (d.label.clone(), y, p));
+        let near = ours
+            .then(|| hit.map(|(d, y, p)| (d.label.clone(), y, p)))
+            .flatten();
         if let Some((label, y, p)) = &near {
             core.emit(Event::Hover {
                 window: label.clone(),
@@ -680,7 +712,7 @@ async fn track(core: Arc<Core>) {
         hovering = near.map(|(l, ..)| l);
         // only a drag (button held, pressed outside) inside a portal may make its overlay catch input: a click
         // there (a window's close button under the portal) goes to the window
-        let catching = hit.filter(|_| c.button_down && !pressed_inside);
+        let catching = hit.filter(|_| ours && c.button_down && !pressed_inside);
         let want = catching.map(|(d, _, _)| d.label.clone());
         if want != interactive {
             for (label, ignore) in [(interactive.as_ref(), true), (want.as_ref(), false)] {

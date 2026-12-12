@@ -288,6 +288,12 @@ pub trait SpatialPlatformEngine: Send + Sync {
     }
     /// Global cursor; polled because webviews get no mouse events during external OS drags.
     fn cursor(&self) -> Option<CursorSample>;
+    /// May the tracker read `cursor()` as a pointer this user is moving? `false` while an app hides the
+    /// cursor or confines it to its own window (a game with raw mouse input): the position it pins is not
+    /// somebody pushing at a portal, so no crossing may be started from it.
+    fn cursor_is_free(&self) -> bool {
+        true
+    }
     /// Swallow all local mouse/keyboard input and forward it to `out`; the cursor is parked at `park`.
     fn start_capture(
         &self,

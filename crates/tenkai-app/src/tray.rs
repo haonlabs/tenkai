@@ -159,6 +159,10 @@ pub fn refresh(state: &AppState) {
 /// The tray's Quit (and the updater) call this before asking the app to leave.
 pub fn request_quit() {
     REAL_QUIT.store(true, Ordering::SeqCst);
+    // A driven session may have blanked this computer's system cursors (the arrow the driver left); the
+    // process is about to go, so nothing would draw them again. Put the user's own cursors back.
+    #[cfg(target_os = "windows")]
+    tenkai_core::platform::emergency_restore();
 }
 
 /// The two ways AppKit can ask to terminate, neither of which should end a menu-bar app.

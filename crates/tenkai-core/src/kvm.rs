@@ -461,6 +461,39 @@ async fn read_clipboard(r: &mut (impl AsyncRead + Unpin), len: u32) -> io::Resul
 /// No crossing this soon after the last one, either way: the end of a push doesn't bounce straight back.
 pub const COOLDOWN: Duration = Duration::from_millis(250);
 
+/// Where the last driven session left this computer's cursor: the driver parks it just inside the edge it
+/// entered through, and a driver that leaves with Ctrl+Alt+Esc leaves it wherever it happened to be.
+static LEFT_AT: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
+
+/// A driven session ended with the cursor here (`(x, y)`). On this computer that spot is not a push: the
+/// tracker would otherwise read the leftover as its own mouse resting against the portal it mirrors to the
+/// driver, cross straight back there, and leave both sides fighting over input. `left_behind` clears it as
+/// soon as the cursor moves, i.e. when this computer's own mouse takes over again.
+pub fn mark_left(x: f64, y: f64) {
+    *LEFT_AT.lock().unwrap() = Some((x, y));
+}
+
+/// Still at the spot the last session left? Only the first movement (more than 2 px: DPI/rounding jitter
+/// must not count) makes the cursor the local mouse's again, but then it stays ours, even back at that spot.
+pub fn left_behind(x: f64, y: f64) -> bool {
+    let mut left = LEFT_AT.lock().unwrap();
+    match *left {
+        Some((lx, ly)) if (x - lx).abs() <= 2.0 && (y - ly).abs() <= 2.0 => true,
+        Some(_) => {
+            *left = None;
+            false
+        }
+        None => false,
+    }
+}
+
+/// May a portal at the cursor cross now? Only for a push this computer's own mouse made. The cursor lock
+/// stops it; a spot a driven session left behind is not a push until the local mouse moves; and a game that
+/// hides or confines the pointer (raw mouse input) must never cross on the position it pins at its edge.
+pub fn local_push(at_edge: bool, locked: bool, left_behind: bool, pointer_free: bool) -> bool {
+    at_edge && !locked && !left_behind && pointer_free
+}
+
 /// Receiver-side cursor: absolute position on `screens` (all of the receiver's monitors), entered through
 /// `edge` of their bounding box.
 pub struct Receiver {
@@ -1757,8 +1790,6 @@ async fn session(
                     Applied::Many(all) => all.into_iter().for_each(|i| sink.inject(i)),
                     Applied::Return(y) => {
                         sink.inject(rcv.off_edge());
-                        // the pointer goes home: the arrow it leaves at this edge should not
-                        crate::platform::hide_idle_cursor();
                         break hand_back(&mut s, sink, &seen, rcv.drag_out, y)
                             .await
                             .map(|()| None);
@@ -2002,6 +2033,39 @@ mod tests {
         assert!(hint("linux", "windows", "PC", true).contains("Windows Firewall"));
         assert!(hint("windows", "linux", "Box", false).contains("Tenkai is open on Box"));
         assert!(hint("windows", "linux", "Box", true).contains("same network"));
+    }
+
+    #[test]
+    fn a_session_leftover_or_a_games_pinned_cursor_never_crosses() {
+        // a driven session leaves the cursor just inside the edge it entered through
+        let (mut r, _) = Receiver::enter(vec![AREA], Edge::Right, 0.5);
+        let (x, y) = match r.off_edge() {
+            Injected::MoveTo { x, y } => (x, y),
+            other => panic!("not a move: {other:?}"),
+        };
+        assert_eq!((x, y), (8.0, 250.0));
+        mark_left(x, y);
+        assert!(left_behind(x, y), "the leftover spot is not a local push");
+        assert!(
+            left_behind(x + 1.0, y - 1.0),
+            "a pixel of jitter is still the leftover"
+        );
+        assert!(
+            !local_push(true, false, left_behind(x, y), true),
+            "a returning driver's arrow must not cross back on its own"
+        );
+        // the local mouse moved: the cursor is this user's again, even back where it was left
+        assert!(!left_behind(x + 40.0, y));
+        assert!(local_push(true, false, left_behind(x, y), true));
+        // a game hides the pointer or confines it to its window (raw mouse input): its pinned position at
+        // the edge is not a push either, even though the local mouse "moved" it there
+        assert!(
+            !local_push(true, false, false, false),
+            "raw game input must never cross"
+        );
+        // the existing gates still hold
+        assert!(!local_push(false, false, false, true), "not at the edge");
+        assert!(!local_push(true, true, false, true), "cursor lock is on");
     }
 
     #[test]

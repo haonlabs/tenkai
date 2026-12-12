@@ -12,7 +12,7 @@ use std::{
 };
 use tokio::sync::mpsc::UnboundedSender;
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
+    Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
     UI::{
         Accessibility::MOUSEKEYS,
@@ -29,12 +29,13 @@ use windows_sys::Win32::{
             VK_XBUTTON2,
         },
         WindowsAndMessaging::{
-            CallNextHookEx, CreateCursor, GetCursorPos, GetForegroundWindow, GetMessageW,
-            GetSystemMetrics, GetWindowLongPtrW, GetWindowThreadProcessId, PeekMessageW,
-            PostThreadMessageW, SetCursorPos, SetSystemCursor, SetTimer, SetWindowLongPtrW,
-            SetWindowsHookExW, SystemParametersInfoW, UnhookWindowsHookEx, GWL_EXSTYLE, HC_ACTION,
-            KBDLLHOOKSTRUCT, LLKHF_EXTENDED, MKF_AVAILABLE, MKF_MOUSEKEYSON, MSG, MSLLHOOKSTRUCT,
-            PM_NOREMOVE, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_MOUSEPRESENT,
+            CallNextHookEx, CreateCursor, GetClipCursor, GetCursorInfo, GetCursorPos,
+            GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
+            GetWindowThreadProcessId, PeekMessageW, PostThreadMessageW, SetCursorPos,
+            SetSystemCursor, SetTimer, SetWindowLongPtrW, SetWindowsHookExW, SystemParametersInfoW,
+            UnhookWindowsHookEx, CURSORINFO, CURSOR_SHOWING, CURSOR_SUPPRESSED, GWL_EXSTYLE,
+            HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, MKF_AVAILABLE, MKF_MOUSEKEYSON, MSG,
+            MSLLHOOKSTRUCT, PM_NOREMOVE, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_MOUSEPRESENT,
             SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SPIF_SENDCHANGE, SPI_GETMOUSEKEYS,
             SPI_SETCURSORS, SPI_SETMOUSEKEYS, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
             WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
@@ -238,6 +239,45 @@ impl SpatialPlatformEngine for WindowsEngine {
             y: p.y as f64,
             button_down,
         })
+    }
+
+    /// A game that draws its own pointer or confines it to its window reads the mouse raw: the cursor it
+    /// pins at the window's edge says nothing about somebody pushing at a portal, so no crossing starts.
+    /// A hidden (or touch-suppressed) cursor, or a clip rect smaller than the virtual desktop (a game
+    /// window, remote desktop, VM), is not this desktop's pointer.
+    fn cursor_is_free(&self) -> bool {
+        unsafe {
+            let mut info = CURSORINFO {
+                cbSize: size_of::<CURSORINFO>() as u32,
+                ..zeroed()
+            };
+            let hidden = GetCursorInfo(&mut info) == 0
+                || info.flags & (CURSOR_SHOWING | CURSOR_SUPPRESSED) != CURSOR_SHOWING
+                || info.hCursor.is_null();
+            if hidden {
+                return false;
+            }
+            let mut clip = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            if GetClipCursor(&mut clip) != 0 {
+                let (x, y) = (
+                    GetSystemMetrics(SM_XVIRTUALSCREEN),
+                    GetSystemMetrics(SM_YVIRTUALSCREEN),
+                );
+                let (w, h) = (
+                    GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                    GetSystemMetrics(SM_CYVIRTUALSCREEN),
+                );
+                if clip.left > x || clip.top > y || clip.right < x + w || clip.bottom < y + h {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     fn start_capture(
@@ -650,6 +690,11 @@ static IDLE_AT: Mutex<(i32, i32)> = Mutex::new((0, 0));
 
 /// Control left this computer (the way back): hide the cursor it leaves behind at the edge.
 pub fn hide_idle_cursor() {
+    // a native drag here means this user is dropping a file right now: the cursor is in use, and the drag
+    // thread restores the scheme when it ends anyway
+    if DRAG_THREAD.load(Ordering::SeqCst) != 0 {
+        return;
+    }
     if let Ok(mut at) = IDLE_AT.lock() {
         let mut p = POINT { x: 0, y: 0 };
         if unsafe { GetCursorPos(&mut p) } != 0 {
