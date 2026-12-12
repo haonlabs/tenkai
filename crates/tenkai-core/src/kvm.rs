@@ -185,6 +185,17 @@ pub enum Refusal {
 }
 
 impl Refusal {
+    /// The byte that goes on the wire. 0.9.x decodes only 1–4 and reports an unknown code as
+    /// "bad kvm frame", so `Paused` (newer than that wire) goes out as the closest refusal an old
+    /// driver already understands. Only the pause-specific wording is lost; the paused device's
+    /// own pill still says why it paused.
+    fn wire(self) -> u8 {
+        match self {
+            Self::Paused => Self::NoInput as u8,
+            _ => self as u8,
+        }
+    }
+
     pub fn text(self) -> &'static str {
         match self {
             Refusal::NotPaired => "the other device isn't paired with this one, pair them again",
@@ -299,7 +310,7 @@ impl Msg {
                 put(0, &[10]);
                 put(1, &len.to_le_bytes());
             }
-            Msg::Refuse(r) => put(0, &[11, r as u8]),
+            Msg::Refuse(r) => put(0, &[11, r.wire()]),
             Msg::Lock { on } => put(0, &[12, on as u8]),
             Msg::Drag { batch } => {
                 put(0, &[13]);
@@ -1906,6 +1917,26 @@ mod tests {
             None
         );
         assert_eq!(Msg::decode(&Msg::Text { len: MAX_TEXT + 1 }.encode()), None);
+    }
+
+    #[test]
+    fn a_pause_refusal_reaches_0_9_peers_as_no_input() {
+        // 0.9.x decodes refusal bytes 1–4 only; an unknown 5 aborts its read with
+        // "bad kvm frame" and the user sees that instead of a refusal. Send the closest known
+        // code, which keeps the driver home with a clean message.
+        let frame = Msg::Refuse(Refusal::Paused).encode();
+        assert_eq!(frame[0], 11);
+        assert_eq!(frame[1], Refusal::NoInput as u8);
+        assert_eq!(Msg::decode(&frame), Some(Msg::Refuse(Refusal::NoInput)));
+        // the other refusals keep their own byte
+        for refusal in [
+            Refusal::NotPaired,
+            Refusal::NoScreen,
+            Refusal::NoInput,
+            Refusal::Secure,
+        ] {
+            assert_eq!(Msg::Refuse(refusal).encode()[1], refusal as u8);
+        }
     }
 
     #[test]

@@ -202,7 +202,11 @@ pub fn kvm_strip(snap: &Snapshot, theme: &Theme) -> Option<Div> {
     let (mark, text, tone) = if snap.paused {
         (
             devices::self_mark(&snap.me.fingerprint, 26., theme),
-            "Paused · portals and input are off".to_string(),
+            if snap.pause_reason == Some(tenkai_core::PauseReason::Auto) {
+                "Paused for a full-screen game · Resume".to_string()
+            } else {
+                "Paused".to_string()
+            },
             theme.fg,
         )
     } else if let Some(kvm) = &snap.kvm {

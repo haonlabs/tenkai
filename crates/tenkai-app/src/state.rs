@@ -233,6 +233,8 @@ pub struct AppState {
     pub sound: bool,
     /// Tenkai is paused for any reason (manual switch, tray, or the full-screen-game watcher)
     pub paused: bool,
+    /// why it is paused, so the pill can say "for a full-screen game" instead of just "Paused"
+    pub pause_reason: Option<tenkai_core::PauseReason>,
     /// Pause automatically while a full-screen game runs (part 2 uses it)
     pub auto_pause_for_games: bool,
     /// the Remote panel's target and switches (S10)
@@ -279,6 +281,7 @@ impl AppState {
             look,
             sound,
             paused: tenkai_core::pause::paused(),
+            pause_reason: tenkai_core::pause::reason(),
             auto_pause_for_games,
             remote: RemotePanel::default(),
         }
@@ -316,7 +319,10 @@ impl AppState {
             }
             Event::Transfer(event) => self.transfer(event),
             Event::Update { done, total } => self.update = Some((done, total)),
-            Event::Pause { paused } => self.paused = paused,
+            Event::Pause { paused, reason } => {
+                self.paused = paused;
+                self.pause_reason = reason;
+            }
             Event::Outbox => {
                 self.sync();
                 self.open(Sheet::Outbox);
@@ -376,6 +382,7 @@ impl AppState {
         self.sound = s.settings.sound;
         self.auto_pause_for_games = s.settings.auto_pause_for_games;
         self.paused = tenkai_core::pause::paused();
+        self.pause_reason = tenkai_core::pause::reason();
         self.outbox = s.outbox.clone();
     }
 
@@ -695,10 +702,18 @@ mod tests {
     fn pause_events_update_the_switch() {
         let mut app = harness();
         assert!(!app.paused);
-        app.apply(Event::Pause { paused: true });
+        app.apply(Event::Pause {
+            paused: true,
+            reason: Some(tenkai_core::PauseReason::Auto),
+        });
         assert!(app.paused);
-        app.apply(Event::Pause { paused: false });
+        assert_eq!(app.pause_reason, Some(tenkai_core::PauseReason::Auto));
+        app.apply(Event::Pause {
+            paused: false,
+            reason: None,
+        });
         assert!(!app.paused);
+        assert_eq!(app.pause_reason, None);
     }
 
     #[test]

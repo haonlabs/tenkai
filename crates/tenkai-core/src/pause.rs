@@ -11,7 +11,7 @@
 use crate::{event::Event, kvm, platform, Core};
 use std::{
     sync::{
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         Arc,
     },
     time::{Duration, Instant},
@@ -36,6 +36,11 @@ impl PauseReason {
 /// One bit per active reason; both may be set at once.
 static REASONS: AtomicU8 = AtomicU8::new(0);
 
+/// Set by a manual Resume while a full-screen game is still up: the watcher must not put the Auto
+/// pause straight back. It is cleared by the first sample that sees no game, so the next game (or
+/// the same one after leaving) pauses normally.
+static AUTO_SUPPRESSED: AtomicBool = AtomicBool::new(false);
+
 /// Pause for `reason` (idempotent). Another reason's pause stays.
 pub fn pause(reason: PauseReason) {
     REASONS.fetch_or(reason.bit(), Ordering::SeqCst);
@@ -44,6 +49,13 @@ pub fn pause(reason: PauseReason) {
 /// Clear `reason`'s pause. Tenkai stays paused while any other reason is still active.
 pub fn resume(reason: PauseReason) {
     REASONS.fetch_and(!reason.bit(), Ordering::SeqCst);
+}
+
+/// The user's own Resume (header switch or tray): lifts every reason, including the game watcher's,
+/// and holds the watcher off until it sees the game leave.
+pub fn resume_manually() {
+    REASONS.store(0, Ordering::SeqCst);
+    AUTO_SUPPRESSED.store(true, Ordering::SeqCst);
 }
 
 /// Whether Tenkai is paused for any reason right now.
@@ -71,10 +83,14 @@ pub fn input_allowed() -> bool {
 impl Core {
     /// Pause or resume Tenkai for `reason`. Pausing ends any input session in either direction
     /// (the pointer comes home) and releases any overlay that was catching a drag. A manual pause
-    /// is saved in Settings, so a restart starts paused. Returns whether Tenkai is paused now.
+    /// is saved in Settings, so a restart starts paused. A manual resume lifts an Auto pause too
+    /// and keeps the game watcher off until it sees the game leave, so the switch does not flip
+    /// straight back. Returns whether Tenkai is paused now.
     pub fn set_paused(&self, on: bool, reason: PauseReason) -> bool {
         if on {
             pause(reason);
+        } else if reason == PauseReason::Manual {
+            resume_manually();
         } else {
             resume(reason);
         }
@@ -93,7 +109,11 @@ impl Core {
             }
         }
         let now = paused();
-        self.emit(Event::Pause { paused: now });
+        let why = crate::pause::reason();
+        self.emit(Event::Pause {
+            paused: now,
+            reason: why,
+        });
         self.host.refresh_tray();
         now
     }
@@ -105,7 +125,8 @@ impl Core {
 
     /// Watch for a full-screen game while `auto_pause_for_games` is on: pause Tenkai (`Auto`) about
     /// two seconds after one takes the screen, and resume when it is gone. A manual pause is never
-    /// cleared; turning the setting off lifts an Auto pause on the next sample.
+    /// cleared; turning the setting off lifts an Auto pause on the next sample. A manual resume
+    /// keeps this watcher off until it has seen the game leave, so it does not pause straight back.
     pub fn start_auto_pause(self: &Arc<Self>) {
         let core = self.clone();
         self.spawn(async move {
@@ -115,7 +136,14 @@ impl Core {
                 tick.tick().await;
                 let enabled = core.state.lock().unwrap().settings.auto_pause_for_games;
                 let game = enabled && platform::fullscreen_game_active();
-                if let Some(on) = watch.poll(enabled, game, Instant::now(), GAME_DEBOUNCE) {
+                if !game {
+                    // the game is gone: a manual resume no longer needs to hold the watcher off
+                    AUTO_SUPPRESSED.store(false, Ordering::SeqCst);
+                }
+                let suppressed = AUTO_SUPPRESSED.load(Ordering::SeqCst);
+                if let Some(on) =
+                    watch.poll(enabled, game, Instant::now(), GAME_DEBOUNCE, suppressed)
+                {
                     core.set_paused(on, PauseReason::Auto);
                 }
             }
@@ -143,8 +171,22 @@ struct GameWatch {
 
 impl GameWatch {
     /// One observation. Returns the auto-pause state to apply when it changed; turning the setting
-    /// off reports a resume at once.
-    fn poll(&mut self, enabled: bool, game: bool, now: Instant, hold: Duration) -> Option<bool> {
+    /// off reports a resume at once. `suppressed` (the user resumed by hand) ignores the game until
+    /// it is gone, without reporting anything: the resume already happened.
+    fn poll(
+        &mut self,
+        enabled: bool,
+        game: bool,
+        now: Instant,
+        hold: Duration,
+        suppressed: bool,
+    ) -> Option<bool> {
+        if suppressed {
+            self.game = false;
+            self.pending = None;
+            self.paused = false;
+            return None;
+        }
         if !enabled {
             self.game = false;
             self.pending = None;
@@ -186,6 +228,7 @@ mod tests {
     fn clean() -> std::sync::MutexGuard<'static, ()> {
         let guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         REASONS.store(0, Ordering::SeqCst);
+        AUTO_SUPPRESSED.store(false, Ordering::SeqCst);
         guard
     }
 
@@ -234,7 +277,11 @@ mod tests {
 
     /// Feed one observation through the watcher and apply its answer, as the real loop does.
     fn observe(watch: &mut GameWatch, enabled: bool, game: bool, at: Instant) {
-        if let Some(on) = watch.poll(enabled, game, at, GAME_DEBOUNCE) {
+        if !game {
+            AUTO_SUPPRESSED.store(false, Ordering::SeqCst);
+        }
+        let suppressed = AUTO_SUPPRESSED.load(Ordering::SeqCst);
+        if let Some(on) = watch.poll(enabled, game, at, GAME_DEBOUNCE, suppressed) {
             if on {
                 pause(PauseReason::Auto);
             } else {
@@ -306,6 +353,37 @@ mod tests {
         observe(&mut watch, true, false, t + second * 5);
         assert!(paused(), "the game ending does not lift the user's pause");
         assert_eq!(reason(), Some(PauseReason::Manual));
+    }
+
+    #[test]
+    fn a_manual_resume_clears_an_auto_pause_and_holds_until_the_game_leaves() {
+        let _g = clean();
+        let (t, second) = (Instant::now(), Duration::from_secs(1));
+        let mut watch = GameWatch::default();
+
+        observe(&mut watch, true, true, t);
+        observe(&mut watch, true, true, t + second * 2);
+        assert_eq!(reason(), Some(PauseReason::Auto));
+
+        // the header switch (or tray) while the game is still up
+        resume_manually();
+        assert!(!paused(), "a manual resume lifts the game's pause too");
+
+        // the watcher keeps seeing the game: it must not pause straight back
+        observe(&mut watch, true, true, t + second * 3);
+        observe(&mut watch, true, true, t + second * 6);
+        assert!(!paused(), "the game stays up but the user already resumed");
+
+        // the game leaves; the next one is allowed to pause again
+        observe(&mut watch, true, false, t + second * 7);
+        assert!(!paused());
+        observe(&mut watch, true, true, t + second * 8);
+        observe(&mut watch, true, true, t + second * 10);
+        assert_eq!(
+            reason(),
+            Some(PauseReason::Auto),
+            "a new game pauses normally after the suppression clears"
+        );
     }
 
     #[test]

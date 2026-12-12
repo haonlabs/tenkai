@@ -153,6 +153,27 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: artifacts
+      # Before anything is published: the updater .sig files must verify against the key the app
+      # pins in updater.rs, or every installed app rejects the release after download.
+      - name: Verify updater signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEY=$(sed -n 's/^const PUBLIC_KEY: &str = "\(.*\)";$/\1/p' crates/tenkai-app/src/updater.rs)
+          [[ -n "$KEY" ]] || { echo "No PUBLIC_KEY in updater.rs"; exit 1; }
+          printf '%s' "$KEY" | base64 --decode > updater.pub
+          grep -q '^untrusted comment:.*minisign public key' updater.pub \
+            || { echo "Decoded PUBLIC_KEY is not a minisign key"; exit 1; }
+          cargo install rsign2 --version 0.6.7 --locked
+          count=0
+          while IFS= read -r sig; do
+            file="${sig%.sig}"
+            [[ -s "$file" ]] || { echo "No updater artifact for $sig"; exit 1; }
+            echo "Verifying $file"
+            rsign verify "$file" -p updater.pub -x "$sig"
+            count=$((count + 1))
+          done < <(find artifacts -name '*.sig' | sort)
+          [[ "$count" -eq 2 ]] || { echo "Expected 2 updater signatures, found $count"; exit 1; }
       - name: Create draft, upload assets, publish
         shell: bash
         env:

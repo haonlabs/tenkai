@@ -119,6 +119,7 @@ pub struct Snapshot {
     pub kvm: Option<Kvm>,
     pub locked: bool,
     pub paused: bool,
+    pub pause_reason: Option<tenkai_core::PauseReason>,
     pub notices: Vec<String>,
 }
 
@@ -147,6 +148,7 @@ impl Snapshot {
             kvm: s.kvm.clone(),
             locked: s.locked,
             paused: s.paused,
+            pause_reason: s.pause_reason,
             notices: s.notices.clone(),
         }
     }

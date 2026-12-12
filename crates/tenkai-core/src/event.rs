@@ -66,5 +66,9 @@ pub enum Event {
     /// the code both screens show while pairing with `fingerprint` (React's `pair-code`)
     PairCode { fingerprint: String, code: String },
     /// Tenkai was paused or resumed (the header switch, the tray, or the game watcher)
-    Pause { paused: bool },
+    Pause {
+        paused: bool,
+        /// why, while paused: `Manual` (the switch) or `Auto` (a full-screen game)
+        reason: Option<crate::pause::PauseReason>,
+    },
 }

@@ -35,9 +35,67 @@ fn windows_fullscreen_game() -> bool {
     }
 }
 
+/// Browsers and video players go full screen (and report the user as busy) all the time. They are
+/// not games, so a full-screen browser video must not pause Tenkai.
+///
+/// ponytail: a short process-name list, not every player that exists; a new one needs a line here.
+/// Matching a name is cheap and wrong only for a game sharing one of these names.
+#[cfg(target_os = "windows")]
+const NOT_GAMES: &[&str] = &[
+    "chrome",
+    "msedge",
+    "firefox",
+    "brave",
+    "opera",
+    "vivaldi",
+    "chromium",
+    "vlc",
+    "mpv",
+    "wmplayer",
+    "video.ui", // Movies & TV
+    "mpc-hc",
+    "mpc-hc64",
+    "mpc-be",
+    "mpc-be64",
+    "potplayermini",
+    "potplayermini64",
+];
+
+/// The foreground window's executable name, lower-case and without `.exe`.
+#[cfg(target_os = "windows")]
+unsafe fn process_name(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<String> {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{
+            OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+        },
+        UI::WindowsAndMessaging::GetWindowThreadProcessId,
+    };
+
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    if pid == 0 {
+        return None;
+    }
+    let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+    if process.is_null() {
+        return None;
+    }
+    let mut path = [0u16; 260];
+    let mut len = path.len() as u32;
+    let ok = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len);
+    CloseHandle(process);
+    if ok == 0 {
+        return None;
+    }
+    let path = String::from_utf16_lossy(&path[..len as usize]);
+    let exe = path.rsplit(['\\', '/']).next()?;
+    Some(exe.strip_suffix(".exe").unwrap_or(exe).to_ascii_lowercase())
+}
+
 /// Borderless full-screen games often only report QUNS_BUSY (the user is "busy", not in an
 /// exclusive D3D surface): count that only when the foreground window covers its whole monitor and
-/// is not the desktop or the shell.
+/// is not the desktop, the shell, a browser or a video player.
 #[cfg(target_os = "windows")]
 unsafe fn foreground_covers_monitor() -> bool {
     use std::mem::{size_of, zeroed};
@@ -73,6 +131,9 @@ unsafe fn foreground_covers_monitor() -> bool {
     ) {
         return false;
     }
+    if process_name(hwnd).is_some_and(|name| NOT_GAMES.contains(&name.as_str())) {
+        return false;
+    }
 
     let mut window: RECT = zeroed();
     if GetWindowRect(hwnd, &mut window) == 0 {
@@ -106,44 +167,10 @@ fn macos_game_in_front() -> bool {
     let Some(app) = NSWorkspace::sharedWorkspace().frontmostApplication() else {
         return false;
     };
-    let Some(bundle_id) = app.bundleIdentifier() else {
-        return false;
-    };
-    let bundle_id = bundle_id.to_string();
-
-    // Full-screen video is the one thing that looks exactly like a game and must not pause Tenkai.
-    // ponytail: a fixed list, not every player that exists; the category check below does not
-    // cover them because video players are not categorised as games.
-    if is_ignored_bundle(&bundle_id) {
-        return false;
-    }
-    if is_game_category(&app) {
-        return true;
-    }
-    window_covers_display(app.processIdentifier())
-
-    // ponytail: the fallback is a size heuristic, not a system full-screen signal. It misses a
-    // borderless game whose window does not exactly fill a display, and it treats any other app
-    // that happens to fill a display (a slideshow, a kiosk) as a game. The precise half is the
-    // LSApplicationCategoryType check; the fallback covers games that ship without a category.
-    // Upgrade: ScreenCaptureKit or the GameController framework if this ever misfires.
-}
-
-#[cfg(target_os = "macos")]
-fn is_ignored_bundle(bundle_id: &str) -> bool {
-    matches!(
-        bundle_id,
-        // Tenkai and Finder are never games.
-        "id.haonlabs.tenkai"
-            | "com.apple.finder"
-            // QuickTime, TV, Music and the common third-party players.
-            | "com.apple.QuickTimePlayerX"
-            | "com.apple.TV"
-            | "com.apple.Music"
-            | "org.videolan.vlc"
-            | "com.colliderli.iina"
-            | "io.mpv"
-    )
+    // A window filling the screen is not a game: a browser or IDE in native full screen, a
+    // slideshow and a kiosk all look the same to a size check, and pausing Tenkai for them was
+    // worse than missing a game that ships without a category. Only the category counts.
+    is_game_category(&app)
 }
 
 /// `LSApplicationCategoryType` from the frontmost app's Info.plist: the games category or one of
@@ -165,100 +192,33 @@ fn is_game_category(app: &objc2_app_kit::NSRunningApplication) -> bool {
     let Some(category) = value.downcast_ref::<NSString>() else {
         return false;
     };
-    let category = category.to_string();
+    category_is_game(&category.to_string())
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn category_is_game(category: &str) -> bool {
     category == "public.app-category.games" || category.ends_with("-games")
 }
 
-/// The frontmost app owns a normal window that fills one of the displays.
-#[cfg(target_os = "macos")]
-fn window_covers_display(pid: i32) -> bool {
-    use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFString, CFType};
-    use objc2_core_graphics::{
-        kCGNullWindowID, kCGWindowBounds, kCGWindowLayer, kCGWindowOwnerPID,
-        CGWindowListCopyWindowInfo, CGWindowListOption,
-    };
+#[cfg(test)]
+mod tests {
+    use super::category_is_game;
 
-    let displays = active_displays();
-    if displays.is_empty() {
-        return false;
-    }
-    let Some(windows) = CGWindowListCopyWindowInfo(
-        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
-        kCGNullWindowID,
-    ) else {
-        return false;
-    };
-    // SAFETY: every element of this array is a Core Foundation object, which CFType represents.
-    let windows: &CFArray<CFType> = unsafe { windows.cast_unchecked() };
-    for window in windows.iter() {
-        let Ok(info) = window.downcast::<CFDictionary>() else {
-            continue;
-        };
-        // SAFETY: window-info dictionaries have Core Foundation string keys and Core Foundation
-        // objects as values.
-        let info: &CFDictionary<CFString, CFType> = unsafe { info.cast_unchecked() };
-        // SAFETY: the list is an immutable snapshot; the borrows stay inside this iteration.
-        let number = |key: &CFString| unsafe {
-            info.get_unchecked(key)
-                .and_then(|value| value.downcast_ref::<CFNumber>())
-        };
-        let owner = number(unsafe { kCGWindowOwnerPID }).and_then(|n| n.as_i32());
-        if owner != Some(pid) {
-            continue;
-        }
-        // 0 is the normal-window layer: the menu bar, Dock and our overlays live above it.
-        let layer = number(unsafe { kCGWindowLayer }).and_then(|n| n.as_i32());
-        if layer != Some(0) {
-            continue;
-        }
-        // SAFETY: as above; the bounds dictionary is part of the same snapshot.
-        let bounds = unsafe { info.get_unchecked(kCGWindowBounds) };
-        let Some(bounds) = bounds.and_then(|b| b.downcast_ref::<CFDictionary>()) else {
-            continue;
-        };
-        // SAFETY: window bounds are a dictionary of number values.
-        let bounds: &CFDictionary<CFString, CFNumber> = unsafe { bounds.cast_unchecked() };
-        let get = |key: &str| {
-            let key = CFString::from_str(key);
-            // SAFETY: as above.
-            unsafe { bounds.get_unchecked(&key) }.and_then(|n| n.as_f64())
-        };
-        let (Some(x), Some(y), Some(w), Some(h)) =
-            (get("X"), get("Y"), get("Width"), get("Height"))
-        else {
-            continue;
-        };
-        if displays.iter().any(|d| fills(x, y, w, h, d)) {
-            return true;
+    #[test]
+    fn only_the_games_category_counts() {
+        assert!(category_is_game("public.app-category.games"));
+        assert!(category_is_game("public.app-category.puzzle-games"));
+        // A browser, IDE or player in native full screen has a category like any app, and none of
+        // these is a game even though the old size fallback treated the window as one.
+        for category in [
+            "public.app-category.developer-tools",
+            "public.app-category.productivity",
+            "public.app-category.utilities",
+            "public.app-category.video",
+            "public.app-category.entertainment",
+            "",
+        ] {
+            assert!(!category_is_game(category), "{category}");
         }
     }
-    false
-}
-
-/// A window covering `display` (a couple of points of border is normal).
-#[cfg(target_os = "macos")]
-fn fills(x: f64, y: f64, w: f64, h: f64, display: &objc2_core_foundation::CGRect) -> bool {
-    x <= display.origin.x + 2.0
-        && y <= display.origin.y + 2.0
-        && x + w >= display.origin.x + display.size.width - 2.0
-        && y + h >= display.origin.y + display.size.height - 2.0
-}
-
-/// The bounds of every active display, in the same top-left global space as `kCGWindowBounds`.
-#[cfg(target_os = "macos")]
-fn active_displays() -> Vec<objc2_core_foundation::CGRect> {
-    use objc2_core_graphics::{
-        CGDirectDisplayID, CGDisplayBounds, CGError, CGGetActiveDisplayList,
-    };
-
-    let mut ids = [CGDirectDisplayID::default(); 16];
-    let mut count = 0u32;
-    let r = unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
-    if r != CGError::Success {
-        return Vec::new();
-    }
-    ids[..count.min(ids.len() as u32) as usize]
-        .iter()
-        .map(|id| CGDisplayBounds(*id))
-        .collect()
 }
