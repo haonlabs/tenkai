@@ -556,15 +556,76 @@ static INJECTION: Mutex<Injection> = Mutex::new(Injection {
 
 pub struct MacEngine;
 
-/// About → Allow: the system prompt (adds Tenkai to the list), then the Accessibility pane itself; after an update
-/// the ad-hoc signature changes and the old entry stops counting, so the pane is where it gets switched on again.
-pub fn allow_input() -> Result<(), String> {
+/// Does macOS let this process move the pointer and type? Tenkai captures with an active session
+/// event tap and injects with CGEventPost: both are covered by Accessibility. It creates no
+/// listen-only tap, so it never needs (or appears under) Input Monitoring. The microphone is a
+/// separate, optional permission, asked for only when the user shares this Mac's microphone.
+pub fn input_access_granted() -> bool {
+    unsafe { AXIsProcessTrusted() }
+}
+
+/// The system prompt. When Tenkai is not in the list yet, macOS adds it (off) and shows the
+/// "open System Settings" prompt; it never turns the switch on by itself.
+pub fn ask_input_access() {
     ask_accessibility();
+}
+
+/// Opens System Settings → Privacy & Security → Accessibility, where the switch is.
+pub fn open_input_access_settings() -> Result<(), String> {
     std::process::Command::new("open")
         .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
         .status()
         .map(drop)
         .map_err(|e| format!("Couldn't open System Settings: {e}"))
+}
+
+/// About / the access card: prompt (re-adds Tenkai to the list), then the pane itself.
+pub fn allow_input() -> Result<(), String> {
+    ask_accessibility();
+    open_input_access_settings()
+}
+
+/// Removes Tenkai's Accessibility entry from the user's TCC database. After an update the ad-hoc
+/// signature no longer matches the old entry: the switch still shows on, but the grant belongs to
+/// the previous binary. `tccutil` needs no admin rights for the user's own entries.
+pub fn reset_input_access() -> Result<(), String> {
+    let status = std::process::Command::new("/usr/bin/tccutil")
+        .args(["reset", "Accessibility", "id.haonlabs.tenkai"])
+        .status()
+        .map_err(|e| format!("Couldn't run tccutil: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("tccutil reset Accessibility failed ({status})"))
+    }
+}
+
+/// True when this process runs from a real `.app` bundle. A `cargo run` binary has no bundle
+/// identifier: it is a developer build, not an update of an installed Tenkai, so it must not
+/// delete the installed app's (possibly working) Accessibility entry.
+pub fn app_is_bundled() -> bool {
+    use objc2_foundation::NSBundle;
+    NSBundle::mainBundle().bundleIdentifier().is_some()
+}
+
+/// The running app's version plus build (`CFBundleShortVersionString` and `CFBundleVersion`), so a
+/// new binary is recognisable even when the marketing version did not change. Falls back to the
+/// crate version when the binary is not inside a bundle (a `cargo run` during development).
+pub fn app_version_identity() -> String {
+    use objc2_foundation::{NSBundle, NSString};
+
+    let bundle = NSBundle::mainBundle();
+    let value = |key: &str| {
+        bundle
+            .objectForInfoDictionaryKey(&NSString::from_str(key))
+            .and_then(|v| v.downcast_ref::<NSString>().map(|s| s.to_string()))
+    };
+    let version =
+        value("CFBundleShortVersionString").unwrap_or_else(|| env!("CARGO_PKG_VERSION").into());
+    match value("CFBundleVersion") {
+        Some(build) => format!("{version} ({build})"),
+        None => version,
+    }
 }
 
 impl SpatialPlatformEngine for MacEngine {
@@ -677,8 +738,9 @@ impl SpatialPlatformEngine for MacEngine {
             Ok(())
         } else {
             *CAPTURE.lock().unwrap() = None;
-            // ad-hoc signing: an updated Tenkai no longer matches its old Accessibility entry, though the switch still shows on
-            Err("Tenkai can't take the mouse and keyboard: allow it in Privacy → Accessibility (after an update, remove Tenkai there and add it again)".into())
+            // ad-hoc signing: an updated Tenkai's old Accessibility entry no longer counts; launch
+            // clears it, and the card tells the user to switch it on again
+            Err("Tenkai can't take the mouse and keyboard: allow it in Privacy → Accessibility, then try again".into())
         }
     }
 

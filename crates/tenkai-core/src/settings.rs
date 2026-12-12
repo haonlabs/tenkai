@@ -149,6 +149,9 @@ pub struct Settings {
     pub sound: bool,
     /// The Tauri WebViews' leftover folders were removed (0.10.0 switch-over); runs once.
     pub webview_cleanup_done: bool,
+    /// Version + build (`CFBundleVersion`) of the last launch that dealt with the macOS
+    /// Accessibility grant. A new identity with access not working means the entry is stale.
+    pub permission_version: Option<String>,
     #[serde(skip)]
     path: PathBuf,
 }
@@ -169,6 +172,7 @@ impl Default for Settings {
             look: Look::default(),
             sound: true,
             webview_cleanup_done: false,
+            permission_version: None,
             path: PathBuf::new(),
         }
     }
@@ -210,6 +214,14 @@ impl Settings {
 
     pub fn is_paired(&self, fingerprint: &str) -> bool {
         self.paired.iter().any(|p| p.fingerprint == fingerprint)
+    }
+
+    /// This launch should clear Tenkai's old macOS Accessibility entry: the binary changed since
+    /// the last launch and access is not working (after an update the entry belongs to the
+    /// previous ad-hoc signature, though the switch still shows on). Never while access works, and
+    /// only once per version: the caller records `permission_version` after resetting.
+    pub fn stale_permission_after_update(&self, version: &str, trusted: bool) -> bool {
+        !trusted && self.permission_version.as_deref() != Some(version)
     }
 
     pub fn pair(&mut self, device: PairedDevice) {
@@ -528,6 +540,20 @@ mod tests {
         std::fs::write(dir.join("settings.json"), b"{broken").unwrap();
         assert!(Settings::load(&dir).paired.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stale_accessibility_entry_is_reset_once_after_an_update() {
+        let mut s = Settings::default();
+        // first run of this build with access missing: the entry may belong to the previous one
+        assert!(s.stale_permission_after_update("0.10.3 (42)", false));
+        // the caller records the version after trying; relaunching the same build must not reset again
+        s.permission_version = Some("0.10.3 (42)".into());
+        assert!(!s.stale_permission_after_update("0.10.3 (42)", false));
+        // a new build while access still fails: one more reset
+        assert!(s.stale_permission_after_update("0.10.4 (43)", false));
+        // never touch a working grant, even when the binary changed
+        assert!(!s.stale_permission_after_update("0.10.4 (43)", true));
     }
 
     #[test]
