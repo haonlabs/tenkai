@@ -486,6 +486,16 @@ impl Portal {
     /// `(normalized_y, proximity)` when the cursor is within reach of the segment.
     pub fn sample(&self, x: f64, y: f64) -> Option<(f32, f32)> {
         let m = self.monitor;
+        // a saved or resized portal can end up empty or non-finite; it is then simply not there
+        // rather than a divide by zero or a NaN position
+        if !(self.start.is_finite() && self.end.is_finite() && self.end > self.start) {
+            return None;
+        }
+        let reach = if self.reach.is_finite() && self.reach > 0.0 {
+            self.reach
+        } else {
+            1.0
+        };
         let (along, dist) = match self.edge {
             Edge::Left => ((y - m.y) / m.h, x - m.x),
             Edge::Right => ((y - m.y) / m.h, m.x + m.w - 1.0 - x),
@@ -494,18 +504,34 @@ impl Portal {
         };
         // a Retina Mac's cursor stops at a fraction of a point short of the width: ×2 that is up to a pixel past
         // the last one, which still is the edge
-        if dist < -1.0 || dist > self.reach || along < self.start || along > self.end {
+        if dist < -1.0 || dist > reach || along < self.start || along > self.end {
             return None;
         }
         let dist = dist.max(0.0);
         let ny = (along - self.start) / (self.end - self.start);
-        Some((ny as f32, (1.0 - dist / self.reach) as f32))
+        Some((ny as f32, (1.0 - dist / reach) as f32))
     }
 
     /// Area the overlay window occupies (the band sampled by `sample`).
     pub fn hit_box(&self) -> Rect {
         let m = self.monitor;
-        let r = self.reach.ceil() + 1.0;
+        let r = if self.reach.is_finite() {
+            (self.reach.ceil() + 1.0).max(1.0)
+        } else {
+            1.0
+        };
+        // clamp a stale/corrupt segment to the edge instead of handing out a negative window size
+        let start = if self.start.is_finite() {
+            self.start.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let end = if self.end.is_finite() {
+            self.end.clamp(0.0, 1.0)
+        } else {
+            start
+        };
+        let span = (end - start).max(0.0);
         match self.edge {
             Edge::Left | Edge::Right => Rect {
                 x: if self.edge == Edge::Left {
@@ -513,18 +539,18 @@ impl Portal {
                 } else {
                     m.x + m.w - r
                 },
-                y: m.y + self.start * m.h,
+                y: m.y + start * m.h,
                 w: r,
-                h: (self.end - self.start) * m.h,
+                h: span * m.h,
             },
             Edge::Top | Edge::Bottom => Rect {
-                x: m.x + self.start * m.w,
+                x: m.x + start * m.w,
                 y: if self.edge == Edge::Top {
                     m.y
                 } else {
                     m.y + m.h - r
                 },
-                w: (self.end - self.start) * m.w,
+                w: span * m.w,
                 h: r,
             },
         }
@@ -683,8 +709,13 @@ pub fn off_corners(p: &mut Portal) -> bool {
     if p.start >= lo - 1e-9 && p.end <= hi + 1e-9 {
         return false;
     }
-    let l = (p.end - p.start).min(hi - lo);
-    p.start = p.start.max(lo).min(hi - l); // not clamp: hi - l can round a hair below lo
+    // an edge shorter than both keep-outs has no legal stretch: leave it be rather than flip the
+    // segment inside out into a negative length
+    if hi <= lo {
+        return false;
+    }
+    let l = (p.end - p.start).min(hi - lo).max(0.0);
+    p.start = p.start.max(lo).min((hi - l).max(lo)); // not clamp: hi - l can round below lo
     p.end = p.start + l;
     true
 }
@@ -837,6 +868,47 @@ mod tests {
         assert_eq!((b.x, b.y, b.w, b.h), (4480.0 - 101.0, 360.0, 101.0, 720.0));
         let (cx, cy) = (b.x + 1.0, b.y + 1.0); // inner corner of the band samples
         assert!(P.sample(cx + 1.0, cy).is_some());
+    }
+
+    #[test]
+    fn a_degenerate_portal_is_ignored_not_a_crash() {
+        // a saved portal can be empty or hold non-finite values (a resized edge, a bad settings
+        // file); sampling must not divide by zero and the hit box must not go negative
+        for (start, end) in [
+            (0.7, 0.7),
+            (0.8, 0.2),
+            (f64::NAN, 0.5),
+            (0.2, f64::INFINITY),
+        ] {
+            let p = Portal { start, end, ..P };
+            assert_eq!(p.sample(4479.0, 720.0), None, "{start}..{end}");
+            let b = p.hit_box();
+            assert!(b.h >= 0.0 && b.w >= 1.0, "{b:?} for {start}..{end}");
+        }
+        let wide = Portal {
+            start: -4.0,
+            end: 9.0,
+            ..P
+        };
+        let b = wide.hit_box();
+        assert_eq!((b.y, b.h), (0.0, 1440.0), "clamped to the edge");
+    }
+
+    #[test]
+    fn a_full_edge_segment_covers_the_whole_free_stretch() {
+        let screens = [Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1920.0,
+            h: 1080.0,
+        }];
+        let p = fit(&screens, Edge::Right, &[]).expect("a free edge");
+        let c = CORNER / 1080.0;
+        assert_eq!(p.start, c);
+        assert!((p.end - (1.0 - c)).abs() < 1e-12);
+        let b = p.hit_box();
+        assert!((b.h - p.end * 1080.0 + p.start * 1080.0).abs() < 1e-9);
+        assert!(p.sample(1919.0, 0.0).is_none(), "corners stay free");
     }
 
     #[test]

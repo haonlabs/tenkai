@@ -56,6 +56,30 @@ fn others(portals: &HashMap<String, Portal>, fingerprint: &str) -> Vec<Portal> {
         .collect()
 }
 
+/// The free stretch of `edge` nearest `centre` a portal can use: not under another portal, not
+/// against a neighbouring screen, and past the 150 px corner keep-outs.
+fn free_span(
+    screens: &[Rect],
+    monitor: Rect,
+    edge: Edge,
+    taken: &[Portal],
+    centre: f64,
+) -> Option<(f64, f64)> {
+    let distance = |(a, b): (f64, f64)| {
+        if centre < a {
+            a - centre
+        } else if centre > b {
+            centre - b
+        } else {
+            0.0
+        }
+    };
+    platform::free_spans(screens, monitor, edge, taken)
+        .into_iter()
+        .filter(|(a, b)| b - a >= MIN_LENGTH)
+        .min_by(|x, y| distance(*x).total_cmp(&distance(*y)))
+}
+
 /// A `length`-long segment as near `centre` as the free stretch of `edge` allows.
 /// Mirrors the React screen's `slot`; the free-stretch maths itself comes from Core.
 fn slot(
@@ -66,27 +90,12 @@ fn slot(
     centre: f64,
     length: f64,
 ) -> Option<Portal> {
-    let spans: Vec<(f64, f64)> = platform::free_spans(screens, monitor, edge, taken)
-        .into_iter()
-        .filter(|(a, b)| b - a >= MIN_LENGTH)
-        .collect();
-    let distance = |(a, b): (f64, f64)| {
-        if centre < a {
-            a - centre
-        } else if centre > b {
-            centre - b
-        } else {
-            0.0
-        }
-    };
-    let (a, b) = *spans
-        .iter()
-        .min_by(|x, y| distance(**x).total_cmp(&distance(**y)))?;
-    let len = length.min(b - a);
-    if len < MIN_LENGTH {
-        return None;
-    }
-    let start = (centre - len / 2.0).clamp(a, b - len);
+    let (a, b) = free_span(screens, monitor, edge, taken, centre)?;
+    let len = length.max(MIN_LENGTH).min(b - a);
+    // `b - len` can round a hair below `a` when len is the whole span; `clamp` would then panic,
+    // which is how a full-size drag crashed Tenkai on 1080p/1440p/4K Windows screens.
+    let last = (b - len).max(a);
+    let start = (centre - len / 2.0).max(a).min(last);
     Some(Portal {
         edge,
         monitor,
@@ -94,6 +103,35 @@ fn slot(
         end: start + len,
         reach: 120.0,
     })
+}
+
+/// The size slider's range for a portal: the smallest portal `MIN_LENGTH` and the whole free
+/// stretch nearest it. Normalising to the free stretch (rather than the whole edge) is what lets
+/// the handle reach the end and stay under the pointer once the portal is full.
+fn size_range(screens: &[Rect], portal: Portal, taken: &[Portal]) -> (f64, f64) {
+    let current = (portal.end - portal.start).max(MIN_LENGTH);
+    let centre = (portal.start + portal.end) / 2.0;
+    let max = free_span(screens, portal.monitor, portal.edge, taken, centre)
+        .map_or(current, |(a, b)| b - a)
+        .max(current);
+    (MIN_LENGTH, max)
+}
+
+/// Slider position (`0..1`) for `length` in `(min, max)`.
+fn size_value(length: f64, (min, max): (f64, f64)) -> f32 {
+    if max <= min + 1e-9 {
+        return 1.0;
+    }
+    ((length - min) / (max - min)).clamp(0.0, 1.0) as f32
+}
+
+/// A slider position (`0..1`) back to a portal length. `1.0` snaps to the whole free stretch.
+fn size_length(value: f32, (min, max): (f64, f64)) -> f64 {
+    let value = f64::from(value.clamp(0.0, 1.0));
+    if value >= 0.98 {
+        return max;
+    }
+    min + value * (max - min)
 }
 
 #[derive(Clone, Copy)]
@@ -504,50 +542,42 @@ pub fn placement(
 
     if let Some(portal) = portal {
         let length = portal.end - portal.start;
+        let taken = others(&portals, fingerprint);
+        let range = size_range(&screens, portal, &taken);
+        let value = size_value(length, range);
         let entity = state.clone();
         let screens = screens.clone();
         let fingerprint = fingerprint.to_string();
-        let size = Slider::new(
-            ("placement-size", 0usize),
-            "",
-            ((length - MIN_LENGTH) / (1.0 - MIN_LENGTH)) as f32,
-        )
-        .value_text("")
-        .on_change(move |value, _window, cx| {
-            let portals = portals_now(&entity, cx);
-            let Some(portal) = portals.get(&fingerprint).copied() else {
-                return;
-            };
-            let length = MIN_LENGTH + f64::from(value) * (1.0 - MIN_LENGTH);
-            let taken = others(&portals, &fingerprint);
-            if let Some(to) = slot(
-                &screens,
-                portal.monitor,
-                portal.edge,
-                &taken,
-                (portal.start + portal.end) / 2.0,
-                length,
-            ) {
-                run_portal(&entity, fingerprint.clone(), Some(to), false, cx);
-            }
-        })
-        .render(&theme);
+        // the end of the slider is the whole free stretch, not the whole edge: at 100% the portal
+        // fills it corner to corner and the handle sits under the pointer instead of jumping back
+        let shown = if value >= 0.98 {
+            "Full".to_string()
+        } else {
+            format!("{:.0}%", length * 100.0)
+        };
+        let size = Slider::new(("placement-size", 0usize), "Size", value)
+            .value_text(shown)
+            .on_change(move |value, _window, cx| {
+                let portals = portals_now(&entity, cx);
+                let Some(portal) = portals.get(&fingerprint).copied() else {
+                    return;
+                };
+                let taken = others(&portals, &fingerprint);
+                let length = size_length(value, size_range(&screens, portal, &taken));
+                if let Some(to) = slot(
+                    &screens,
+                    portal.monitor,
+                    portal.edge,
+                    &taken,
+                    (portal.start + portal.end) / 2.0,
+                    length,
+                ) {
+                    run_portal(&entity, fingerprint.clone(), Some(to), false, cx);
+                }
+            })
+            .render(&theme);
 
-        column = column.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(12.))
-                        .text_color(theme.muted)
-                        .child("Size"),
-                )
-                .child(div().flex_1().min_w_0().child(size)),
-        );
+        column = column.child(size);
     }
 
     column.into_any_element()
@@ -590,11 +620,73 @@ fn edge_pill(
 
 #[cfg(test)]
 mod tests {
-    use super::slot;
-    use tenkai_core::platform::{self, Edge, Rect};
+    use super::{size_length, size_range, size_value, slot};
+    use tenkai_core::platform::{self, Edge, Portal, Rect};
 
     fn screen(x: f64, y: f64, w: f64, h: f64) -> Rect {
         Rect { x, y, w, h }
+    }
+
+    fn portal(start: f64, end: f64) -> Portal {
+        Portal {
+            edge: Edge::Right,
+            monitor: screen(0.0, 0.0, 1920.0, 1080.0),
+            start,
+            end,
+            reach: 120.0,
+        }
+    }
+
+    #[test]
+    fn dragging_to_full_fills_a_1080p_edge_without_panicking() {
+        let screens = [screen(0.0, 0.0, 1920.0, 1080.0)];
+        let full =
+            slot(&screens, screens[0], Edge::Right, &[], 0.5, 1.0).expect("a free right edge");
+        let c = 150.0 / 1080.0;
+        assert!((full.start - c).abs() < 1e-12);
+        assert!((full.end - (1.0 - c)).abs() < 1e-12);
+
+        // the slider's whole range is the free stretch, so 1.0 is exactly full even though the
+        // old mapping stored a fraction of the whole edge
+        let range = size_range(&screens, full, &[]);
+        assert!((size_value(full.end - full.start, range) - 1.0).abs() < 1e-6);
+        assert!((size_length(1.0, range) - (full.end - full.start)).abs() < 1e-12);
+        assert_eq!(
+            size_length(0.99, range),
+            range.1,
+            "close to the end snaps full"
+        );
+        assert!(size_length(0.9, range) < range.1);
+    }
+
+    #[test]
+    fn a_short_portal_maps_to_the_start_of_the_slider() {
+        let screens = [screen(0.0, 0.0, 1920.0, 1080.0)];
+        let p = portal(0.4, 0.45);
+        let range = size_range(&screens, p, &[]);
+        assert_eq!(size_value(0.05, range), 0.0);
+        assert_eq!(size_length(0.0, range), 0.05);
+        let half = size_value(0.5, range);
+        assert!((size_length(half, range) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_full_portal_never_overlaps_another() {
+        let screens = [screen(0.0, 0.0, 1920.0, 1080.0)];
+        let other = portal(0.2, 0.4);
+        let range = size_range(&screens, portal(0.5, 0.6), &[other]);
+        let p = slot(
+            &screens,
+            screens[0],
+            Edge::Right,
+            &[other],
+            0.55,
+            size_length(1.0, range),
+        )
+        .expect("the rest of the edge is free");
+        assert!(p.start >= 0.4 - 1e-9 || p.end <= 0.2 + 1e-9);
+        assert!(p.start >= 150.0 / 1080.0 - 1e-9);
+        assert!(p.end <= 1.0 - 150.0 / 1080.0 + 1e-9);
     }
 
     #[test]
