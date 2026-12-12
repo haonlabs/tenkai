@@ -3,6 +3,24 @@
 What changed in each released version of Tenkai, newest first. The release workflow reads the version
 headings, so keep their format.
 
+## 0.10.3 — Pairing works again, and text fits
+
+- **Pairing, remote control, Send files, Add by IP and Wake work again.** In 0.10.0–0.10.2 these
+  actions ran on the interface's own thread instead of the app's network runtime, so they failed as
+  soon as you used them. They now run where the network lives, as the connection check already did.
+- **A failed pairing now says why, in plain words**: for example "The computer did not answer" or
+  "The code did not match", with a hint about the firewall or local network when that is the likely
+  cause. The technical cause is written to the support log.
+- **Re-pairing a reinstalled computer replaces its old entry** instead of leaving a duplicate. This
+  happens only after you accept the pairing, and only when the new computer has the same name and
+  hardware address; a different computer at that address is never dropped.
+- **Wake-on-LAN works for 0.10.x computers again.** The app announces its hardware address again,
+  and placeholder addresses that some adapters report (like `02:00:00:00:00:00`) are ignored, so
+  Wake never targets a computer that does not exist.
+- **Text no longer overflows the screen.** Long computer names, Windows fonts and small windows now
+  wrap or shorten text instead of painting over buttons and cards, on every tab, sheet, dialog and
+  overlay.
+
 ## 0.10.2 — Windows in-app updates finish
 
 - **Windows: updates no longer stop at "Failed to kill Tenkai".** The installer's

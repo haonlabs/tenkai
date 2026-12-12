@@ -5715,7 +5715,7 @@ dependencies = [
 
 [[package]]
 name = "tenkai-app"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "alacritty_terminal",
  "auto-launch",
@@ -5755,7 +5755,7 @@ dependencies = [
 
 [[package]]
 name = "tenkai-core"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "arboard",
  "base64 0.23.1",
