@@ -23,14 +23,14 @@ use tenkai_core::{
         transfer,
     },
     platform::Edge,
-    settings::{Look, Motion},
+    settings::{Look, LookColor, Motion},
 };
 
-use tenkai_app::{fonts, theme::Theme, ui::Section};
+use tenkai_app::{fonts, theme, theme::Theme, ui::Slider};
 
-use super::Shell;
+use super::{rgba_from_hex, Shell};
 use crate::{
-    state::{AppState, Tab, TransferState},
+    state::{AppState, TransferState},
     windows::overlay::{PILL_DEPTH, PILL_REACH},
 };
 
@@ -43,94 +43,166 @@ const XFER_FADE: f32 = 900.0;
 const PILL_W: f32 = 248.0;
 const PILL_APPROX_H: f32 = 54.0;
 
-/// The Portal page in the main window: the doorway list and the glow's settings in one place.
+/// The Edge light card on the Feel tab: the real glow's colour, strength and movement.
 pub fn render(state: &Entity<AppState>, theme: &Theme, cx: &Context<Shell>) -> AnyElement {
-    let s = state.read(cx);
-    let mut list = div().flex().flex_col().gap_2();
+    let look = state.read(cx).look;
 
-    let mut portals: Vec<(&String, tenkai_core::platform::Portal)> =
-        s.device.portals.iter().map(|(fp, p)| (fp, *p)).collect();
-    portals.sort_by(|a, b| a.0.cmp(b.0));
-    if portals.is_empty() {
-        list = list.child(div().text_size(px(13.)).text_color(theme.muted).child(
-            "No doorway yet. Pair a device, then drag it to an edge of this computer's screen in Calibrate.",
+    let mut swatches = div().flex().flex_row().items_center().gap_2();
+    for color in LookColor::ALL {
+        let entity = state.clone();
+        let active = color == look.color;
+        swatches = swatches.child(
+            div()
+                .id(ElementId::Name(format!("accent-{color:?}").into()))
+                .role(Role::Button)
+                .aria_label(format!("{color:?} accent"))
+                .relative()
+                .size(px(28.))
+                .rounded_full()
+                .bg(rgba_from_hex(color.hex()))
+                .cursor_pointer()
+                .hover(|style| style.opacity(0.88))
+                .when(active, |dot| {
+                    dot.child(
+                        div()
+                            .absolute()
+                            .top(px(-3.))
+                            .left(px(-3.))
+                            .size(px(34.))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(theme.fg),
+                    )
+                })
+                .on_click(cx.listener(move |_shell, _: &ClickEvent, _window, cx| {
+                    entity.update(cx, |state, cx| {
+                        state.set_look(Look {
+                            color,
+                            ..state.look
+                        });
+                        theme::set_accent(cx, rgba_from_hex(color.hex()));
+                        cx.notify();
+                    });
+                })),
+        );
+    }
+
+    let opacity = {
+        let entity = state.clone();
+        Slider::new(
+            "glow-opacity",
+            "",
+            ((look.opacity - 0.1) / 0.9).clamp(0.0, 1.0),
+        )
+        .value_text("")
+        .on_change(move |value, _window, cx| {
+            entity.update(cx, |state, cx| {
+                state.set_look(Look {
+                    opacity: 0.1 + value * 0.9,
+                    ..state.look
+                });
+                cx.notify();
+            });
+        })
+        .render(theme)
+    };
+
+    let thickness = {
+        let entity = state.clone();
+        Slider::new(
+            "glow-thickness",
+            "",
+            ((look.width - 0.5) / 1.5).clamp(0.0, 1.0),
+        )
+        .value_text("")
+        .on_change(move |value, _window, cx| {
+            entity.update(cx, |state, cx| {
+                state.set_look(Look {
+                    width: 0.5 + value * 1.5,
+                    ..state.look
+                });
+                cx.notify();
+            });
+        })
+        .render(theme)
+    };
+
+    let mut visible = div().flex().flex_row().items_center().gap_2();
+    for (label, hidden) in [("Always", false), ("When near", true)] {
+        let entity = state.clone();
+        visible = visible.child(chip(
+            ("visible", usize::from(hidden)),
+            label,
+            look.auto_hide == hidden,
+            theme,
+            cx.listener(move |_shell, _: &ClickEvent, _window, cx| {
+                entity.update(cx, |state, cx| {
+                    state.set_look(Look {
+                        auto_hide: hidden,
+                        ..state.look
+                    });
+                    cx.notify();
+                });
+            }),
         ));
     }
-    for (fp, portal) in &portals {
-        let alias = s
-            .device
-            .paired
-            .iter()
-            .find(|d| &d.fingerprint == *fp)
-            .map_or_else(|| "A paired device".to_string(), |d| d.alias.clone());
-        let health = doorway_health(s, Some(fp.as_str()));
-        let status_color = match health.state {
-            HealthState::Ready | HealthState::Offline => theme.muted,
-            HealthState::Setup | HealthState::Update => theme.danger,
-        };
-        list =
-            list.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_3()
-                    .rounded(px(12.))
-                    .bg(theme.wash(0.04))
-                    .px_3()
-                    .py_2()
-                    .child(div().size(px(8.)).rounded_full().bg(theme.accent))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .font_family(fonts::BODY)
-                                    .text_size(px(13.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.fg)
-                                    .child(alias),
-                            )
-                            .child(div().text_size(px(11.5)).text_color(theme.muted).child(
-                                format!(
-                                    "{:?} edge · reaches {:.0} px into the screen",
-                                    portal.edge, portal.reach
-                                ),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(status_color)
-                            .child(health.label),
-                    ),
-            );
+
+    let mut motion = div().flex().flex_row().items_center().gap_2();
+    for (label, value) in [
+        ("Ripple", Motion::Ripple),
+        ("Pulse", Motion::Pulse),
+        ("Calm", Motion::Calm),
+    ] {
+        let entity = state.clone();
+        motion = motion.child(chip(
+            ("motion", value as usize),
+            label,
+            look.motion == value,
+            theme,
+            cx.listener(move |_shell, _: &ClickEvent, _window, cx| {
+                entity.update(cx, |state, cx| {
+                    state.set_look(Look {
+                        motion: value,
+                        ..state.look
+                    });
+                    cx.notify();
+                });
+            }),
+        ));
     }
 
-    let doors = Section::new("Doorways")
-        .subtitle("One glow per paired device that has a place on a screen edge.")
-        .child(list)
-        .child(calibrate_link(state, theme, cx))
-        .render(theme);
-
-    let glow = Section::new("Edge glow")
-        .subtitle(s.look_line())
-        .child(div().text_size(px(12.5)).text_color(theme.muted).child(
-            "The glow follows the pointer, with its brighter core where the cursor is nearest the edge. A file drag lights the doorway and can be let go on it; a transfer draws its progress along the same edge.",
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(field("Edge light", swatches, theme))
+        .child(slider_row(
+            "Opacity",
+            format!("{:.0}%", look.opacity * 100.0),
+            opacity,
+            theme,
         ))
-        .child(div().text_size(px(11.5)).text_color(theme.faint).child(
-            "Motion, opacity and thickness are edited with the rest of the look in Calibrate. Auto-hide keeps the edge dark until the pointer comes near.",
+        .child(slider_row(
+            "Thickness",
+            format!("{:.1}×", look.width),
+            thickness,
+            theme,
         ))
-        .render(theme);
+        .child(field("Visible", visible, theme))
+        .child(field("Motion", motion, theme));
 
     div()
+        .flex_none()
+        .w(px(CARD_W))
         .flex()
         .flex_col()
         .gap_5()
+        .p(px(28.))
+        .rounded(theme.card_radius())
+        .bg(theme.raised)
+        .border_1()
+        .border_color(theme.line)
+        .shadow(theme.card_shadow.clone())
         .child(
             div()
                 .flex()
@@ -138,62 +210,104 @@ pub fn render(state: &Entity<AppState>, theme: &Theme, cx: &Context<Shell>) -> A
                 .gap_1()
                 .child(
                     div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .font_family(fonts::DISPLAY)
-                                .text_size(px(22.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.fg)
-                                .child("Portal"),
-                        )
-                        .child(
-                            div()
-                                .px_2()
-                                .py_0p5()
-                                .rounded_full()
-                                .bg(theme.wash(0.06))
-                                .text_size(px(11.))
-                                .text_color(theme.muted)
-                                .child("S6"),
-                        ),
+                        .font_family(fonts::DISPLAY)
+                        .font_weight(FontWeight::BOLD)
+                        .text_size(px(24.))
+                        .text_color(theme.fg)
+                        .child("Edge light"),
                 )
-                .child(div().text_size(px(13.)).text_color(theme.muted).child(
-                    "The glow on each screen edge, the reason a doorway is blocked, and the pulse of files in flight.",
-                )),
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .text_color(theme.muted)
+                        .child("The light at the edge of each screen."),
+                ),
         )
-        .child(doors)
-        .child(glow)
+        .child(body)
         .into_any_element()
 }
 
-fn calibrate_link(
-    state: &Entity<AppState>,
-    theme: &Theme,
-    cx: &Context<Shell>,
-) -> impl IntoElement {
-    let entity = state.clone();
-    let hover = theme.wash(0.12);
+/// The Edge light card is 356 px wide; its label column stays narrow so six swatches fit.
+const CARD_W: f32 = 356.;
+const LABEL_W: f32 = 78.;
+/// `ui::Slider` draws its own label row above the track; these rows carry the label and value,
+/// so the empty header is pulled out of the layout. It is the 12.5 px line plus the 4 px gap.
+const SLIDER_HEAD: f32 = 19.;
+
+fn field(label: &str, control: impl IntoElement, theme: &Theme) -> Div {
     div()
-        .id("portal-calibrate")
-        .px_3()
-        .py_1p5()
-        .rounded(px(9.))
-        .bg(theme.wash(0.06))
-        .text_size(px(12.5))
-        .text_color(theme.fg)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .w(px(LABEL_W))
+                .flex_none()
+                .text_size(px(14.))
+                .text_color(theme.muted)
+                .child(label.to_string()),
+        )
+        .child(div().flex_1().min_w_0().child(control))
+}
+
+fn slider_row(label: &str, value: String, slider: Div, theme: &Theme) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .w(px(LABEL_W))
+                .flex_none()
+                .text_size(px(14.))
+                .text_color(theme.muted)
+                .child(label.to_string()),
+        )
+        .child(div().flex_1().min_w_0().mt(px(-SLIDER_HEAD)).child(slider))
+        .child(
+            div()
+                .w(px(46.))
+                .flex_none()
+                .text_size(px(12.5))
+                .text_color(theme.muted)
+                .child(value),
+        )
+}
+
+/// A 32 px pill (`radio-pills.png`): the chosen one takes the text colour as its fill.
+fn chip(
+    id: (&'static str, usize),
+    label: &'static str,
+    on: bool,
+    theme: &Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let selected = theme.clone();
+    let idle = theme.clone();
+    let hover = theme.clone();
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .h(px(32.))
+        .px(px(14.))
+        .flex()
+        .items_center()
+        .rounded_full()
+        .text_size(px(14.))
+        .font_family(fonts::BODY)
+        .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .child("Arrange them in Calibrate")
-        .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
-            entity.update(cx, |state, cx| {
-                state.show(Tab::Devices);
-                cx.notify();
-            });
-        }))
+        .when(on, move |d| d.bg(selected.fg).text_color(selected.ink))
+        .when(!on, move |d| {
+            d.bg(idle.wash(0.06))
+                .text_color(idle.muted)
+                .hover(move |s| s.bg(hover.wash(0.08)).text_color(hover.fg))
+        })
+        .child(label)
+        .on_click(on_click)
 }
 
 // ---------------------------------------------------------------------------------------------

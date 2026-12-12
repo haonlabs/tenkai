@@ -1,17 +1,25 @@
 //! Pointer (S8): how this computer's mouse, wheel and shortcuts behave on the device it drives.
 //!
-//! The sliders are the kit's `Slider` over the real fields in `settings.cursor`; each change
-//! saves through `Core::set_cursor_prefs` and applies from the next crossing on. The scroll
-//! slider is logarithmic so 1× sits in the middle of 0.25–4×, as in the React panel.
+//! The card on the Feel tab. The sliders are the kit's `Slider` over the real fields in
+//! `settings.cursor`; each change saves through `Core::set_cursor_prefs` and applies from the next
+//! crossing on. The scroll slider is logarithmic so 1× sits in the middle of 0.25–4×, as in the
+//! React panel.
 
 use gpui::prelude::*;
 use gpui::*;
-use tenkai_app::ui::{Section, Slider, Toggle};
+use tenkai_app::ui::{Slider, Toggle};
 use tenkai_app::{fonts, theme};
 use tenkai_core::settings::CursorPrefs;
 
 use super::Shell;
 use crate::state::AppState;
+
+/// The card is 332 px wide in the design; the label column leaves room for the slider and value.
+const CARD_W: f32 = 332.;
+const LABEL_W: f32 = 100.;
+/// `ui::Slider` draws its own label row above the track; these rows carry the label and value,
+/// so the empty header is pulled out of the layout. It is the 12.5 px line plus the 4 px gap.
+const SLIDER_HEAD: f32 = 19.;
 
 pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
     let theme = theme::current_for_app(cx);
@@ -20,8 +28,8 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
 
     let speed = {
         let entity = state.clone();
-        Slider::new("pointer-speed", "Speed", speed_norm(prefs.speed))
-            .value_text(format!("{:.2}×", prefs.speed))
+        Slider::new("pointer-speed", "", speed_norm(prefs.speed))
+            .value_text("")
             .on_change(move |value, _window, cx| {
                 change(&entity, |prefs| prefs.speed = speed_at(value), cx);
             })
@@ -32,10 +40,10 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
         let entity = state.clone();
         Slider::new(
             "pointer-scroll",
-            "Scroll speed",
+            "",
             scroll_step(prefs.scroll_speed) as f32 / 100.0,
         )
-        .value_text(format!("{:.2}×", prefs.scroll_speed))
+        .value_text("")
         .on_change(move |value, _window, cx| {
             change(
                 &entity,
@@ -50,14 +58,10 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
         let entity = state.clone();
         Slider::new(
             "pointer-delay",
-            "Edge delay",
+            "",
             prefs.edge_delay_ms as f32 / 600.0,
         )
-        .value_text(if prefs.edge_delay_ms == 0 {
-            "Off".to_string()
-        } else {
-            format!("{} ms", prefs.edge_delay_ms)
-        })
+        .value_text("")
         .on_change(move |value, _window, cx| {
             change(
                 &entity,
@@ -75,7 +79,6 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
             "Scroll in small steps",
             prefs.smooth_scroll,
         )
-        .hint("Send whole wheel notches as small steps, so the other side scrolls smoothly")
         .on_change(move |on, _window, cx| {
             change(&entity, |prefs| prefs.smooth_scroll = on, cx);
         })
@@ -90,7 +93,6 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
             "Ctrl acts as ⌘ on a Mac"
         };
         Toggle::new("pointer-swap", label, prefs.swap_ctrl_cmd)
-            .hint("Shortcuts keep working whichever computer the keyboard is driving")
             .on_change(move |on, _window, cx| {
                 change(&entity, |prefs| prefs.swap_ctrl_cmd = on, cx);
             })
@@ -98,51 +100,148 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
     };
 
     let stay = if mac { "F14" } else { "Scroll Lock" };
-    let home = if mac { "⌃ ⌥ Esc" } else { "Ctrl Alt Esc" };
+    let home = if mac { "⌃⌥Esc" } else { "Ctrl Alt Esc" };
     let tap = if mac { "⌃" } else { "Ctrl" };
 
-    let section = Section::new("Pointer and scrolling")
-        .subtitle("Saved in the Rust settings; applies from the next crossing on.")
-        .child(speed)
-        .child(scroll)
-        .child(delay)
+    let delay_value = if prefs.edge_delay_ms == 0 {
+        "Off".to_string()
+    } else {
+        format!("{} ms", prefs.edge_delay_ms)
+    };
+
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(slider_row(
+            "Speed",
+            format!("{:.2}×", prefs.speed),
+            speed,
+            &theme,
+        ))
+        .child(slider_row(
+            "Scroll speed",
+            format!("{:.2}×", prefs.scroll_speed),
+            scroll,
+            &theme,
+        ))
+        .child(toggle_row("Smooth", smooth, &theme))
+        .child(slider_row("Edge delay", delay_value, delay, &theme))
         .child(
             div()
-                .text_xs()
-                .text_color(theme.faint)
-                .child("Edge delay: how long the cursor rests on the glow before it moves over, so a quick flick past the edge stays here."),
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap_3()
+                .child(div().w(px(LABEL_W)).flex_none())
+                .child(div().flex_1().min_w_0().child(caption(
+                    "How long the cursor rests on the glow before it moves over, so a quick flick past the edge stays here.",
+                    &theme,
+                ))),
         )
-        .child(smooth)
-        .child(swap)
+        .child(toggle_row("Shortcuts", swap, &theme))
         .child(
             div()
-                .mt_2()
+                .pt(px(4.))
                 .flex()
                 .flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap_1()
-                .text_xs()
-                .text_color(theme.faint)
                 .child(kbd(stay, &theme))
-                .child("keeps the pointer on the screen it is on. Tap")
+                .child(note("keeps the pointer on the screen it's on.", &theme))
+                .child(note("Tap", &theme))
                 .child(kbd(tap, &theme))
-                .child("twice, or")
+                .child(note("twice, or", &theme))
                 .child(kbd(home, &theme))
-                .child("to bring it home. Trackpad swipes, Mission Control and pinch-to-zoom work over there too."),
+                .child(note("to bring it home.", &theme))
+                .child(note("Trackpad swipes between desktops,", &theme))
+                .child(note("Mission Control and pinch-to-zoom work", &theme))
+                .child(note("over there too.", &theme)),
         );
 
     div()
+        .flex_none()
+        .w(px(CARD_W))
         .flex()
         .flex_col()
-        .gap_4()
-        .child(heading(
-            &theme,
-            "Pointer",
-            "Speed, scroll feel and the shortcuts that follow the pointer.",
-        ))
-        .child(section.render(&theme))
+        .gap_5()
+        .p(px(28.))
+        .rounded(theme.card_radius())
+        .bg(theme.raised)
+        .border_1()
+        .border_color(theme.line)
+        .shadow(theme.card_shadow.clone())
+        .child(
+            div()
+                .font_family(fonts::DISPLAY)
+                .font_weight(FontWeight::BOLD)
+                .text_size(px(24.))
+                .text_color(theme.fg)
+                .child("Pointer and scrolling"),
+        )
+        .child(body)
         .into_any_element()
+}
+
+fn slider_row(
+    label: &str,
+    value: String,
+    slider: Div,
+    theme: &theme::Theme,
+) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .child(row_label(label, theme))
+        .child(div().flex_1().min_w_0().mt(px(-SLIDER_HEAD)).child(slider))
+        .child(
+            div()
+                .w(px(42.))
+                .flex_none()
+                .text_size(px(12.5))
+                .text_color(theme.muted)
+                .child(value),
+        )
+}
+
+fn toggle_row(label: &str, toggle: impl IntoElement, theme: &theme::Theme) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .child(row_label(label, theme))
+        .child(div().flex_1().min_w_0().child(toggle))
+}
+
+fn row_label(text: &str, theme: &theme::Theme) -> Div {
+    div()
+        .w(px(LABEL_W))
+        .flex_none()
+        .text_size(px(14.))
+        .text_color(theme.muted)
+        .child(text.to_string())
+}
+
+/// One paragraph line; the 4 px wrap gap takes the 14 px line box up to the design's 18 px step.
+fn note(text: &str, theme: &theme::Theme) -> Div {
+    div()
+        .line_height(px(14.))
+        .text_size(px(12.))
+        .text_color(theme.faint)
+        .child(text.to_string())
+}
+
+/// A wrapped caption that carries its own line step.
+fn caption(text: &str, theme: &theme::Theme) -> Div {
+    div()
+        .line_height(px(18.))
+        .text_size(px(12.))
+        .text_color(theme.faint)
+        .child(text.to_string())
 }
 
 fn change(entity: &Entity<AppState>, set: impl FnOnce(&mut CursorPrefs), cx: &mut App) {
@@ -188,30 +287,9 @@ fn kbd(label: &str, theme: &theme::Theme) -> Div {
         .rounded_md()
         .bg(theme.wash(0.10))
         .font_family(fonts::BODY)
-        .text_xs()
+        .text_size(px(11.))
         .text_color(theme.fg)
         .child(label.to_string())
-}
-
-fn heading(theme: &theme::Theme, title: &str, note: &str) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .font_family(fonts::DISPLAY)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_xl()
-                .text_color(theme.fg)
-                .child(title.to_string()),
-        )
-        .child(
-            div()
-                .text_sm()
-                .text_color(theme.muted)
-                .child(note.to_string()),
-        )
 }
 
 #[cfg(test)]

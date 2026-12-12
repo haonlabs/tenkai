@@ -522,6 +522,7 @@ impl AppState {
     }
 
     /// The whole look in one line, for the stub pages that only report it.
+    #[allow(dead_code)] // P6: the old Portal page was the last caller; P10 removes this.
     pub fn look_line(&self) -> String {
         format!(
             "{} · {} · opacity {:.2} · width {:.1} · {}",
