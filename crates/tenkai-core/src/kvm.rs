@@ -560,6 +560,12 @@ pub fn local_push(at_edge: bool, locked: bool, left_behind: bool, pointer_free: 
     at_edge && !locked && !left_behind && pointer_free
 }
 
+/// May the edge light follow the pointer right now? Only when this computer is neither driving another
+/// (the pointer is parked/hidden there) nor being driven (the cursor is the driver's, injected here).
+pub fn edge_light_local(driving: bool, driven: bool) -> bool {
+    !driving && !driven
+}
+
 /// Receiver-side cursor: absolute position on `screens` (all of the receiver's monitors), entered through
 /// `edge` of their bounding box.
 pub struct Receiver {
@@ -2217,6 +2223,21 @@ mod tests {
         // the existing gates still hold
         assert!(!local_push(false, false, false, true), "not at the edge");
         assert!(!local_push(true, true, false, true), "cursor lock is on");
+    }
+
+    #[test]
+    fn the_edge_light_ignores_a_parked_or_forwarded_pointer() {
+        // only this computer's own, live pointer lights an edge
+        assert!(edge_light_local(false, false));
+        assert!(
+            !edge_light_local(true, false),
+            "driving another computer: its own pointer is parked/hidden"
+        );
+        assert!(
+            !edge_light_local(false, true),
+            "being driven: the cursor is the driver's, forwarded here"
+        );
+        assert!(!edge_light_local(true, true), "never both");
     }
 
     #[test]

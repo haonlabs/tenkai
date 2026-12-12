@@ -934,9 +934,15 @@ fn paint_glow(bounds: Bounds<Pixels>, scene: Scene, window: &mut Window) {
         }
     };
 
-    // the glow: the same line at three widths, like the canvas shadow passes
+    // the glow: the same line at widening widths, like the canvas shadow passes. No thin,
+    // full-alpha core on top: that read as a separate hard line at the edge instead of light.
     let steps = (length / 3.0).ceil().max(2.0) as usize;
-    for (width, alpha) in [(10.0_f32, 0.10_f32), (6.0, 0.18), (3.0, 0.35)] {
+    for (width, alpha) in [
+        (30.0_f32, 0.14_f32),
+        (22.0, 0.22),
+        (14.0, 0.32),
+        (8.0, 0.42),
+    ] {
         let color = scene
             .accent
             .alpha((alpha * scene.glow * scene.dim).clamp(0.0, 1.0));
@@ -948,16 +954,6 @@ fn paint_glow(bounds: Bounds<Pixels>, scene: Scene, window: &mut Window) {
             steps,
         );
     }
-
-    // a crisp core line keeps the edge readable over a light window
-    let core_line = scene.accent.alpha((scene.glow * scene.dim).clamp(0.0, 1.0));
-    draw_line(
-        window,
-        (1.6 * scene.thick).max(0.75),
-        BASE_DEPTH,
-        core_line,
-        steps,
-    );
 
     // the white-hot spot where the cursor is nearest the edge
     if scene.cur_p > 0.01 {
