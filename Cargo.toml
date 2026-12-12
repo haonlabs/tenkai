@@ -5,4 +5,4 @@ members = ["crates/*"]
 
 # The one version a release reads. tenkai-app inherits it.
 [workspace.package]
-version = "0.10.0"
+version = "0.10.1"

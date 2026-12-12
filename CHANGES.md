@@ -3,6 +3,12 @@
 What changed in each released version of Tenkai, newest first. The release workflow reads the version
 headings, so keep their format.
 
+## 0.10.1 — So early test builds can update
+
+- **No app changes.** This release is version 0.10.0's redesign, published under a new number. Early
+  test builds of the native app already called themselves 0.10.0, so their updater saw the 0.10.0
+  release as "not newer" and stayed put. 0.10.1 is newer than those builds: it lets them update.
+
 ## 0.10.0 — Native app, no more WebView
 
 - **Rewritten from the ground up on GPUI**: the interface is now drawn natively in Rust instead of
