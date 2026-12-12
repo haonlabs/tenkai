@@ -21,6 +21,8 @@ Tenkai runs on macOS (Apple Silicon) and Windows (x64). Download the latest buil
 
 Each release also ships `SHA256SUMS.txt`.
 
+Watch the install walkthrough: [docs/demo/tenkai-installation.mp4](docs/demo/tenkai-installation.mp4)
+
 The builds are unsigned, so macOS blocks the first launch: right-click the app → **Open**, or allow it under System Settings › Privacy & Security. On Windows, SmartScreen shows **More info → Run anyway**.
 
 ## What it does
