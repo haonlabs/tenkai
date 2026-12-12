@@ -568,7 +568,12 @@ async fn track(core: Arc<Core>) {
             continue;
         }
         let driving = remote.load(Ordering::SeqCst);
-        let busy = driving || doors[0].band;
+        // the band is the only door while another computer drives this one
+        let driven = doors[0].band;
+        // this computer's own pointer is what lights an edge; a parked/hidden one while driving,
+        // or the driver's injected one while being driven, is not it
+        let local = kvm::edge_light_local(driving, driven);
+        let busy = driving || driven;
         if busy != was_busy {
             was_busy = busy;
             changed = std::time::Instant::now();
@@ -607,6 +612,35 @@ async fn track(core: Arc<Core>) {
             shown_lock = locked;
             core.emit(Event::Lock(locked));
         }
+        if driving {
+            // The pointer is on the other computer: the last `Hover`/`Proximity` before the
+            // crossing must not keep this screen (or the device behind the portal) glowing for
+            // the whole session. Settle both; this screen shows its own pointer again on return.
+            if let Some(label) = hovering.take() {
+                core.emit(Event::Hover {
+                    window: label,
+                    y: 0.5,
+                    proximity: 0.0,
+                });
+            }
+            if let Some((label, fp)) = streaming.take() {
+                let packet = SpatialPacket {
+                    kind: PacketType::Leave,
+                    normalized_y: core.state.lock().unwrap().last_y,
+                    proximity: 0.0,
+                    payload: PayloadKind::None,
+                };
+                core.emit(Event::Spatial {
+                    window: label,
+                    packet,
+                });
+                let to = core.state.lock().unwrap().addr(&fp, |i| i.telemetry_port);
+                if let Some(to) = to {
+                    telemetry::send(&sock, to, &packet).await;
+                }
+            }
+            continue;
+        }
         let probe = PROBE.lock().unwrap().map(|(x, y)| CursorSample {
             x,
             y,
@@ -615,9 +649,6 @@ async fn track(core: Arc<Core>) {
         let Some(c) = probe.or_else(|| core.engine.cursor()) else {
             continue;
         };
-        if driving {
-            continue;
-        }
         // A driven session parks the cursor at its entry edge when it ends, and a game can hold or warp the
         // pointer where it likes: neither is this user pushing a portal. `left_behind` clears on the first
         // real move of the local mouse; `cursor_is_free` is false while an app hides or confines the pointer.
@@ -626,7 +657,7 @@ async fn track(core: Arc<Core>) {
         let left = !probing && kvm::left_behind(c.x, c.y);
         let free = probing || core.engine.cursor_is_free();
         // the cursor is a real pointer of this user's only now
-        let ours = !left && free;
+        let ours = local && !left && free;
         {
             // the button of a carried drag went up before its files came: they get saved instead
             let mut s = core.state.lock().unwrap();
