@@ -3,6 +3,16 @@
 What changed in each released version of Tenkai, newest first. The release workflow reads the version
 headings, so keep their format.
 
+## 0.10.5 — Sliders that reach the end
+
+- **The portal Size slider reaches Full.** Its end now shows Full instead of a percentage, the
+  percentage along the way is the share of the edge, and the last bit snaps to full size.
+- **The Size range shrinks when another portal shares the edge.** The slider stops where the free
+  space ends, so both portals still fit.
+- **Windows no longer closes when a portal is set to full size.**
+- **Every slider's handle keeps following the mouse while you drag**, even when the pointer leaves
+  the row.
+
 ## 0.10.4 — Edge clicks, cleaner glow, Accessibility check
 
 - **The solid line at the portal edge is gone.** Only the edge light remains, so a portal glows
