@@ -584,9 +584,11 @@ fn diagnostics_card(theme: &tenkai_app::theme::Theme, ui: &Ui, state: &Entity<Ap
         UI.with(|ui| ui.borrow_mut().diagnostics = Diag::Busy);
         entity.update(cx, |_, cx| cx.notify());
         cx.spawn(async move |cx| {
-            let report = cx
-                .background_spawn(async move { core.diagnostics().await })
-                .await;
+            // diagnostics opens network streams and waits with tokio timers: it must run on Core's
+            // runtime, not GPUI's background executor ("no async runtime found")
+            let call = core.clone();
+            let report =
+                super::pairing::on_core(&core, async move { call.diagnostics().await }).await;
             cx.update(|cx| {
                 platform::set_clipboard_text(&report);
                 UI.with(|ui| ui.borrow_mut().diagnostics = Diag::Copied);

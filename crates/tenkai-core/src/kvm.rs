@@ -262,6 +262,11 @@ pub fn explain_pair(e: &io::Error, alias: &str, os: &str, hint: &str) -> String 
         io::ErrorKind::TimedOut => format!(
             "{alias} stopped answering while pairing: Tenkai may have closed there, Wi-Fi dropped, or a firewall blocked it after the first packets"
         ),
+        io::ErrorKind::UnexpectedEof
+        | io::ErrorKind::ConnectionReset
+        | io::ErrorKind::ConnectionAborted => format!(
+            "{alias} closed the pairing connection before answering: Tenkai may have quit there, or a firewall or security app ended it. Try again."
+        ),
         _ if e.to_string() == secure::WRONG_DEVICE => format!(
             "The device at {alias}'s address isn't the one Tenkai found there: another computer may have taken its address. Check that {alias} is on this network and pair again."
         ),
@@ -1495,11 +1500,21 @@ pub async fn serve<S: Sink, F: Future<Output = PairAnswer> + Send + 'static>(
                 match first {
                     Msg::PairRequest => {
                         // a wrong reveal (or none) drops the request without a prompt
-                        let Ok(Ok(code)) =
-                            timeout(Duration::from_secs(5), answer_pair(&mut s, &who, &t.me)).await
-                        else {
-                            return;
-                        };
+                        let code =
+                            match timeout(Duration::from_secs(5), answer_pair(&mut s, &who, &t.me))
+                                .await
+                            {
+                                Ok(Ok(code)) => code,
+                                Ok(Err(e)) => {
+                                    journal!(
+                                        "pairing request from {}… ({}) dropped: {e}",
+                                        &who[..who.len().min(12)],
+                                        from.ip()
+                                    );
+                                    return;
+                                }
+                                Err(_) => return,
+                            };
                         let answer = ask_pair(from.ip(), who, code).await;
                         let _ = send(&mut s, Msg::PairResponse(answer)).await;
                     }
@@ -2082,6 +2097,17 @@ mod tests {
             .contains("firewall or a security app"));
         assert!(said(io::Error::new(io::ErrorKind::TimedOut, "x"))
             .starts_with("HAONBOOK stopped answering while pairing"));
+        for kind in [
+            io::ErrorKind::UnexpectedEof,
+            io::ErrorKind::ConnectionReset,
+            io::ErrorKind::ConnectionAborted,
+        ] {
+            assert!(
+                said(io::Error::new(kind, "x"))
+                    .starts_with("HAONBOOK closed the pairing connection before answering"),
+                "{kind:?} gets the closed-connection reason, not a raw io message"
+            );
+        }
         assert!(said(io::Error::new(
             io::ErrorKind::PermissionDenied,
             secure::WRONG_DEVICE

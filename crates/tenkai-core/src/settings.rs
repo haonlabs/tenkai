@@ -547,6 +547,12 @@ mod tests {
             None
         );
         assert_eq!(s.replace_old_identity("new", None), None);
+        assert!(s.is_paired("other"), "a different computer stays paired");
+        // re-pairing the same device never drops its own record
+        assert_eq!(
+            s.replace_old_identity("other", Some("11:22:33:44:55:66")),
+            None
+        );
         assert!(s.is_paired("other"));
         let _ = std::fs::remove_dir_all(&dir);
     }
