@@ -83,6 +83,18 @@ fn bind() -> io::Result<UdpSocket> {
     UdpSocket::from_std(s.into())
 }
 
+/// Whether an announced `mac` can stand for a machine: the magic packet needs a unicast address, and
+/// a placeholder some adapters report (`02:00:00:00:00:00`, `00:00:00:00:00:00`) is shared by every
+/// machine that reports it — it can neither wake one nor identify one after a reinstall. A randomized
+/// private Wi-Fi address still passes: it is unique, just not stable.
+pub fn usable_mac(mac: &str) -> bool {
+    let bytes: Vec<u8> = mac
+        .split([':', '-'])
+        .filter_map(|byte| u8::from_str_radix(byte, 16).ok())
+        .collect();
+    bytes.len() == 6 && bytes[0] & 1 == 0 && bytes[1..].iter().any(|&byte| byte != 0)
+}
+
 /// IPv4 addresses of every interface that is up, loopback excluded.
 pub fn local_ipv4() -> Vec<Ipv4Addr> {
     let all = if_addrs::get_if_addrs().unwrap_or_default();
@@ -232,5 +244,26 @@ mod tests {
             old.controllable,
             "an older device doesn't announce it: counts as controllable"
         );
+    }
+
+    #[test]
+    fn placeholders_are_not_hardware_identities() {
+        // every adapter that reports one of these reports the same value: shared, so it can't identify
+        // a machine or receive a Wake-on-LAN packet meant for one
+        for placeholder in [
+            "02:00:00:00:00:00",
+            "00:00:00:00:00:00",
+            "0a:00:00:00:00:00",
+            "ff:ff:ff:ff:ff:ff",
+        ] {
+            assert!(!usable_mac(placeholder), "{placeholder} is shared");
+        }
+        assert!(usable_mac("a4:83:e7:12:34:56"), "a real adapter");
+        assert!(
+            usable_mac("3a:11:22:33:44:55"),
+            "a randomized private Wi-Fi address is unique"
+        );
+        assert!(!usable_mac("not a mac"));
+        assert!(!usable_mac(""));
     }
 }

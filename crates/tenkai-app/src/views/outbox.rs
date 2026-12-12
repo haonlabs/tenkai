@@ -96,7 +96,16 @@ pub fn render(
                     let core = entity.read(cx).core.clone();
                     let entity2 = entity.clone();
                     cx.spawn(async move |cx| {
-                        let result = core.send_paths(fp, paths).await;
+                        let call = core.clone();
+                        let target = fp.clone();
+                        let result = match super::pairing::on_core(&core, async move {
+                            call.send_paths(target, paths).await
+                        })
+                        .await
+                        {
+                            Ok(result) => result,
+                            Err(e) => Err(e),
+                        };
                         let ok = result.is_ok();
                         cx.update(|cx| {
                             UI.with(|ui| {

@@ -210,6 +210,79 @@ fn pair_phase(fingerprint: &str) -> Option<PairPhase> {
     UI.with(|ui| ui.borrow().pairing.get(fingerprint).cloned())
 }
 
+/// The sentence shown under the device after a pairing that didn't go through, in plain words.
+fn pair_reason(fingerprint: &str) -> Option<String> {
+    match pair_phase(fingerprint)? {
+        PairPhase::Waiting => None,
+        PairPhase::Failed(reason) => Some(reason),
+        PairPhase::Declined => Some(
+            "The other computer's user declined the pairing request. Pair again when someone there can accept it."
+                .into(),
+        ),
+        PairPhase::NoAnswer => Some(
+            "Nobody answered the pairing request on the other computer in time. Pair again, then accept it there."
+                .into(),
+        ),
+        PairPhase::Unknown => Some(
+            "The other computer couldn't tell who was asking: it hadn't heard this computer on the network. Check both are on the same network, then pair again."
+                .into(),
+        ),
+    }
+}
+
+/// A failed pairing on screen without a second computer: `TENKAI_S4_FAIL=1` (debug builds only).
+#[cfg(debug_assertions)]
+pub(crate) fn demo_failure(state: &Entity<AppState>, cx: &mut App) {
+    use std::time::Instant;
+    use tenkai_core::network::discovery::DeviceType;
+
+    let info = DeviceInfo {
+        alias: "DESKTOP-PC".into(),
+        device_type: DeviceType::Desktop,
+        os: "windows".into(),
+        fingerprint: "demo".repeat(16),
+        aspect_ratio: 1.7777778,
+        telemetry_port: 53319,
+        transfer_port: 53320,
+        kvm_port: 53321,
+        proto: tenkai_core::kvm::PROTOCOL,
+        mac: Some("aa:bb:cc:dd:ee:ff".into()),
+        controllable: true,
+        text: true,
+    };
+    let fingerprint = info.fingerprint.clone();
+    let peer = Peer {
+        info,
+        addr: "192.168.100.19".parse().expect("lan address"),
+        seen: Instant::now(),
+    };
+    // Core's list is what the display tick refreshes from, so the tile stays put
+    state
+        .read(cx)
+        .core
+        .state
+        .lock()
+        .unwrap()
+        .peers
+        .insert(fingerprint.clone(), peer.clone());
+    UI.with(|ui| {
+        let mut ui = ui.borrow_mut();
+        ui.selected = Some(fingerprint.clone());
+        ui.pairing.insert(
+            fingerprint.clone(),
+            PairPhase::Failed(
+                "Can't reach DESKTOP-PC: On DESKTOP-PC: open Tenkai → About → Allow through Windows Firewall."
+                    .into(),
+            ),
+        );
+    });
+    state.update(cx, |state, cx| {
+        state.peers.insert(fingerprint, peer);
+        state.tab = crate::state::Tab::Devices;
+        cx.notify();
+    });
+}
+
 fn selected() -> Option<String> {
     UI.with(|ui| ui.borrow().selected.clone())
 }
@@ -362,31 +435,35 @@ fn perform(
                 return;
             }
             UI.with(|ui| {
-                ui.borrow_mut()
-                    .pairing
-                    .insert(fingerprint.clone(), PairPhase::Waiting);
+                let mut ui = ui.borrow_mut();
+                ui.pairing.insert(fingerprint.clone(), PairPhase::Waiting);
+                // open its panel: that is where the code and any failure reason appear
+                ui.selected = Some(fingerprint.clone());
             });
             notify(&state, cx);
             cx.spawn(async move |cx| {
-                let answer = core.pair(fingerprint.clone()).await;
+                let call = core.clone();
+                let fp = fingerprint.clone();
+                let answer =
+                    super::pairing::on_core(&core, async move { call.pair(fp).await }).await;
                 state.update(cx, |_, cx| {
                     UI.with(|ui| {
                         let mut ui = ui.borrow_mut();
                         match answer {
-                            Ok(PairAnswer::Accepted) => {
+                            Ok(Ok(PairAnswer::Accepted)) => {
                                 ui.pairing.remove(&fingerprint);
                                 ui.selected = Some(fingerprint.clone());
                             }
-                            Ok(PairAnswer::Declined) => {
+                            Ok(Ok(PairAnswer::Declined)) => {
                                 ui.pairing.insert(fingerprint.clone(), PairPhase::Declined);
                             }
-                            Ok(PairAnswer::NoAnswer) => {
+                            Ok(Ok(PairAnswer::NoAnswer)) => {
                                 ui.pairing.insert(fingerprint.clone(), PairPhase::NoAnswer);
                             }
-                            Ok(PairAnswer::Unknown) => {
+                            Ok(Ok(PairAnswer::Unknown)) => {
                                 ui.pairing.insert(fingerprint.clone(), PairPhase::Unknown);
                             }
-                            Err(e) => {
+                            Ok(Err(e)) | Err(e) => {
                                 ui.pairing.insert(fingerprint.clone(), PairPhase::Failed(e));
                             }
                         }
@@ -398,11 +475,16 @@ fn perform(
         }
         Action::Control => {
             cx.spawn(async move |cx| {
-                if let Err(e) = core.control(fingerprint).await {
-                    state.update(cx, |state, cx| {
-                        push_notice(state, e);
-                        cx.notify();
-                    });
+                let call = core.clone();
+                let fp = fingerprint.clone();
+                match super::pairing::on_core(&core, async move { call.control(fp).await }).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) | Err(e) => {
+                        state.update(cx, |state, cx| {
+                            push_notice(state, e);
+                            cx.notify();
+                        });
+                    }
                 }
             })
             .detach();
@@ -415,26 +497,43 @@ fn perform(
                 prompt: Some("Send to this device".into()),
             });
             cx.spawn(async move |cx| {
-                if let Ok(Ok(Some(paths))) = prompt.await
-                    && let Err(e) = core.send_paths(fingerprint, paths).await
-                {
-                    state.update(cx, |state, cx| {
-                        push_notice(state, e);
-                        cx.notify();
-                    });
+                if let Ok(Ok(Some(paths))) = prompt.await {
+                    let call = core.clone();
+                    let fp = fingerprint.clone();
+                    match super::pairing::on_core(
+                        &core,
+                        async move { call.send_paths(fp, paths).await },
+                    )
+                    .await
+                    {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) | Err(e) => {
+                            state.update(cx, |state, cx| {
+                                push_notice(state, e);
+                                cx.notify();
+                            });
+                        }
+                    }
                 }
             })
             .detach();
         }
         Action::TakeOff => {
             cx.spawn(async move |cx| {
-                let outcome = core.set_portal(fingerprint, None, true).await;
+                let call = core.clone();
+                let fp = fingerprint.clone();
+                let outcome =
+                    super::pairing::on_core(
+                        &core,
+                        async move { call.set_portal(fp, None, true).await },
+                    )
+                    .await;
                 state.update(cx, |state, cx| {
                     state.sync();
                     match outcome {
-                        Err(e) => push_notice(state, e),
-                        Ok(Some(message)) => push_notice(state, message),
-                        Ok(None) => {}
+                        Ok(Err(e)) | Err(e) => push_notice(state, e),
+                        Ok(Ok(Some(message))) => push_notice(state, message),
+                        Ok(Ok(None)) => {}
                     }
                     cx.notify();
                 });
@@ -443,11 +542,16 @@ fn perform(
         }
         Action::Wake => {
             cx.spawn(async move |cx| {
-                if let Err(e) = core.wake(fingerprint).await {
-                    state.update(cx, |state, cx| {
-                        push_notice(state, e);
-                        cx.notify();
-                    });
+                let call = core.clone();
+                let fp = fingerprint.clone();
+                match super::pairing::on_core(&core, async move { call.wake(fp).await }).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) | Err(e) => {
+                        state.update(cx, |state, cx| {
+                            push_notice(state, e);
+                            cx.notify();
+                        });
+                    }
                 }
             })
             .detach();
@@ -961,6 +1065,22 @@ fn selected_panel(
                 )
                 .child(actions),
         );
+
+    if let Some(reason) = pair_reason(&fingerprint) {
+        panel = panel.child(
+            div()
+                .mt_3()
+                .p_3()
+                .rounded(px(12.))
+                .bg(theme.danger.alpha(0.08))
+                .border_1()
+                .border_color(theme.danger.alpha(0.25))
+                .text_size(px(12.))
+                .line_height(px(18.))
+                .text_color(theme.fg)
+                .child(reason),
+        );
+    }
 
     if paired {
         panel = panel.child(div().mt_3().h(px(1.)).bg(theme.line)).child(

@@ -42,7 +42,7 @@ use tenkai_core::{
     api::device::alias,
     kvm,
     network::{
-        discovery::{DeviceInfo, DeviceType},
+        discovery::{self, DeviceInfo, DeviceType},
         secure::{Identity, Tls},
     },
     platform::Rect,
@@ -147,8 +147,14 @@ fn main() {
             transfer_port: tenkai_core::PORTS.1,
             kvm_port: tenkai_core::PORTS.2,
             proto: kvm::PROTOCOL,
-            // See To / Open With carries the address in I2; discovery then lets paired devices wake this one
-            mac: None,
+            // discovery announces it so paired computers can wake this one; also how an explicit
+            // re-pairing recognises this same machine after a wipe (new certificate). A placeholder
+            // like 02:00:00:00:00:00 (some adapters report it) is shared, so it identifies nobody.
+            mac: mac_address::get_mac_address()
+                .ok()
+                .flatten()
+                .map(|m| m.to_string())
+                .filter(|mac| discovery::usable_mac(mac)),
             controllable: true,
             text: true,
         };
@@ -224,6 +230,9 @@ fn main() {
                     }
                     cx.notify();
                 });
+            }
+            if std::env::var_os("TENKAI_S4_FAIL").is_some() {
+                views::devices::demo_failure(&app_state, cx);
             }
         }
 
@@ -374,11 +383,18 @@ fn main() {
                 if let Some(fingerprint) = control {
                     let (core, state) = (loop_core.clone(), loop_state.clone());
                     cx.spawn(async move |cx| {
-                        if let Err(error) = core.control(fingerprint).await {
-                            state.update(cx, |state, cx| {
-                                state.notices.push(format!("Control: {error}"));
-                                cx.notify();
-                            });
+                        let call = core.clone();
+                        let fp = fingerprint.clone();
+                        match views::pairing::on_core(&core, async move { call.control(fp).await })
+                            .await
+                        {
+                            Ok(Ok(())) => {}
+                            Ok(Err(error)) | Err(error) => {
+                                state.update(cx, |state, cx| {
+                                    state.notices.push(format!("Control: {error}"));
+                                    cx.notify();
+                                });
+                            }
                         }
                     })
                     .detach();

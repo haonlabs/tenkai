@@ -218,10 +218,42 @@ impl Settings {
         self.save();
     }
 
+    /// After an explicit pairing, forget a record for the same computer under an older identity.
+    ///
+    /// Discovery's MAC is self-reported and unauthenticated, so the match is deliberately narrow: only
+    /// an accepted pairing reaches this, the old record must carry the same name, and `mac_live_elsewhere`
+    /// (another peer heard on that address right now) blocks it. Anything else keeps both records; the
+    /// user can forget the old one. A link that quietly changes identity is refused elsewhere. Returns
+    /// the forgotten fingerprint.
+    pub fn replace_old_identity(
+        &mut self,
+        fingerprint: &str,
+        alias: &str,
+        mac: Option<&str>,
+        mac_live_elsewhere: bool,
+    ) -> Option<String> {
+        if mac_live_elsewhere {
+            return None;
+        }
+        let mac = mac?;
+        let old = self
+            .paired
+            .iter()
+            .find(|d| {
+                d.fingerprint != fingerprint
+                    && d.alias == alias
+                    && self.macs.get(&d.fingerprint).is_some_and(|m| m == mac)
+            })
+            .map(|d| d.fingerprint.clone())?;
+        self.unpair(&old);
+        Some(old)
+    }
+
     /// Forgets the device and its portal.
     pub fn unpair(&mut self, fingerprint: &str) {
         self.paired.retain(|p| p.fingerprint != fingerprint);
         self.portals.remove(fingerprint);
+        self.macs.remove(fingerprint);
         self.save();
     }
 }
@@ -495,6 +527,63 @@ mod tests {
 
         std::fs::write(dir.join("settings.json"), b"{broken").unwrap();
         assert!(Settings::load(&dir).paired.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_identity_replaces_the_old_record_only_when_the_machine_matches() {
+        let dir = std::env::temp_dir().join(format!("tenkai-settings-{}", uuid::Uuid::new_v4()));
+        let mut s = Settings::load(&dir);
+        let old_mac = "aa:bb:cc:dd:ee:ff";
+        let other_mac = "11:22:33:44:55:66";
+        s.pair(PairedDevice {
+            fingerprint: "old".into(),
+            alias: "MacBook".into(),
+        });
+        s.macs.insert("old".into(), old_mac.into());
+        s.pair(PairedDevice {
+            fingerprint: "other".into(),
+            alias: "Other".into(),
+        });
+        s.macs.insert("other".into(), other_mac.into());
+
+        // the same machine after a wipe: same certificate-replacing name and hardware address
+        assert_eq!(
+            s.replace_old_identity("new", "MacBook", Some(old_mac), false),
+            Some("old".into())
+        );
+        assert!(!s.is_paired("old"));
+        assert!(s.is_paired("other"), "a different computer stays paired");
+        assert_eq!(s.macs.get("old"), None, "its wake address goes too");
+
+        // the guards: same MAC under another name, a live peer on that MAC, no/other MAC, and re-pair
+        s.pair(PairedDevice {
+            fingerprint: "old".into(),
+            alias: "MacBook".into(),
+        });
+        s.macs.insert("old".into(), old_mac.into());
+        assert_eq!(
+            s.replace_old_identity("new", "Renamed MacBook", Some(old_mac), false),
+            None,
+            "a renamed device is not assumed to be the same one"
+        );
+        assert_eq!(
+            s.replace_old_identity("new", "MacBook", Some(old_mac), true),
+            None,
+            "the address is still live on another peer"
+        );
+        assert_eq!(
+            s.replace_old_identity("new", "MacBook", Some(other_mac), false),
+            None,
+            "a different computer's address never drops a record"
+        );
+        assert_eq!(s.replace_old_identity("new", "MacBook", None, false), None);
+        assert_eq!(
+            s.replace_old_identity("other", "Other", Some(other_mac), false),
+            None,
+            "re-pairing a device never drops its own record"
+        );
+        assert!(s.is_paired("old") && s.is_paired("other"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
