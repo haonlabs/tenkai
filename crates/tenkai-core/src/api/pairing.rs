@@ -4,7 +4,12 @@
 //! `Event::PairRequest` and answers through [`Core::answer_pair`].
 
 use crate::{
-    event::Event, kvm, network::discovery::Peer, settings::PairedDevice, state::portal_label, Core,
+    event::Event,
+    kvm,
+    network::discovery::{self, Peer},
+    settings::PairedDevice,
+    state::portal_label,
+    Core,
 };
 use std::net::SocketAddr;
 use tokio::sync::oneshot;
@@ -161,8 +166,10 @@ impl Core {
     /// Record an explicit, accepted pairing. A stale record for the same computer (wiped or
     /// reinstalled, so a new certificate) is replaced only if its name and self-reported hardware
     /// address match this peer and no other live peer claims that address right now; otherwise both
-    /// records stay (the user can forget the old one).
+    /// records stay (the user can forget the old one). A placeholder address (`usable_mac`) is no
+    /// identity and is dropped before any of this.
     pub(crate) fn paired(&self, fingerprint: &str, alias: &str, mac: Option<&str>) {
+        let mac = mac.filter(|mac| discovery::usable_mac(mac));
         let mac_live_elsewhere =
             mac.is_some_and(|mac| {
                 self.state.lock().unwrap().live_peers().any(|p| {

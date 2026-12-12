@@ -203,7 +203,9 @@ fn an_accepted_pairing_replaces_the_same_computers_old_identity() {
         let mut s = core.state.lock().unwrap();
         // the record was learned under this name, with this machine's hardware address
         s.settings.paired[0].alias = "MacBook".into();
-        s.settings.macs.insert("old".into(), "aa:bb:cc".into());
+        s.settings
+            .macs
+            .insert("old".into(), "aa:bb:cc:dd:ee:01".into());
         s.settings.portals.insert(
             "old".into(),
             Portal {
@@ -222,7 +224,7 @@ fn an_accepted_pairing_replaces_the_same_computers_old_identity() {
     }
 
     // the other computer was reinstalled: a new certificate, the same name and hardware, an explicit accept
-    core.paired("new", "MacBook", Some("aa:bb:cc"));
+    core.paired("new", "MacBook", Some("aa:bb:cc:dd:ee:01"));
 
     let s = core.state.lock().unwrap();
     assert!(!s.settings.is_paired("old"), "the stale record is gone");
@@ -233,7 +235,7 @@ fn an_accepted_pairing_replaces_the_same_computers_old_identity() {
     );
     assert_eq!(
         s.settings.macs.get("new").map(String::as_str),
-        Some("aa:bb:cc")
+        Some("aa:bb:cc:dd:ee:01")
     );
     drop(s);
     assert_eq!(*host.closed.lock().unwrap(), vec![portal_label("old")]);
@@ -247,7 +249,9 @@ fn a_live_peer_on_the_same_address_keeps_both_records() {
     {
         let mut s = core.state.lock().unwrap();
         s.settings.paired[0].alias = "MacBook".into();
-        s.settings.macs.insert("old".into(), "aa:bb:cc".into());
+        s.settings
+            .macs
+            .insert("old".into(), "aa:bb:cc:dd:ee:02".into());
         // another computer is heard on that address right now (spoofed or a genuine clash)
         s.peers.insert(
             "live".into(),
@@ -262,7 +266,7 @@ fn a_live_peer_on_the_same_address_keeps_both_records() {
                     transfer_port: 2,
                     kvm_port: 3,
                     proto: kvm::PROTOCOL,
-                    mac: Some("aa:bb:cc".into()),
+                    mac: Some("aa:bb:cc:dd:ee:02".into()),
                     controllable: true,
                     text: true,
                 },
@@ -272,7 +276,7 @@ fn a_live_peer_on_the_same_address_keeps_both_records() {
         );
     }
 
-    core.paired("new", "MacBook", Some("aa:bb:cc"));
+    core.paired("new", "MacBook", Some("aa:bb:cc:dd:ee:01"));
 
     let s = core.state.lock().unwrap();
     assert!(s.settings.is_paired("old"), "the old record is kept");
@@ -286,14 +290,52 @@ fn a_differently_named_device_on_the_same_address_is_not_replaced() {
     {
         let mut s = core.state.lock().unwrap();
         s.settings.paired[0].alias = "MacBook".into();
-        s.settings.macs.insert("old".into(), "aa:bb:cc".into());
+        s.settings
+            .macs
+            .insert("old".into(), "aa:bb:cc:dd:ee:03".into());
     }
 
-    core.paired("new", "Some other Mac", Some("aa:bb:cc"));
+    core.paired("new", "Some other Mac", Some("aa:bb:cc:dd:ee:03"));
 
     let s = core.state.lock().unwrap();
     assert!(s.settings.is_paired("old"), "names must match too");
     assert!(s.settings.is_paired("new"));
+}
+
+#[test]
+fn a_placeholder_address_never_replaces_a_record_or_becomes_a_wake_target() {
+    let (core, _, _) = harness();
+    pair(&core, "old");
+    {
+        let mut s = core.state.lock().unwrap();
+        s.settings.paired[0].alias = "MacBook".into();
+        // an address learned before placeholders were ignored
+        s.settings
+            .macs
+            .insert("old".into(), "02:00:00:00:00:00".into());
+    }
+
+    core.paired("new", "MacBook", Some("02:00:00:00:00:00"));
+
+    let s = core.state.lock().unwrap();
+    assert!(
+        s.settings.is_paired("old"),
+        "a shared placeholder is no identity"
+    );
+    assert!(s.settings.is_paired("new"));
+    assert_eq!(
+        s.settings.macs.get("new"),
+        None,
+        "no bogus wake target is stored"
+    );
+    drop(s);
+    assert!(
+        !core
+            .device(std::env::temp_dir())
+            .wakeable
+            .contains(&"old".to_string()),
+        "an address stored before the check no longer offers Wake"
+    );
 }
 
 #[test]
@@ -305,9 +347,9 @@ fn a_pairing_with_another_computers_address_keeps_that_computer_paired() {
         .unwrap()
         .settings
         .macs
-        .insert("desk".into(), "11:22:33".into());
+        .insert("desk".into(), "11:22:33:44:55:66".into());
 
-    core.paired("laptop", "Laptop", Some("aa:bb:cc"));
+    core.paired("laptop", "Laptop", Some("aa:bb:cc:dd:ee:04"));
 
     let s = core.state.lock().unwrap();
     assert!(s.settings.is_paired("desk"), "no silent unpaired computer");

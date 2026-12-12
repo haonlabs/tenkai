@@ -2129,10 +2129,7 @@ mod tests {
         );
         // an error with no special meaning still names the device and keeps the raw cause
         assert_eq!(
-            said(io::Error::new(
-                io::ErrorKind::Other,
-                "no async runtime found"
-            )),
+            said(io::Error::other("no async runtime found")),
             "Pairing with HAONBOOK failed: no async runtime found"
         );
     }

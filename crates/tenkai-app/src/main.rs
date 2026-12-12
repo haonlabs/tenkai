@@ -42,7 +42,7 @@ use tenkai_core::{
     api::device::alias,
     kvm,
     network::{
-        discovery::{DeviceInfo, DeviceType},
+        discovery::{self, DeviceInfo, DeviceType},
         secure::{Identity, Tls},
     },
     platform::Rect,
@@ -148,11 +148,13 @@ fn main() {
             kvm_port: tenkai_core::PORTS.2,
             proto: kvm::PROTOCOL,
             // discovery announces it so paired computers can wake this one; also how an explicit
-            // re-pairing recognises this same machine after a wipe (new certificate)
+            // re-pairing recognises this same machine after a wipe (new certificate). A placeholder
+            // like 02:00:00:00:00:00 (some adapters report it) is shared, so it identifies nobody.
             mac: mac_address::get_mac_address()
                 .ok()
                 .flatten()
-                .map(|m| m.to_string()),
+                .map(|m| m.to_string())
+                .filter(|mac| discovery::usable_mac(mac)),
             controllable: true,
             text: true,
         };

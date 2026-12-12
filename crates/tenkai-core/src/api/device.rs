@@ -57,7 +57,13 @@ impl Core {
             cursor: s.settings.cursor,
             sharing: s.settings.sharing.clone(),
             received,
-            wakeable: s.settings.macs.keys().cloned().collect(),
+            wakeable: s
+                .settings
+                .macs
+                .iter()
+                .filter(|(_, mac)| discovery::usable_mac(mac))
+                .map(|(fingerprint, _)| fingerprint.clone())
+                .collect(),
         }
     }
 
@@ -112,6 +118,11 @@ impl Core {
             .ok_or(
                 "Tenkai hasn't learned that computer's network address yet: open Tenkai on it once",
             )?;
+        // a placeholder (02:00:00:00:00:00) is shared by every adapter that reports it: the packet
+        // would go nowhere, or to whatever happens to share it
+        if !discovery::usable_mac(&mac) {
+            return Err("that computer announced an unusable network address".into());
+        }
         let bytes: Vec<u8> = mac
             .split([':', '-'])
             .filter_map(|b| u8::from_str_radix(b, 16).ok())
@@ -183,7 +194,9 @@ impl Core {
                     if let (Some(mac), true) =
                         (&peer.info.mac, s.settings.is_paired(&peer.info.fingerprint))
                     {
-                        if s.settings.macs.get(&peer.info.fingerprint) != Some(mac) {
+                        if discovery::usable_mac(mac)
+                            && s.settings.macs.get(&peer.info.fingerprint) != Some(mac)
+                        {
                             s.settings
                                 .macs
                                 .insert(peer.info.fingerprint.clone(), mac.clone());
