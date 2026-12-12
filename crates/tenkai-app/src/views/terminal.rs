@@ -635,6 +635,9 @@ impl TerminalView {
             .flex_row()
             .items_center()
             .gap_4()
+            .px(px(24.))
+            .pt(px(16.))
+            .pb(px(12.))
             .child(
                 div()
                     .flex()
@@ -643,12 +646,17 @@ impl TerminalView {
                     .min_w_0()
                     .child(
                         div()
-                            .text_xl()
+                            .text_size(px(24.))
                             .font(fonts::display(FontWeight::BOLD))
                             .text_color(theme.fg)
                             .child(title),
                     )
-                    .child(div().text_sm().text_color(status_color).child(status)),
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .text_color(status_color)
+                            .child(status),
+                    ),
             )
             .child(
                 Button::new("terminal-close", "Close")
@@ -725,7 +733,7 @@ impl TerminalView {
                 div()
                     .text_sm()
                     .text_color(theme.muted)
-                    .child("No paired device yet. Pair one on Home, then come back here."),
+                    .child("No paired device yet. Pair one on the Devices tab, then come back here."),
             );
         }
 
@@ -778,7 +786,7 @@ impl TerminalView {
                     .flex_row()
                     .gap_2()
                     .child(
-                        Button::new("terminal-pair", "Pairing")
+                        Button::new("terminal-pair", "Pair a device")
                             .variant(ButtonVariant::Quiet)
                             .on_click(move |_, _, cx| {
                                 go_pairing.update(cx, |state, cx| {
@@ -789,7 +797,7 @@ impl TerminalView {
                             .render(theme),
                     )
                     .child(
-                        Button::new("terminal-home", "Home")
+                        Button::new("terminal-home", "Back")
                             .variant(ButtonVariant::Quiet)
                             .on_click(move |_, _, cx| {
                                 go_home.update(cx, |state, cx| {
@@ -913,7 +921,7 @@ impl TerminalView {
             .flex_1()
             .min_h_0()
             .p_3()
-            .rounded(theme.card_radius())
+            .rounded(theme.node_radius())
             .bg(theme.raised)
             .border_1()
             .border_color(theme.line)
@@ -980,18 +988,23 @@ impl Render for TerminalView {
             .size_full()
             .flex()
             .flex_col()
-            .gap_3()
-            .p_4()
-            .rounded(theme.card_radius())
             .bg(theme.ink)
             .font_family(fonts::BODY)
             .text_color(theme.fg)
             .child(self.header(&theme, cx))
-            .child(if self.model.is_some() {
-                self.terminal(&theme, cx)
-            } else {
-                self.picker(&theme, cx)
-            })
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .px(px(16.))
+                    .pb(px(16.))
+                    .child(if self.model.is_some() {
+                        self.terminal(&theme, cx)
+                    } else {
+                        self.picker(&theme, cx)
+                    }),
+            )
     }
 }
 

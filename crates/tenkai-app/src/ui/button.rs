@@ -98,9 +98,9 @@ impl Button {
             ButtonVariant::Primary => (theme.ink, theme.fg, None, None),
             ButtonVariant::Accent => (theme.ink, theme.accent, None, None),
             ButtonVariant::Quiet => (
-                theme.fg,
+                theme.muted,
                 gpui::rgba(0x00000000),
-                Some(theme.line),
+                None,
                 Some(theme.wash(0.06)),
             ),
             ButtonVariant::Danger => (
