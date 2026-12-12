@@ -13,7 +13,7 @@ use tenkai_app::{fonts, theme};
 use tenkai_core::{api::transfers::received_dir, settings::Sharing as SharingPrefs};
 
 use super::Shell;
-use crate::state::{AppState, Route};
+use crate::state::AppState;
 
 pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
     let theme = theme::current_for_app(cx);
@@ -193,7 +193,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
         .gap_4()
         .child(heading(
             &theme,
-            Route::Sharing.title(),
+            "Sharing",
             "What paired devices may open here, and where received files land.",
         ))
         .child(section.render(&theme))

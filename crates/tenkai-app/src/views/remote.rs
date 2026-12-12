@@ -15,7 +15,7 @@ use tenkai_app::ui::{Button, Section, Toggle};
 use tenkai_core::{Core, settings::PairedDevice};
 
 use super::{Shell, link, page_heading};
-use crate::state::{AppState, Route};
+use crate::state::{AppState, Sheet, Tab};
 
 /// One Core call the panel can make.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +33,15 @@ const TOGGLES: [(Action, &str); 3] = [
     (Action::Mirror, "Show its notifications here"),
 ];
 
+/// The device panel's "From <device>" slot. P4 fills this in.
+pub fn controls(
+    _state: &Entity<AppState>,
+    _fingerprint: &str,
+    _cx: &Context<Shell>,
+) -> AnyElement {
+    div().into_any_element()
+}
+
 pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
     let s = state.read(cx);
     let theme = theme::current_for_app(cx);
@@ -43,7 +52,8 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
         .and_then(|fp| s.device.paired.iter().find(|p| p.fingerprint == fp));
 
     let mut page = div().flex().flex_col().gap_4().child(page_heading(
-        Route::Remote,
+        "Remote",
+        "S10",
         "What this computer can use on a paired device, when that device shares it.",
         &theme,
     ));
@@ -55,7 +65,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
                     "Nothing to use yet. Pair a device first; this panel then shows its sound, microphone, notifications and shared folder.",
                     &theme,
                 ))
-                .child(link(state, Route::Pairing, "Pair a device", &theme, cx))
+                .child(link(state, Tab::Devices, "Pair a device", &theme, cx))
                 .render(&theme),
         );
         return page.into_any_element();
@@ -154,7 +164,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
                         if let Some(device) = device {
                             state.remote.select(&device);
                         }
-                        state.go(Route::Terminal);
+                        state.open(Sheet::Terminal);
                         cx.notify();
                     });
                 })

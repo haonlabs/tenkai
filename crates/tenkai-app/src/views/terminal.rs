@@ -29,7 +29,7 @@ use tenkai_app::{
 };
 use tenkai_core::{settings::PairedDevice, shell};
 
-use crate::state::{AppState, Route};
+use crate::state::{AppState, Tab};
 
 const FONT_SIZE: f32 = 13.0;
 const MIN_COLS: usize = 20;
@@ -661,7 +661,7 @@ impl TerminalView {
                         this.error = None;
                         let state = this.state.clone();
                         state.update(cx, |state, cx| {
-                            state.go(Route::Home);
+                            state.close_sheet();
                             cx.notify();
                         });
                     }))
@@ -782,7 +782,7 @@ impl TerminalView {
                             .variant(ButtonVariant::Quiet)
                             .on_click(move |_, _, cx| {
                                 go_pairing.update(cx, |state, cx| {
-                                    state.go(Route::Pairing);
+                                    state.show(Tab::Devices);
                                     cx.notify();
                                 });
                             })
@@ -793,7 +793,7 @@ impl TerminalView {
                             .variant(ButtonVariant::Quiet)
                             .on_click(move |_, _, cx| {
                                 go_home.update(cx, |state, cx| {
-                                    state.go(Route::Home);
+                                    state.close_sheet();
                                     cx.notify();
                                 });
                             })

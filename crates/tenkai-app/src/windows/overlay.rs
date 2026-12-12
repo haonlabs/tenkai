@@ -291,7 +291,7 @@ pub fn demo(cx: &mut App, state: Entity<AppState>) {
                     hover: Some((0.42, 0.86)),
                 },
             );
-            state.route = crate::state::Route::Portal;
+            state.show(crate::state::Tab::Feel);
             state.transfers.push(crate::state::TransferRow {
                 id: 99,
                 outgoing: true,

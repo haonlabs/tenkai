@@ -1,13 +1,17 @@
-//! One file per screen (plan §4). A2 leaves a working stub in each, plus the shell that switches
-//! between them; the S*/T1 pieces replace their own file and nothing else.
+//! One file per screen (plan §4). The shell draws the title bar, the tab header and body, the
+//! floating transfer card and pill, and the sheet over them; each view renders from [`AppState`].
 //!
 //! Every view renders from [`AppState`] (`read(cx)`) and changes it through the entity, so the
 //! window re-renders from Core events alone. No view holds its own copy of Core data.
+//!
+//! P1 keeps the old page renders (and their helpers) until P2–P9 replace them, so the module
+//! allows the temporary dead code P10 removes.
+#![allow(dead_code)]
 
 use gpui::prelude::*;
 use gpui::*;
 
-use crate::state::{AppState, Route};
+use crate::state::{AppState, Sheet, Tab};
 
 pub mod about;
 pub mod add_host;
@@ -49,29 +53,99 @@ pub fn rgba_from_hex(hex: &str) -> Rgba {
     }
 }
 
-/// The main window: title bar, sidebar, and whichever page `state.route` names.
+/// The main window: title bar, the tab header and body, and the sheets over them.
 pub struct Shell {
     state: Entity<AppState>,
     terminal: Entity<terminal::TerminalView>,
     observed_bounds: bool,
+    /// Focus target inside a sheet, so Escape reaches `CloseSheet` (and not the terminal).
+    sheet_focus: FocusHandle,
+    open_sheet: Option<Sheet>,
 }
 
 impl Shell {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         let terminal = cx.new(|cx| terminal::TerminalView::new(state.clone(), cx));
+        let sheet_focus = cx.focus_handle();
         Self {
             state,
             terminal,
             observed_bounds: false,
+            sheet_focus,
+            open_sheet: None,
         }
+    }
+
+    /// The frame over the tabs: a 70% scrim and one centred card. The content draws its own title.
+    fn sheet_frame(
+        &self,
+        sheet: Sheet,
+        theme: &tenkai_app::theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let width = match sheet {
+            Sheet::About => 448.,
+            Sheet::Update | Sheet::Outbox => 384.,
+            #[cfg(debug_assertions)]
+            Sheet::Marks => 760.,
+            Sheet::Terminal => 384.,
+        };
+        let content = match sheet {
+            Sheet::About => about::render(&self.state, theme, cx),
+            Sheet::Update => update_prompt::render(&self.state, theme, cx),
+            Sheet::Outbox => outbox::render(&self.state, theme, cx),
+            #[cfg(debug_assertions)]
+            Sheet::Marks => mark::render(&self.state, theme, cx),
+            Sheet::Terminal => unreachable!("the terminal fills the window"),
+        };
+
+        let mut scrim = div()
+            .id("sheet-scrim")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme.ink.alpha(0.7))
+            .occlude();
+        // Update is the one sheet a scrim click must not dismiss.
+        if sheet != Sheet::Update {
+            let entity = self.state.clone();
+            scrim = scrim.on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                entity.update(cx, |state, cx| {
+                    state.close_sheet();
+                    cx.notify();
+                });
+            }));
+        }
+        scrim
+            .child(
+                div()
+                    .id("sheet-card")
+                    .key_context("TENKAI_SHEET")
+                    .track_focus(&self.sheet_focus)
+                    .w(px(width))
+                    .max_h(px(650.))
+                    .flex()
+                    .flex_col()
+                    .rounded(theme.card_radius())
+                    .bg(theme.raised)
+                    .border_1()
+                    .border_color(theme.line)
+                    .shadow(theme.pop_shadow.clone())
+                    .overflow_y_scroll()
+                    .on_click(cx.listener(|_this, _: &ClickEvent, _window, cx| {
+                        cx.stop_propagation();
+                    }))
+                    .child(content),
+            )
+            .into_any_element()
     }
 }
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = self.state.read(cx);
-        let accent = accent(cx);
         let theme = tenkai_app::theme::current(window, cx);
         // The Windows caption glyphs follow the maximised state; repaint on resize.
         if !self.observed_bounds {
@@ -79,15 +153,68 @@ impl Render for Shell {
             cx.observe_window_bounds(window, |_, _, cx| cx.notify())
                 .detach();
         }
-        let route = state.route;
-        let peers = state.live_peers().len();
-        let paired = state.device.paired.len();
-        let screens = state.screens.len();
-        let status = match &state.kvm {
-            Some(kvm) => format!("driving {} @ {:.0}%", kvm.device, kvm.y * 100.0),
-            None if state.locked => "cursor lock on".to_string(),
-            None => "home".to_string(),
-        };
+        let sheet = self.state.read(cx).sheet;
+        // A sheet gets the focus so its Escape binding works; the terminal keeps its own focus.
+        if self.open_sheet != sheet {
+            self.open_sheet = sheet;
+            if sheet.is_some() {
+                window.focus(&self.sheet_focus, cx);
+            }
+        }
+
+        let mut content = div()
+            .id("content")
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0();
+        if sheet == Some(Sheet::Terminal) {
+            content = content.child(self.terminal.clone().into_any_element());
+        } else {
+            content = content.child(
+                div()
+                    .id("page")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .bg(theme.ink)
+                    .child(
+                        div()
+                            .w(px(704.))
+                            .mx_auto()
+                            .pt(px(24.))
+                            .pb(px(32.))
+                            .child(home::render(&self.state, cx)),
+                    ),
+            );
+
+            let snap = devices::Snapshot::read(&self.state, cx);
+            if let Some(pill) = home::kvm_strip(&snap, &theme) {
+                content = content.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(px(20.))
+                        .flex()
+                        .justify_center()
+                        .child(pill),
+                );
+            }
+            if !self.state.read(cx).transfers.is_empty() {
+                content = content.child(
+                    div()
+                        .absolute()
+                        .right(px(20.))
+                        .bottom(px(20.))
+                        .child(transfers::render(&self.state, cx)),
+                );
+            }
+            if let Some(sheet) = sheet {
+                content = content.child(self.sheet_frame(sheet, &theme, cx));
+            }
+        }
 
         div()
             .size_full()
@@ -99,57 +226,26 @@ impl Render for Shell {
             .on_action(
                 cx.listener(|_this, _: &crate::HideMain, window, _cx| window.remove_window()),
             )
+            .on_action(cx.listener(|this, _: &crate::CloseSheet, _window, cx| {
+                let entity = this.state.clone();
+                entity.update(cx, |state, cx| {
+                    if !matches!(
+                        state.sheet,
+                        None | Some(Sheet::Update) | Some(Sheet::Terminal)
+                    ) {
+                        state.close_sheet();
+                        cx.notify();
+                    }
+                });
+            }))
             .child(title_bar::render(
                 &self.state,
                 &theme,
                 window.is_maximized(),
                 cx,
             ))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h_0()
-                    .child(sidebar(
-                        &self.state,
-                        route,
-                        accent,
-                        &theme,
-                        peers,
-                        paired,
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .id("page")
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_y_scroll()
-                            .bg(theme.ink)
-                            .text_color(theme.fg)
-                            .p_6()
-                            .child(page(route, &self.state, &self.terminal, &theme, window, cx)),
-                    ),
-            )
-            .child(
-                div()
-                    .h(px(24.))
-                    .flex_none()
-                    .px_4()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .border_t_1()
-                    .border_color(theme.line)
-                    .text_xs()
-                    .text_color(theme.faint)
-                    .child(format!(
-                        "{peers} live · {paired} paired · {screens} screen(s)"
-                    ))
-                    .child(status),
-            )
-            // A pairing request covers the whole window, sidebar included, wherever the user is.
+            .child(content)
+            // A pairing request covers the whole window, tabs and sheets included.
             .when_some(
                 pairing::prompt_modal(&self.state, &theme, cx),
                 |shell, prompt| shell.child(prompt),
@@ -157,266 +253,13 @@ impl Render for Shell {
     }
 }
 
-fn sidebar(
-    state: &Entity<AppState>,
-    route: Route,
-    accent: Rgba,
+/// A page heading kept for the old page renders the later pieces still delete.
+pub fn page_heading(
+    title: &str,
+    piece: &str,
+    note: &str,
     theme: &tenkai_app::theme::Theme,
-    peers: usize,
-    paired: usize,
-    cx: &Context<Shell>,
-) -> Stateful<Div> {
-    div()
-        .id("sidebar")
-        .w(px(208.))
-        .flex_none()
-        .h_full()
-        .flex()
-        .flex_col()
-        .gap_0p5()
-        .p_3()
-        .overflow_y_scroll()
-        .border_r_1()
-        .border_color(theme.line)
-        .bg(theme.raised)
-        .child(section_label(theme, "Nearby"))
-        .child(nav_item(
-            state,
-            Route::Home,
-            route,
-            format!("Home · {peers} live"),
-            accent,
-            theme,
-            cx,
-        ))
-        .child(nav_item(
-            state,
-            Route::Devices,
-            route,
-            "Devices".into(),
-            accent,
-            theme,
-            cx,
-        ))
-        .child(nav_item(
-            state,
-            Route::Pairing,
-            route,
-            "Pairing".into(),
-            accent,
-            theme,
-            cx,
-        ))
-        .child(section_label(theme, "This computer"))
-        .child(nav_item(
-            state,
-            Route::Checks,
-            route,
-            "Checks".into(),
-            accent,
-            theme,
-            cx,
-        ))
-        .child(nav_item(
-            state,
-            Route::Calibrate,
-            route,
-            "Calibrate".into(),
-            accent,
-            theme,
-            cx,
-        ))
-        .child(nav_item(
-            state,
-            Route::Mark,
-            route,
-            "Marks".into(),
-            accent,
-            theme,
-            cx,
-        ))
-        .child(nav_item(
-            state,
-            Route::Portal,
-            route,
-            "Portal".into(),
-            accent,
-            theme,
-            cx,
-        ))
-        .child(section_label(theme, "Across the link"))
-        .child(nav_item(
-            state,
-            Route::Transfers,
-            route,
-            "Transfers".into(),
-            accent,
-            theme,
-            cx,
-        ))
-        .child(nav_item(
-            state,
-            Route::Remote,
-            route,
-            "Remote".into(),
-            accent,
-            theme,
-            cx,
-        ))
-        .child(nav_item(
-            state,
-            Route::Terminal,
-            route,
-            "Terminal".into(),
-            accent,
-            theme,
-            cx,
-        ))
-        .child(nav_item(
-            state,
-            Route::ClipHistory,
-            route,
-            "Clip history".into(),
-            accent,
-            theme,
-            cx,
-        ))
-        .child(nav_item(
-            state,
-            Route::Outbox,
-            route,
-            "Outbox".into(),
-            accent,
-            theme,
-            cx,
-        ))
-        .child(section_label(theme, "This app"))
-        .child(nav_item(
-            state,
-            Route::Sharing,
-            route,
-            "Sharing".into(),
-            accent,
-            theme,
-            cx,
-        ))
-        .child(nav_item(
-            state,
-            Route::Pointer,
-            route,
-            "Pointer".into(),
-            accent,
-            theme,
-            cx,
-        ))
-        .child(nav_item(
-            state,
-            Route::About,
-            route,
-            "About".into(),
-            accent,
-            theme,
-            cx,
-        ))
-        .child(nav_item(
-            state,
-            Route::UpdatePrompt,
-            route,
-            "Update".into(),
-            accent,
-            theme,
-            cx,
-        ))
-        .child(div().flex_1())
-        .child(
-            div()
-                .text_xs()
-                .text_color(theme.faint)
-                .child(format!("{paired} paired · v{}", env!("CARGO_PKG_VERSION"))),
-        )
-}
-
-fn section_label(theme: &tenkai_app::theme::Theme, text: &'static str) -> Div {
-    div()
-        .px_2()
-        .pt_3()
-        .pb_1()
-        .text_xs()
-        .text_color(theme.faint)
-        .child(text)
-}
-
-fn nav_item(
-    state: &Entity<AppState>,
-    target: Route,
-    current: Route,
-    label: String,
-    accent: Rgba,
-    theme: &tenkai_app::theme::Theme,
-    cx: &Context<Shell>,
-) -> Stateful<Div> {
-    let active = target == current;
-    let entity = state.clone();
-    let wash = theme.wash(0.06);
-    let muted = theme.muted;
-    let text = theme.fg;
-    let accent_text = theme.accent_text;
-    div()
-        .id(("nav", target as usize))
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .text_sm()
-        .cursor_pointer()
-        .when(active, |d| d.bg(accent.alpha(0.16)).text_color(accent_text))
-        .when(!active, |d| {
-            d.text_color(muted)
-                .hover(move |s| s.bg(wash).text_color(text))
-        })
-        .child(label)
-        .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
-            entity.update(cx, |state, cx| {
-                state.go(target);
-                cx.notify();
-            });
-        }))
-}
-
-/// Dispatch one page; adding a `Route` without a view is a compile error here.
-///
-/// `&mut` so a screen can create a widget entity during its first paint (Home's add-by-IP field),
-/// and `theme`/`window` for the screen's colours (dark or light).
-fn page(
-    route: Route,
-    state: &Entity<AppState>,
-    terminal: &Entity<terminal::TerminalView>,
-    theme: &tenkai_app::theme::Theme,
-    window: &Window,
-    cx: &mut Context<Shell>,
-) -> AnyElement {
-    match route {
-        Route::Home => home::render(state, cx),
-        Route::Devices => devices::render(state, cx),
-        Route::AddHost => add_host::render(state, cx),
-        Route::Mark => mark::render(state, theme, cx),
-        Route::Pairing => pairing::render(state, theme, cx),
-        Route::Checks => checks::render(state, theme, cx),
-        Route::Calibrate => calibrate::render(state, window, cx),
-        Route::Portal => portal::render(state, theme, cx),
-        Route::Transfers => transfers::render(state, cx),
-        Route::Sharing => sharing::render(state, cx),
-        Route::Pointer => pointer::render(state, cx),
-        Route::Outbox => outbox::render(state, theme, cx),
-        Route::ClipHistory => clip_history::render(state, theme, cx),
-        Route::Remote => remote::render(state, cx),
-        Route::Terminal => terminal.clone().into_any_element(),
-        Route::About => about::render(state, theme, cx),
-        Route::UpdatePrompt => update_prompt::render(state, theme, cx),
-    }
-}
-
-/// Every page starts with this: what the screen is for, in the current appearance.
-pub fn page_heading(route: Route, note: &str, theme: &tenkai_app::theme::Theme) -> Div {
+) -> Div {
     let fg = theme.fg;
     let muted = theme.muted;
     let wash = theme.wash(0.06);
@@ -435,7 +278,7 @@ pub fn page_heading(route: Route, note: &str, theme: &tenkai_app::theme::Theme) 
                         .text_xl()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(fg)
-                        .child(route.title()),
+                        .child(title.to_string()),
                 )
                 .child(
                     div()
@@ -445,7 +288,7 @@ pub fn page_heading(route: Route, note: &str, theme: &tenkai_app::theme::Theme) 
                         .bg(wash)
                         .text_xs()
                         .text_color(muted)
-                        .child(route.piece()),
+                        .child(piece.to_string()),
                 ),
         )
         .child(div().text_sm().text_color(muted).child(note.to_string()))
@@ -462,10 +305,10 @@ pub fn card() -> Div {
         .border_1()
 }
 
-/// A button that goes to `route`. Shared by Home and the panels.
+/// A button that switches to `tab`. Shared by the old page renders the later pieces replace.
 pub fn link(
     state: &Entity<AppState>,
-    route: Route,
+    tab: Tab,
     label: impl Into<String>,
     theme: &tenkai_app::theme::Theme,
     cx: &Context<Shell>,
@@ -477,7 +320,7 @@ pub fn link(
     let hover = theme.wash(0.12);
     div()
         .id(ElementId::Name(
-            format!("link-{}-{label}", route as usize).into(),
+            format!("link-{}-{label}", tab as usize).into(),
         ))
         .px_3()
         .py_1p5()
@@ -490,7 +333,7 @@ pub fn link(
         .child(label)
         .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
             entity.update(cx, |state, cx| {
-                state.go(route);
+                state.show(tab);
                 cx.notify();
             });
         }))

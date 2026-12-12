@@ -18,76 +18,64 @@ use tenkai_core::{
     settings::{Look, Motion},
 };
 
-/// The main window's page. One variant per screen in the plan, so a missing view is a compile error.
+/// The three tabs in the header. Every old sidebar page now lives in one of these.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Route {
+pub enum Tab {
     #[default]
-    Home,
     Devices,
-    AddHost,
-    Mark,
-    Pairing,
-    Checks,
-    Calibrate,
-    Portal,
-    Transfers,
+    Feel,
     Sharing,
-    Pointer,
-    Outbox,
-    ClipHistory,
-    Remote,
-    Terminal,
-    About,
-    UpdatePrompt,
 }
 
-impl Route {
-    #[cfg(test)]
-    pub const ALL: [Route; 17] = [
-        Route::Home,
-        Route::Devices,
-        Route::AddHost,
-        Route::Mark,
-        Route::Pairing,
-        Route::Checks,
-        Route::Calibrate,
-        Route::Portal,
-        Route::Transfers,
-        Route::Sharing,
-        Route::Pointer,
-        Route::Outbox,
-        Route::ClipHistory,
-        Route::Remote,
-        Route::Terminal,
-        Route::About,
-        Route::UpdatePrompt,
-    ];
+impl Tab {
+    pub const ALL: [Tab; 3] = [Tab::Devices, Tab::Feel, Tab::Sharing];
 
-    /// The screen's name in the sidebar and as a page title.
-    pub fn title(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Route::Home => "Home",
-            Route::Devices => "Devices",
-            Route::AddHost => "Add by IP",
-            Route::Mark => "Marks",
-            Route::Pairing => "Pairing",
-            Route::Checks => "Checks",
-            Route::Calibrate => "Calibrate",
-            Route::Portal => "Portal",
-            Route::Transfers => "Transfers",
-            Route::Sharing => "Sharing",
-            Route::Pointer => "Pointer",
-            Route::Outbox => "Outbox",
-            Route::ClipHistory => "Clip history",
-            Route::Remote => "Remote",
-            Route::Terminal => "Terminal",
-            Route::About => "About",
-            Route::UpdatePrompt => "Update",
+            Tab::Devices => "Devices",
+            Tab::Feel => "Feel",
+            Tab::Sharing => "Sharing",
         }
     }
+}
 
-    /// A screen name from the shell's route hook (`TENKAI_ROUTE`), tolerant of case,
-    /// spaces, dashes and underscores. Debug builds only; release builds ignore the hook.
+/// A sheet over the tabs. Terminal takes the window instead of drawing a sheet frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sheet {
+    About,
+    Update,
+    Outbox,
+    Terminal,
+    #[cfg(debug_assertions)]
+    Marks,
+}
+
+impl Sheet {
+    /// The sheet's title, for the shell's frame and tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn label(self) -> &'static str {
+        match self {
+            Sheet::About => "About",
+            Sheet::Update => "Update",
+            Sheet::Outbox => "Outbox",
+            Sheet::Terminal => "Terminal",
+            #[cfg(debug_assertions)]
+            Sheet::Marks => "Marks",
+        }
+    }
+}
+
+/// Where `TENKAI_ROUTE` starts the window: a tab, or a sheet over the default tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Tab(Tab),
+    Sheet(Sheet),
+}
+
+impl Place {
+    /// A place name from the shell's route hook (`TENKAI_ROUTE`), tolerant of case,
+    /// spaces, dashes and underscores. Old page names map onto their new home.
+    /// Debug builds only; release builds ignore the hook.
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     pub fn parse(name: &str) -> Option<Self> {
         let name = name
@@ -95,59 +83,32 @@ impl Route {
             .to_ascii_lowercase()
             .replace([' ', '-', '_'], "");
         Some(match name.as_str() {
-            "home" => Self::Home,
-            "devices" => Self::Devices,
-            "addbyip" | "addhost" => Self::AddHost,
-            "mark" | "marks" => Self::Mark,
-            "pairing" => Self::Pairing,
-            "checks" => Self::Checks,
-            "calibrate" => Self::Calibrate,
-            "portal" => Self::Portal,
-            "transfers" => Self::Transfers,
-            "sharing" => Self::Sharing,
-            "pointer" => Self::Pointer,
-            "outbox" => Self::Outbox,
-            "clip" | "cliphistory" => Self::ClipHistory,
-            "remote" => Self::Remote,
-            "terminal" => Self::Terminal,
-            "about" => Self::About,
-            "update" | "updateprompt" => Self::UpdatePrompt,
+            "home" | "devices" | "pairing" | "checks" | "calibrate" | "remote" | "addbyip"
+            | "addhost" => Self::Tab(Tab::Devices),
+            "feel" | "pointer" | "portal" => Self::Tab(Tab::Feel),
+            "sharing" | "clip" | "cliphistory" | "transfers" => Self::Tab(Tab::Sharing),
+            "about" => Self::Sheet(Sheet::About),
+            "update" | "updateprompt" => Self::Sheet(Sheet::Update),
+            "outbox" => Self::Sheet(Sheet::Outbox),
+            "terminal" => Self::Sheet(Sheet::Terminal),
+            #[cfg(debug_assertions)]
+            "mark" | "marks" => Self::Sheet(Sheet::Marks),
             _ => return None,
         })
-    }
-
-    /// The piece that fills this stub in.
-    pub fn piece(self) -> &'static str {
-        match self {
-            Route::Home => "S2",
-            Route::Devices => "S2",
-            Route::AddHost => "S2",
-            Route::Mark => "S3",
-            Route::Pairing => "S4",
-            Route::Checks => "S4",
-            Route::Calibrate => "S5",
-            Route::Portal => "S6",
-            Route::Transfers => "S7",
-            Route::Sharing | Route::Pointer => "S8",
-            Route::Outbox | Route::ClipHistory => "S9",
-            Route::Remote => "S10",
-            Route::Terminal => "T1",
-            Route::About | Route::UpdatePrompt => "S11",
-        }
     }
 }
 
 /// Debug builds can open straight on a screen (`TENKAI_ROUTE=pairing|checks`), for screenshots
-/// without a second device to click through the sidebar. Release builds always take the normal route.
+/// without a second device to click through the tabs. Release builds always take the normal route.
 #[cfg(debug_assertions)]
-fn demo_route() -> Option<Route> {
+fn demo_route() -> Option<Place> {
     std::env::var("TENKAI_ROUTE")
         .ok()
-        .and_then(|name| Route::parse(&name))
+        .and_then(|name| Place::parse(&name))
 }
 
 #[cfg(not(debug_assertions))]
-fn demo_route() -> Option<Route> {
+fn demo_route() -> Option<Place> {
     None
 }
 
@@ -207,12 +168,14 @@ pub struct RemotePanel {
     pub mic: bool,
     pub mirror: bool,
     /// a Core call for this panel is still running
+    #[allow(dead_code)] // used by the Remote panel P4 fills in
     pub busy: bool,
     pub error: Option<String>,
 }
 
 impl RemotePanel {
     /// Point the panel at `device`. A different device starts with everything off and no error.
+    #[allow(dead_code)] // the tile and Terminal button call this once the panel has a slot
     pub fn select(&mut self, device: &str) {
         if self.device.as_deref() != Some(device) {
             *self = Self::default();
@@ -250,7 +213,10 @@ pub struct AppState {
     pub device: Device,
     pub peers: HashMap<String, Peer>,
     pub screens: Vec<Rect>,
-    pub route: Route,
+    /// the tab in the header
+    pub tab: Tab,
+    /// the sheet over the tabs; `None` when the tab is in front
+    pub sheet: Option<Sheet>,
     pub overlays: HashMap<String, OverlayState>,
     pub prompts: Vec<PairPrompt>,
     pub pair_codes: HashMap<String, String>,
@@ -276,11 +242,12 @@ impl AppState {
             let s = core.state.lock().unwrap();
             (s.settings.look, s.settings.sound, s.outbox.clone())
         };
-        // a launch that was handed files (`--send`) opens on the Outbox, like the Tauri build
-        let route = if outbox.is_empty() {
-            Route::Home
-        } else {
-            Route::Outbox
+        // a launch that was handed files (`--send`) opens the Outbox sheet, like the Tauri build
+        let (tab, sheet) = match demo_route() {
+            Some(Place::Tab(tab)) => (tab, None),
+            Some(Place::Sheet(sheet)) => (Tab::default(), Some(sheet)),
+            None if outbox.is_empty() => (Tab::default(), None),
+            None => (Tab::default(), Some(Sheet::Outbox)),
         };
         Self {
             core,
@@ -288,7 +255,8 @@ impl AppState {
             device,
             peers: HashMap::new(),
             screens,
-            route: demo_route().unwrap_or(route),
+            tab,
+            sheet,
             overlays: HashMap::new(),
             prompts: Vec::new(),
             pair_codes: HashMap::new(),
@@ -339,7 +307,7 @@ impl AppState {
             Event::Update { done, total } => self.update = Some((done, total)),
             Event::Outbox => {
                 self.sync();
-                self.route = Route::Outbox;
+                self.open(Sheet::Outbox);
             }
             Event::ClipHistory => self.clip_revision = self.clip_revision.wrapping_add(1),
             Event::AudioStopped { mic, device, error } => {
@@ -371,7 +339,7 @@ impl AppState {
                     addr: peer.addr.to_string(),
                     code,
                 });
-                self.route = Route::Pairing;
+                // the modal covers the window wherever the user is; no page changes
             }
             Event::PairRequestClosed(id) => self.prompts.retain(|p| p.id != id),
             Event::PairCode { fingerprint, code } => {
@@ -425,8 +393,19 @@ impl AppState {
             .any(|p| p.fingerprint == fingerprint)
     }
 
-    pub fn go(&mut self, route: Route) {
-        self.route = route;
+    /// Switch tabs; a sheet in front closes, because the user asked for the tab.
+    pub fn show(&mut self, tab: Tab) {
+        self.tab = tab;
+        self.sheet = None;
+    }
+
+    /// Open a sheet over the current tab.
+    pub fn open(&mut self, sheet: Sheet) {
+        self.sheet = Some(sheet);
+    }
+
+    pub fn close_sheet(&mut self) {
+        self.sheet = None;
     }
 
     /// The click tick; persisted with the rest of the settings.
@@ -438,6 +417,7 @@ impl AppState {
     }
 
     /// Accent, motion and glow strength (Calibrate's controls).
+    #[allow(dead_code)] // the Feel and panel look controls use this
     pub fn set_look(&mut self, look: Look) {
         self.look = look;
         let mut s = self.core.state.lock().unwrap();
@@ -693,15 +673,27 @@ mod tests {
             peer: peer("alpha", Instant::now()),
             code: "123456".into(),
         });
-        assert_eq!(
-            app.route,
-            Route::Pairing,
-            "an incoming prompt brings the window to Pairing"
-        );
-        assert_eq!(app.prompts.len(), 1);
+        assert_eq!(app.prompts.len(), 1, "an incoming prompt is queued");
         assert_eq!(app.prompts[0].code, "123456");
         app.apply(Event::PairRequestClosed(7));
         assert!(app.prompts.is_empty());
+    }
+
+    #[test]
+    fn tabs_replace_the_sheet_and_the_outbox_opens_it() {
+        let mut app = harness();
+        app.show(Tab::Feel);
+        assert_eq!(app.tab, Tab::Feel);
+        app.open(Sheet::About);
+        assert_eq!(app.sheet, Some(Sheet::About));
+        app.show(Tab::Sharing);
+        assert_eq!(app.tab, Tab::Sharing);
+        assert_eq!(app.sheet, None, "switching tabs closes the sheet");
+
+        app.apply(Event::Outbox);
+        assert_eq!(app.sheet, Some(Sheet::Outbox));
+        app.close_sheet();
+        assert_eq!(app.sheet, None);
     }
 
     #[test]
@@ -791,21 +783,65 @@ mod tests {
     }
 
     #[test]
-    fn route_names_parse_for_the_screenshot_hook() {
-        assert_eq!(Route::parse("home"), Some(Route::Home));
-        assert_eq!(Route::parse("Add by IP"), Some(Route::AddHost));
-        assert_eq!(Route::parse("clip-history"), Some(Route::ClipHistory));
-        assert_eq!(Route::parse("CLIP_HISTORY"), Some(Route::ClipHistory));
-        assert_eq!(Route::parse("update"), Some(Route::UpdatePrompt));
-        assert_eq!(Route::parse("not-a-screen"), None);
+    fn old_screen_names_parse_to_their_new_place() {
+        for name in [
+            "home",
+            "devices",
+            "pairing",
+            "checks",
+            "calibrate",
+            "Add by IP",
+            "remote",
+        ] {
+            assert_eq!(
+                Place::parse(name),
+                Some(Place::Tab(Tab::Devices)),
+                "{name} lives on Devices"
+            );
+        }
+        for name in ["pointer", "portal"] {
+            assert_eq!(Place::parse(name), Some(Place::Tab(Tab::Feel)));
+        }
+        for name in ["sharing", "clip-history", "CLIP_HISTORY", "transfers"] {
+            assert_eq!(Place::parse(name), Some(Place::Tab(Tab::Sharing)));
+        }
+        assert_eq!(Place::parse("about"), Some(Place::Sheet(Sheet::About)));
+        assert_eq!(Place::parse("update"), Some(Place::Sheet(Sheet::Update)));
+        assert_eq!(
+            Place::parse("update-prompt"),
+            Some(Place::Sheet(Sheet::Update))
+        );
+        assert_eq!(Place::parse("outbox"), Some(Place::Sheet(Sheet::Outbox)));
+        assert_eq!(
+            Place::parse("terminal"),
+            Some(Place::Sheet(Sheet::Terminal))
+        );
+        assert_eq!(Place::parse("not-a-screen"), None);
     }
 
     #[test]
-    fn route_metadata_covers_every_screen() {
-        for route in Route::ALL {
-            assert!(!route.title().is_empty());
-            assert!(route.piece().starts_with('S') || route.piece() == "T1");
+    fn every_tab_and_sheet_has_a_name() {
+        for tab in Tab::ALL {
+            assert_eq!(Place::parse(tab.label()), Some(Place::Tab(tab)));
+            assert!(!tab.label().is_empty());
         }
-        assert_eq!(Route::ALL.len(), 17);
+        for sheet in [
+            Sheet::About,
+            Sheet::Update,
+            Sheet::Outbox,
+            Sheet::Terminal,
+        ] {
+            assert_eq!(
+                Place::parse(sheet.label()),
+                Some(Place::Sheet(sheet)),
+                "{} parses back to its sheet",
+                sheet.label()
+            );
+        }
+        #[cfg(debug_assertions)]
+        assert_eq!(
+            Place::parse(Sheet::Marks.label()),
+            Some(Place::Sheet(Sheet::Marks))
+        );
     }
 }

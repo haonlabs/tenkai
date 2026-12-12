@@ -1,247 +1,183 @@
-//! Home: this computer, every Tenkai nearby, and the doors to the panels it hosts.
+//! The tab shell: this computer's header row, the three tab pills, About, and the tab body.
 //!
-//! The device list is `devices::devices_section`, the same component the Devices page uses. Add by
-//! IP sits under it in a disclosure. Sharing and the panel links replace the React Home's stacked
-//! areas, with each area now a route of its own in the shell's sidebar.
+//! There is no sidebar. Devices hosts the device list and the add-by-IP disclosure; Feel holds the
+//! pointer and edge-light cards; Sharing holds what this computer shares and the clipboard. The
+//! floating transfer card and the using/locked pill are drawn by the shell over every tab.
 
 use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, Context, Div, Entity, FontWeight, Window, div, px};
 
 use super::devices::{self, Snapshot, palette};
-use super::{Shell, add_host};
+use super::{Shell, add_host, clip_history, pointer, portal, sharing};
 use tenkai_app::fonts;
 use tenkai_app::theme::Theme;
-use tenkai_app::ui::Button;
 
-use crate::state::{AppState, Route};
+use crate::state::{AppState, Sheet, Tab};
 
 pub fn render(state: &Entity<AppState>, cx: &mut Context<Shell>) -> AnyElement {
     let theme = palette(cx);
     let snap = Snapshot::read(state, cx);
     let core = state.read(cx).core.clone();
+    let tab = state.read(cx).tab;
 
-    let mut root = div()
+    let body = match tab {
+        Tab::Devices => div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(devices::devices_section(
+                &snap, state, &core, &theme, true,
+            ))
+            .child(add_host::disclosure(state, cx, &theme))
+            .into_any_element(),
+        Tab::Feel => div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap_4()
+            .child(pointer::render(state, cx))
+            .child(portal::render(state, &theme, cx))
+            .into_any_element(),
+        Tab::Sharing => div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap_4()
+            .child(sharing::render(state, cx))
+            .child(clip_history::render(state, &theme, cx))
+            .into_any_element(),
+    };
+
+    div()
         .flex()
         .flex_col()
-        .gap_6()
-        .child(header(&snap, state, &theme));
-
-    let mut devices_card = devices::section(
-        "Devices",
-        "Pair a computer, then place it around your screens.",
-        &theme,
-    )
-    .child(devices::devices_section(&snap, state, &core, &theme, true))
-    .child(add_host::disclosure(state, cx, &theme));
-    if !snap.offline.is_empty() {
-        devices_card = devices_card.child(
-            div()
-                .text_size(px(11.))
-                .text_color(theme.faint)
-                .child("Offline devices stay listed until you forget them. Tenkai wakes one that announced its network address."),
-        );
-    }
-    root = root.child(devices_card.render(&theme));
-
-    root = root.child(
-        devices::section(
-            "Sharing",
-            "What this computer offers, and what has moved between devices.",
-            &theme,
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap_2()
-                .child(panel_link(
-                    "sharing-link",
-                    "Sharing",
-                    Route::Sharing,
-                    state,
-                    &theme,
-                ))
-                .child(panel_link(
-                    "clip-history-link",
-                    "Clip history",
-                    Route::ClipHistory,
-                    state,
-                    &theme,
-                ))
-                .child(panel_link(
-                    "transfers-link",
-                    "Transfers",
-                    Route::Transfers,
-                    state,
-                    &theme,
-                ))
-                .child(panel_link(
-                    "outbox-link",
-                    "Outbox",
-                    Route::Outbox,
-                    state,
-                    &theme,
-                )),
-        )
-        .render(&theme),
-    );
-
-    root = root.child(
-        devices::section(
-            "Around this computer",
-            "The desk map, the connection check, pointer feel, and what runs across the link.",
-            &theme,
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap_2()
-                .child(panel_link(
-                    "calibrate-link",
-                    "Calibrate",
-                    Route::Calibrate,
-                    state,
-                    &theme,
-                ))
-                .child(panel_link(
-                    "checks-link",
-                    "Checks",
-                    Route::Checks,
-                    state,
-                    &theme,
-                ))
-                .child(panel_link(
-                    "marks-link",
-                    "Marks",
-                    Route::Mark,
-                    state,
-                    &theme,
-                ))
-                .child(panel_link(
-                    "pointer-link",
-                    "Pointer",
-                    Route::Pointer,
-                    state,
-                    &theme,
-                ))
-                .child(panel_link(
-                    "remote-link",
-                    "Remote",
-                    Route::Remote,
-                    state,
-                    &theme,
-                ))
-                .child(panel_link(
-                    "pairing-link",
-                    "Pairing",
-                    Route::Pairing,
-                    state,
-                    &theme,
-                ))
-                .child(panel_link(
-                    "portal-link",
-                    "Portal",
-                    Route::Portal,
-                    state,
-                    &theme,
-                ))
-                .child(panel_link(
-                    "terminal-link",
-                    "Terminal",
-                    Route::Terminal,
-                    state,
-                    &theme,
-                )),
-        )
-        .render(&theme),
-    );
-
-    if let Some(strip) = kvm_strip(&snap, &theme) {
-        root = root.child(strip);
-    }
-
-    root.into_any_element()
-}
-
-fn header(snap: &Snapshot, state: &Entity<AppState>, theme: &Theme) -> Div {
-    let about_state = state.clone();
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_3()
-        .child(devices::self_mark(&snap.me.fingerprint, 38., theme))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .truncate()
-                        .font_family(fonts::DISPLAY)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(17.))
-                        .text_color(theme.fg)
-                        .child(snap.me.alias.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(theme.muted)
-                        .child("This computer"),
-                ),
-        )
-        .child(
-            Button::new("home-about", "About")
-                .quiet()
-                .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut gpui::App| {
-                    about_state.update(cx, |state, cx| {
-                        state.go(Route::About);
-                        cx.notify();
-                    });
-                })
-                .render(theme),
-        )
-}
-
-fn panel_link(
-    id: &'static str,
-    label: &'static str,
-    route: Route,
-    state: &Entity<AppState>,
-    theme: &Theme,
-) -> AnyElement {
-    let entity = state.clone();
-    let hover = theme.wash(0.08);
-    div()
-        .id(id)
-        .px_3()
-        .py_1p5()
-        .rounded_full()
-        .bg(theme.wash(0.06))
-        .border_1()
-        .border_color(theme.line)
-        .text_size(px(12.5))
-        .text_color(theme.fg)
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover))
-        .child(label)
-        .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut gpui::App| {
-            entity.update(cx, |state, cx| {
-                state.go(route);
-                cx.notify();
-            });
-        })
+        .child(header(&snap, state, tab, &theme, cx))
+        .child(div().pt(px(20.)).child(body))
         .into_any_element()
 }
 
+fn header(
+    snap: &Snapshot,
+    state: &Entity<AppState>,
+    tab: Tab,
+    theme: &Theme,
+    cx: &mut Context<Shell>,
+) -> Div {
+    let update = state.read(cx).update.is_some();
+    let about_state = state.clone();
+    let hover = theme.fg;
+    let mut about = div().relative().child(
+        div()
+            .id("home-about")
+            .px_3()
+            .py_1p5()
+            .rounded_full()
+            .text_size(px(14.))
+            .text_color(theme.muted)
+            .cursor_pointer()
+            .hover(move |s| s.text_color(hover))
+            .child("About")
+            .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                about_state.update(cx, |state, cx| {
+                    state.open(Sheet::About);
+                    cx.notify();
+                });
+            }),
+    );
+    if update {
+        about = about.child(
+            div()
+                .absolute()
+                .top(px(5.))
+                .right(px(7.))
+                .size(px(6.))
+                .rounded_full()
+                .bg(theme.accent),
+        );
+    }
+
+    div()
+        .h(px(40.))
+        .flex()
+        .flex_row()
+        .items_center()
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .child(devices::self_mark(&snap.me.fingerprint, 34., theme))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .truncate()
+                                .font_family(fonts::DISPLAY)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(15.))
+                                .text_color(theme.fg)
+                                .child(snap.me.alias.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(theme.muted)
+                                .child("This computer"),
+                        ),
+                ),
+        )
+        .child(div().flex_1())
+        .child(tabs(state, tab, theme, cx))
+        .child(div().flex_1())
+        .child(about)
+}
+
+fn tabs(
+    state: &Entity<AppState>,
+    current: Tab,
+    theme: &Theme,
+    cx: &mut Context<Shell>,
+) -> Div {
+    let mut row = div().flex().flex_row().items_center().gap_2();
+    for (index, tab) in Tab::ALL.into_iter().enumerate() {
+        let selected = tab == current;
+        let entity = state.clone();
+        let hover = theme.fg;
+        row = row.child(
+            div()
+                .id(("tab", index))
+                .flex()
+                .items_center()
+                .h(px(32.))
+                .px(px(14.))
+                .rounded_full()
+                .text_size(px(14.))
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .when(selected, |d| d.bg(theme.fg).text_color(theme.ink))
+                .when(!selected, |d| {
+                    d.bg(theme.wash(0.06))
+                        .text_color(theme.muted)
+                        .hover(move |s| s.text_color(hover))
+                })
+                .child(tab.label())
+                .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                    entity.update(cx, |state, cx| {
+                        state.show(tab);
+                        cx.notify();
+                    });
+                })),
+        );
+    }
+    row
+}
+
 /// The React app's bottom toast: crossing now, locked here, or why the move failed.
-fn kvm_strip(snap: &Snapshot, theme: &Theme) -> Option<Div> {
+/// The shell pins it 20 px from the bottom over every tab.
+pub fn kvm_strip(snap: &Snapshot, theme: &Theme) -> Option<Div> {
     let (mark, text, tone) = if let Some(kvm) = &snap.kvm {
         let alias = snap
             .peers

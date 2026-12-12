@@ -13,7 +13,7 @@ use tenkai_app::ui::{Badge, Button, Tone};
 
 use super::Shell;
 use super::about::{mascot, notes_lines};
-use crate::state::{AppState, Route};
+use crate::state::AppState;
 use crate::updater;
 
 const LATEST: &str = "https://github.com/haonlabs/tenkai/releases/latest";
@@ -68,7 +68,7 @@ pub fn render(
     let entity = state.clone();
     let close = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
         entity.update(cx, |state, cx| {
-            state.go(Route::Home);
+            state.close_sheet();
             cx.notify();
         });
     };

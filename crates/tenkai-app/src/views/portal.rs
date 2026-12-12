@@ -30,7 +30,7 @@ use tenkai_app::{fonts, theme::Theme, ui::Section};
 
 use super::Shell;
 use crate::{
-    state::{AppState, Route, TransferState},
+    state::{AppState, Tab, TransferState},
     windows::overlay::{PILL_DEPTH, PILL_REACH},
 };
 
@@ -158,7 +158,7 @@ pub fn render(state: &Entity<AppState>, theme: &Theme, cx: &Context<Shell>) -> A
                                 .bg(theme.wash(0.06))
                                 .text_size(px(11.))
                                 .text_color(theme.muted)
-                                .child(Route::Portal.piece()),
+                                .child("S6"),
                         ),
                 )
                 .child(div().text_size(px(13.)).text_color(theme.muted).child(
@@ -190,7 +190,7 @@ fn calibrate_link(
         .child("Arrange them in Calibrate")
         .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
             entity.update(cx, |state, cx| {
-                state.go(Route::Calibrate);
+                state.show(Tab::Devices);
                 cx.notify();
             });
         }))

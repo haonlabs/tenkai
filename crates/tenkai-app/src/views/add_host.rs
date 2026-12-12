@@ -18,7 +18,7 @@ use tenkai_app::fonts;
 use tenkai_app::theme::Theme;
 use tenkai_app::ui::{Button, Disclosure, TextInput};
 
-use crate::state::{AppState, Route};
+use crate::state::AppState;
 
 #[derive(Default)]
 struct AddState {
@@ -41,7 +41,7 @@ pub fn render(state: &Entity<AppState>, cx: &mut Context<Shell>) -> gpui::AnyEle
         .flex_col()
         .gap_5()
         .child(heading(
-            Route::AddHost,
+            "Add by IP",
             "Tenkai by address, for networks that drop discovery multicast.",
             &theme,
         ))

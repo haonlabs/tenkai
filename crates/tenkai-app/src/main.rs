@@ -50,10 +50,10 @@ use tenkai_core::{
 };
 
 use host::{GeometryMap, HostLink, HostRequest};
-use state::{AppState, Route, spawn_event_drain};
+use state::{AppState, Place, Sheet, spawn_event_drain};
 use views::Shell;
 
-actions!(tenkai, [HideMain]);
+actions!(tenkai, [HideMain, CloseSheet]);
 
 thread_local! {
     static MAIN: RefCell<Option<AnyWindowHandle>> = const { RefCell::new(None) };
@@ -203,17 +203,20 @@ fn main() {
                 };
                 tenkai_app::theme::set_mode(cx, mode);
             }
-            let route = std::env::var("TENKAI_ROUTE")
+            let place = std::env::var("TENKAI_ROUTE")
                 .ok()
-                .and_then(|name| Route::parse(&name))
+                .and_then(|name| Place::parse(&name))
                 .or_else(|| {
                     std::env::var_os("TENKAI_TERMINAL_DEMO")
                         .is_some()
-                        .then_some(Route::Terminal)
+                        .then_some(Place::Sheet(Sheet::Terminal))
                 });
-            if let Some(route) = route {
+            if let Some(place) = place {
                 app_state.update(cx, |state, cx| {
-                    state.route = route;
+                    match place {
+                        Place::Tab(tab) => state.show(tab),
+                        Place::Sheet(sheet) => state.open(sheet),
+                    }
                     cx.notify();
                 });
             }
@@ -248,6 +251,7 @@ fn main() {
             KeyBinding::new("cmd-q", HideMain, None),
             KeyBinding::new("cmd-w", HideMain, None),
             KeyBinding::new("ctrl-q", HideMain, None),
+            KeyBinding::new("escape", CloseSheet, Some("TENKAI_SHEET")),
         ]);
 
         match tray::setup(app_state.read(cx)) {
@@ -371,7 +375,7 @@ fn main() {
                 }
                 if about {
                     loop_state.update(cx, |state, cx| {
-                        state.go(Route::About);
+                        state.open(Sheet::About);
                         cx.notify();
                     });
                     open = true;

@@ -13,7 +13,7 @@ use gpui::*;
 use tenkai_core::platform;
 
 use super::Shell;
-use crate::state::{AppState, Route};
+use crate::state::{AppState, Sheet};
 use crate::updater;
 use crate::views::card;
 use tenkai_app::ui::Button;
@@ -182,7 +182,7 @@ pub fn render(
                                 entity.update(cx, |_, cx| cx.notify());
                             } else {
                                 entity.update(cx, |state, cx| {
-                                    state.go(Route::Home);
+                                    state.close_sheet();
                                     cx.notify();
                                 });
                             }
@@ -282,7 +282,7 @@ fn update_card(theme: &tenkai_app::theme::Theme, ui: &Ui, state: &Entity<AppStat
                         let entity = state.clone();
                         move |_, _, cx| {
                             entity.update(cx, |state, cx| {
-                                state.go(Route::UpdatePrompt);
+                                state.open(Sheet::Update);
                                 cx.notify();
                             });
                         }

@@ -31,7 +31,7 @@ use tenkai_app::fonts;
 use tenkai_app::theme::{self, Mode, Theme};
 use tenkai_app::ui::{Button, ButtonVariant};
 
-use crate::state::{AppState, Kvm, Route};
+use crate::state::{AppState, Kvm, Tab};
 
 /// What a device can do right now. `Setup` only matters once paired; `Update` wins over everything,
 /// because a device on another wire version cannot pair or cross.
@@ -476,7 +476,7 @@ pub fn render(state: &Entity<AppState>, cx: &mut Context<Shell>) -> AnyElement {
         .flex()
         .flex_col()
         .gap_5()
-        .child(heading(Route::Devices, "Every Tenkai nearby, its state, and the actions on it. Right-click a device for its menu.", &theme))
+        .child(heading("Devices", "Every Tenkai nearby, its state, and the actions on it. Right-click a device for its menu.", &theme))
         .child(section("Devices", "Pair a computer, then place it around your screens.", &theme).child(devices_section(&snap, state, &core, &theme, true)).render(&theme))
         .into_any_element()
 }
@@ -1031,7 +1031,7 @@ fn selected_panel(
                 .quiet()
                 .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                     checks_state.update(cx, |state, cx| {
-                        state.go(Route::Checks);
+                        state.show(Tab::Devices);
                         cx.notify();
                     });
                 })
@@ -1370,7 +1370,7 @@ pub fn self_mark(seed: &str, size: f32, theme: &Theme) -> Div {
 }
 
 /// Page heading used by Home, Devices and Add by IP, so all three share one typographic scale.
-pub fn heading(route: Route, note: &str, theme: &Theme) -> Div {
+pub fn heading(title: &str, note: &str, theme: &Theme) -> Div {
     div()
         .flex()
         .flex_col()
@@ -1387,17 +1387,7 @@ pub fn heading(route: Route, note: &str, theme: &Theme) -> Div {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(22.))
                         .text_color(theme.fg)
-                        .child(route.title()),
-                )
-                .child(
-                    div()
-                        .px_2()
-                        .py_0p5()
-                        .rounded_full()
-                        .bg(theme.wash(0.08))
-                        .text_size(px(11.))
-                        .text_color(theme.muted)
-                        .child(route.piece()),
+                        .child(title.to_string()),
                 ),
         )
         .child(

@@ -590,6 +590,16 @@ fn device_mark(seed: &str, size: f32, state: State, selected: bool, theme: &Them
 // The screen
 // ---------------------------------------------------------------------------
 
+/// The device panel's "Where it sits" slot. P3 fills this in.
+pub fn placement(
+    _state: &Entity<AppState>,
+    _fingerprint: &str,
+    _window: &Window,
+    _cx: &Context<Shell>,
+) -> AnyElement {
+    div().into_any_element()
+}
+
 pub fn render(state: &Entity<AppState>, window: &Window, cx: &Context<Shell>) -> AnyElement {
     let theme = theme::current(window, cx);
     let s = state.read(cx);

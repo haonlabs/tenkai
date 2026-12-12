@@ -17,7 +17,7 @@ use tenkai_app::{fonts, theme};
 use tenkai_core::api::transfers::cancel;
 
 use super::Shell;
-use crate::state::{AppState, Route, TransferRow, TransferState};
+use crate::state::{AppState, TransferRow, TransferState};
 
 pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
     let theme = theme::current_for_app(cx);
@@ -52,7 +52,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
         .gap_4()
         .child(heading(
             &theme,
-            Route::Transfers.title(),
+            "Transfers",
             "Files in flight across the link, with speed, time left and the way back.",
         ))
         .child(stack)

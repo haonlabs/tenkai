@@ -19,7 +19,7 @@ use tenkai_core::{
 };
 
 use super::Shell;
-use crate::state::{AppState, PairPrompt, Route};
+use crate::state::{AppState, PairPrompt};
 use tenkai_app::{
     fonts,
     theme::Theme,
@@ -629,7 +629,7 @@ fn page_heading(theme: &Theme) -> Div {
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(px(24.))
                 .text_color(theme.fg)
-                .child(Route::Pairing.title()),
+                .child("Pairing"),
         )
         .child(
             div()

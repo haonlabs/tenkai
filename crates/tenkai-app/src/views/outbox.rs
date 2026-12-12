@@ -12,7 +12,7 @@ use gpui::*;
 use tenkai_app::ui::Button;
 
 use super::Shell;
-use crate::state::{AppState, Route};
+use crate::state::AppState;
 
 #[derive(Clone, Debug, Default)]
 struct Ui {
@@ -151,7 +151,7 @@ pub fn render(
                                 entity2.update(cx, |state, cx| {
                                     state.core.take_outbox();
                                     state.outbox.clear();
-                                    state.go(Route::Home);
+                                    state.close_sheet();
                                     cx.notify();
                                 });
                             } else {
@@ -170,7 +170,7 @@ pub fn render(
             entity.update(cx, |state, cx| {
                 state.core.take_outbox();
                 state.outbox.clear();
-                state.go(Route::Home);
+                state.close_sheet();
                 cx.notify();
             });
         }

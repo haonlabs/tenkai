@@ -18,12 +18,21 @@ use super::{
         step_color, step_mark,
     },
 };
-use crate::state::{AppState, Route};
+use crate::state::AppState;
 use tenkai_app::{
     fonts,
     theme::Theme,
     ui::{Button, Section},
 };
+
+/// The device panel's "Check connection" slot. P5 fills this in.
+pub fn connection(
+    _state: &Entity<AppState>,
+    _fingerprint: &str,
+    _cx: &Context<Shell>,
+) -> AnyElement {
+    div().into_any_element()
+}
 
 pub fn render(state: &Entity<AppState>, theme: &Theme, cx: &Context<Shell>) -> AnyElement {
     let s = state.read(cx);
@@ -190,7 +199,7 @@ fn page_heading(theme: &Theme) -> Div {
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(px(24.))
                 .text_color(theme.fg)
-                .child(Route::Checks.title()),
+                .child("Checks"),
         )
         .child(
             div()
