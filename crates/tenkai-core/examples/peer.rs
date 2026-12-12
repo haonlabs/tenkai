@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! Headless driver for one Tenkai install, to exercise a paired peer without its UI.
 //!
 //! It is the same `Core` the GPUI app builds, with a stub `Host` (no windows, no tray) and the

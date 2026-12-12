@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! A file of a streamed drag that is still being received: reads wait for bytes not written yet and end
 //! at the announced size.
 

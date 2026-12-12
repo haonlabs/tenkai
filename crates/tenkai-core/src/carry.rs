@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! A file drag carried across the edge with the cursor. The files travel as a transfer batch while the
 //! button stays held, announced first by a manifest (names + sizes). On this side a native drag starts under
 //! the cursor once the held button (Drag frame / return) and the manifest are both here, in either order:

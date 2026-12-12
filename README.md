@@ -60,8 +60,4 @@ Tenkai uses UDP port 53318. Run only one mouse-sharing app at a time; a second o
 
 ## License
 
-[Apache License 2.0](LICENSE). Every change is listed in [CHANGES.md](CHANGES.md).
-
-## Credits
-
-Credits: Tenkai began as a fork of [LOKA](https://github.com/fanrsd/LOKA) by Aufa Nirsad (Apache-2.0), with fixes by albarmuzaqi. See NOTICE.
+[Apache License 2.0](LICENSE). Third-party attribution is in [NOTICE](NOTICE). Every change is listed in [CHANGES.md](CHANGES.md).

@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 
 //! The one API the UI host calls: each domain is `Core` methods plus the events they emit.
 

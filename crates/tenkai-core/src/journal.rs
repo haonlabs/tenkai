@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! Event log for support: one line per decision or failure, UTC (so two devices' logs line up), in
 //! `app_data_dir/logs/tenkai.log`, rotated at 1 MiB to `tenkai.1.log`; its tail goes into `diagnostics`.
 

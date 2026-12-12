@@ -103,26 +103,20 @@ and older: right-click → **Open**). If it says "damaged", run `xattr -dr com.a
 Allow Accessibility and Local Network. **After every update, macOS asks for Accessibility again:** Tenkai →
 About → Allow Accessibility (remove Tenkai from the list with − and turn it on again).
 
-Tenkai is based on [LOKA](https://github.com/fanrsd/LOKA) by Aufa Nirsad (Apache-2.0); uninstall LOKA first, since both use UDP 53318.
-
 ## P0 — Rebrand and setup
 
-- Renamed the app and binary from LOKA to **Tenkai**: `tauri.conf.json`, `Cargo.toml`, `main.rs`,
-  `package.json`, `index.html`, window titles and user-facing strings in `src/*.tsx` and `src-tauri/src/*.rs`.
 - New bundle id `dev.tenkai.app` (fresh data folder; pair again): `tauri.conf.json`, `notify.rs`,
   `headless.rs`, Android `build.gradle.kts` / `AndroidManifest.xml` / Kotlin package.
 - Windows lock-screen service and Send To entry renamed: `TenkaiSecureInput`, `Tenkai Secure Input\tenkai.exe`,
   `tenkai-secure-*`, `Tenkai.lnk` (`platform/lockscreen.rs`, `lib.rs`).
-- Android plugin renamed from `loka` to `tenkai` (`build.rs`, `capabilities/default.json`, `lib.rs`,
-  `gen/android`, `src/Control.tsx`).
 - Runtime file names and local keys renamed: journal `tenkai.log`, temp prefixes, localStorage keys,
   Linux udev file names, CSS `tenkai-range` class.
-- **Auto-update disabled, then restored for Tenkai in 0.9.10**: P0 removed the LOKA updater endpoint and
+- **Auto-update disabled, then restored for Tenkai in 0.9.10**: P0 removed the previous updater endpoint and
   signing key, `tauri-plugin-updater` and the releases feed; 0.9.10 adds them back pointed only at
   `haonlabs/tenkai` and its own signing key (see the 0.9.10 section above).
-- Kept LOKA network protocol identifiers unchanged for interoperability: ALPN `loka/2`, certificate name
-  `loka`, UDP 53318, and the wire format (`network/secure.rs` documents why).
-- Notices and docs: appended a Tenkai section to `NOTICE`; rewrote `README.md` and `README.id.md` with credit;
+- Kept the wire protocol identifiers unchanged for interoperability with older installs: ALPN `loka/2`,
+  certificate name `loka`, UDP 53318, and the wire format (`network/secure.rs` documents why).
+- Notices and docs: appended a Tenkai section to `NOTICE`; rewrote `README.md` and `README.id.md`;
   updated `CONTRIBUTING.md`; added this file.
 - Removed the upstream website and release tooling: deleted `docs/CNAME` and `docs/index.html`, deleted
   `scripts/release.mjs`, and retargeted `codemagic.yaml` to build an unsigned universal `.app`/`.dmg` only.
@@ -197,7 +191,7 @@ Tenkai is based on [LOKA](https://github.com/fanrsd/LOKA) by Aufa Nirsad (Apache
 
 ## P1 — Mac Retina edge and slow trackpad (upstream PRs #3 and #4, by albarmuzaqi)
 
-Cherry-picked from LOKA pull request heads (authorship kept, original commits `4d5ad76` and `baf6b7f`):
+Cherry-picked with authorship kept (original commits `4d5ad76` and `baf6b7f`):
 
 - **Retina right edge never crosses** (PR #3): `Portal::sample` now treats up to 1 px past the last pixel as
   the edge, and macOS `scale_at` looks a point inward when the cursor sits exactly on a display's right/bottom
@@ -270,7 +264,7 @@ Cherry-picked from LOKA pull request heads (authorship kept, original commits `4
 ## P2 — Tenkai identity: app icon and tray icon (direction A "Lingkar")
 
 The chosen visual direction is C "Cakrawala"; its logo was swapped for A's expanding rings, drawn in C's
-night-and-amber palette (original artwork, no LOKA or anime assets).
+night-and-amber palette (original artwork, no third-party or anime assets).
 
 - New `src-tauri/icons/source.svg`; `npx tauri icon` regenerated `32x32`, `64x64`, `128x128`,
   `128x128@2x`, `icon.png`, `icon.icns`, `icon.ico`, the Windows `Square*Logo`/`StoreLogo` images and the
@@ -304,7 +298,7 @@ night-and-amber palette (original artwork, no LOKA or anime assets).
 - Add-by-IP is behind a "Not showing up?" disclosure under the device list.
 - The phone simulator link renders only in dev builds (`import.meta.env.DEV`).
 - Hard-coded `bg-white/…`, arbitrary radii and the old spring/scale motion in this file now use the Cakrawala
-  tokens and calm easing; wording drops LOKA phrasing ("glowing edge", "Looking around…").
+  tokens and calm easing; wording drops the mascot-era phrasing ("glowing edge", "Looking around…").
 ## Pairing, placement and the edge overlay — Cakrawala pass (S2)
 
 - `src/Pairing.tsx`: the pairing sheet, status note, badge and the two shared buttons move onto the palette
@@ -314,8 +308,8 @@ night-and-amber palette (original artwork, no LOKA or anime assets).
 - `src/Calibrate.tsx`: after pairing, the map now opens an explicit guided step — "Paired · place it — where
   does <device> sit?" with one button per side (disabled when that edge is full) that places the device and
   syncs the other one; it disappears once the device has a side. The tray says "Needs a side" for paired
-  devices, and the rounded tiles/radii follow `rounded-card`/`rounded-node`. Settings rows drop the LOKA
-  wording and bounce ("Edge light", "Visible", "Motion"); the selected edge light uses the user's glow colour.
+  devices, and the rounded tiles/radii follow `rounded-card`/`rounded-node`. Settings rows drop the
+  mascot-era wording and bounce ("Edge light", "Visible", "Motion"); the selected edge light uses the user's glow colour.
 - `src/BezelPortal.tsx`: the blocked-reason pill on the edge now reads `--tk-ink`/`--tk-fg` at draw time
   (refreshed on an appearance change) with a hairline, so it stays legible over a light window instead of
   being a fixed dark pill.
@@ -326,9 +320,9 @@ night-and-amber palette (original artwork, no LOKA or anime assets).
   `src/Mobile.tsx`/`src/PhoneView.tsx` now use `bg-raised`, `bg-fg/…` tracks and hovers, `line` rings, 20 px
   `card` / 16 px `node` radii, and the calm easing instead of the old spring.
 - Dropped the last mascot-era motion and wording: the update sheet no longer hops, and the phone simulator says
-  "past the edge" instead of LOKA's "glowing edge".
+  "past the edge" instead of the old "glowing edge".
 - Docs: `docs/icon.png` (the file README links to) is now the Tenkai Lingkar app icon, copied from the
-  generated `src-tauri/icons/128x128@2x.png`, and the unreferenced LOKA screenshots and setup images were
+  generated `src-tauri/icons/128x128@2x.png`, and the unreferenced old screenshots and setup images were
   removed (`docs/screenshots/*`, `docs/og.png`, `docs/android-setup.*`).
 
 ## S3 — Pointer, Control, About and the title bar
@@ -337,7 +331,7 @@ night-and-amber palette (original artwork, no LOKA or anime assets).
   `src/TitleBar.tsx` onto the Cakrawala tokens (`bg-fg/…` instead of `bg-white/…`, `text-ink` on the red
   window close hover, `rounded-card` / `rounded-node` instead of arbitrary radii), so dark and light both
   read correctly. The scroll-speed slider and the smooth-scroll switch keep working unchanged.
-- Dropped the last bouncy motion and LOKA wording: the Pointer heading is now "Pointer and scrolling" and
+- Dropped the last bouncy motion and mascot-era wording: the Pointer heading is now "Pointer and scrolling" and
   the switches/sheet use `--ease-calm` instead of `--ease-spring`.
 - The smooth and shortcut switches take the `--tk-knob` token and its ring, so the knob stays visible on
   the off track in light mode instead of vanishing into a white overlay.

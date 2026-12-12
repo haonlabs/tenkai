@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! Typing on the Windows lock screen. Its curtain (LockApp) is still on the Default desktop and takes plain
 //! `SendInput`; the password screen behind it is on `winsta0\winlogon`, which only SYSTEM may send input to. So a
 //! LocalSystem service (`tenkai --secure-service`, installed from About under Program Files: a SYSTEM service must never

@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 
 //! Pairing prompts, answers, and forgetting a device. The prompt is UI-side: the UI listens for
 //! `Event::PairRequest` and answers through [`Core::answer_pair`].

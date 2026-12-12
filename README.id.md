@@ -28,7 +28,7 @@ Build tidak ditandatangani, jadi macOS memblokir peluncuran pertama: klik kanan 
 - **Satu meja, satu penunjuk.** Geser kursor ke tepi layar dan kursor lanjut ke komputer berikutnya, ke arah mana pun. Keyboard ikut berpindah, jadi ketikan mendarat di tempat kursor berada.
 - **Bezel Portal.** Pilih bagian tepi layar yang menghadap komputer lain. Dorong kursor ke sana untuk menyeberang, dorong melewati sisi jauhnya untuk kembali. **Ctrl+Alt+Esc** atau ketuk **Ctrl** dua kali selalu membawa kursor pulang.
 - **Clipboard dan file ikut pindah.** Salin di satu komputer, tempel di komputer lain. Seret file melewati tepi, atau lepaskan di tepinya, dan file tiba di `Downloads/Tenkai` di mesin tujuan.
-- **Dipasangkan secara lokal, tanpa server.** Kedua layar menampilkan kode 6 digit yang sama untuk pairing. Setiap koneksi adalah QUIC di atas TLS 1.3, terikat ke fingerprint sertifikat tiap perangkat. Tanpa akun dan tanpa cloud.
+- **Dipasangkan langsung, tanpa server.** Kedua layar menampilkan kode 6 digit yang sama untuk pairing. Setiap koneksi adalah QUIC di atas TLS 1.3, terikat ke fingerprint sertifikat tiap perangkat. Tanpa akun dan tanpa cloud.
 - **Menunggu di tray.** Menutup jendela tidak menghentikan berbagi di latar belakang.
 
 Juga tersedia: berbagi folder, penerusan suara, pencerminan notifikasi, berbagi mikrofon, dan terminal bawaan.
@@ -60,8 +60,4 @@ Tenkai memakai port UDP 53318. Jalankan hanya satu aplikasi berbagi mouse pada s
 
 ## Lisensi
 
-[Apache License 2.0](LICENSE). Setiap perubahan tercatat di [CHANGES.md](CHANGES.md).
-
-## Kredit
-
-Kredit: Tenkai dimulai sebagai fork dari [LOKA](https://github.com/fanrsd/LOKA) karya Aufa Nirsad (Apache-2.0), dengan perbaikan oleh albarmuzaqi. Lihat NOTICE.
+[Apache License 2.0](LICENSE). Atribusi pihak ketiga ada di [NOTICE](NOTICE). Setiap perubahan tercatat di [CHANGES.md](CHANGES.md).

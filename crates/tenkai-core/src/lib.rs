@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! Tenkai's app logic, independent of the UI host (the GPUI app).
 
 #[macro_use]

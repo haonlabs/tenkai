@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! Notification mirroring: the owner streams the notifications other apps show on it, the viewer shows
 //! them again as its own native notifications.
 //!

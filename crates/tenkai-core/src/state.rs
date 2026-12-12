@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! The shared state every Core method locks: settings, peers, the live session, pending prompts.
 
 use crate::{

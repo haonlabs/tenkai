@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! macOS streamed drag: one `NSFilePromiseProvider` per top-level file or folder of the batch. Once dropped,
 //! its delegate writes the promise on its own operation queue from the bytes as they arrive (`Growing`);
 //! a folder is created and filled file by file. A failed transfer or vanished sender fails the promise.

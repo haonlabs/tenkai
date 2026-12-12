@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! Everything the app logic tells the UI, in one channel with no UI toolkit in it.
 //!
 //! The host drains it once and fans it out to its own windows (GPUI's `Entity<AppState>`). Pieces

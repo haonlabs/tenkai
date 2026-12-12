@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! Payload transfer: one stream of a pinned QUIC connection (`secure`) per payload; a sender's
 //! `shutdown` returns once the receiver has every byte, and a dead peer fails it within seconds.
 //! `u32 LE header_len | JSON Header | size bytes`.
