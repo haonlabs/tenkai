@@ -25,38 +25,15 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
     keep_clock(cx);
 
     let s = state.read(cx);
-    let mut stack = div().flex().flex_col().gap_2().w_full().max_w(px(520.));
-
-    if s.transfers.is_empty() {
-        stack = stack.child(
-            div()
-                .p_4()
-                .rounded(theme.node_radius())
-                .border_1()
-                .border_color(theme.line)
-                .bg(theme.raised)
-                .text_sm()
-                .text_color(theme.muted)
-                .child("No transfers yet. Files you send or receive appear here while they cross."),
-        );
-    }
+    if s.transfers.is_empty() { return div().into_any_element(); }
+    let mut stack = div().flex().flex_col().gap_2().w(px(320.));
 
     // newest first, as the React stack showed them
     for row in s.transfers.iter().rev() {
         stack = stack.child(transfer_row(row, now, &theme, state, cx));
     }
 
-    div()
-        .flex()
-        .flex_col()
-        .gap_4()
-        .child(heading(
-            &theme,
-            "Transfers",
-            "Files in flight across the link, with speed, time left and the way back.",
-        ))
-        .child(stack)
-        .into_any_element()
+    stack.p(px(14.)).rounded(px(16.)).bg(theme.raised).border_1().border_color(theme.line).shadow(theme.pop_shadow.clone()).into_any_element()
 }
 
 fn transfer_row(
@@ -159,11 +136,11 @@ fn transfer_row(
         )
         .child(
             div()
-                .h(px(6.))
+        .h(px(4.))
                 .w_full()
                 .rounded_full()
                 .overflow_hidden()
-                .bg(theme.wash(0.10))
+        .bg(theme.wash(0.08))
                 .child(div().h_full().rounded_full().bg(bar).w(relative(pct))),
         )
         .child(footer)
@@ -243,26 +220,6 @@ fn duration(secs: f64) -> String {
     }
 }
 
-fn heading(theme: &theme::Theme, title: &str, note: &str) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .font_family(fonts::DISPLAY)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_xl()
-                .text_color(theme.fg)
-                .child(title.to_string()),
-        )
-        .child(
-            div()
-                .text_sm()
-                .text_color(theme.muted)
-                .child(note.to_string()),
-        )
-}
 
 /// One repaint a second while this screen is open, so "time left" follows the clock between
 /// progress events. Started once per shell; a new window gets its own clock.
