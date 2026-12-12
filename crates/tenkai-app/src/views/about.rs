@@ -1,5 +1,5 @@
-//! About: the version, the release notes, the one-time permission fixes,
-//! diagnostics and the licences page (S11).
+//! About: the version, the update check, the one-time permission fixes,
+//! diagnostics, the changelog link and the licences page (S11).
 //!
 //! The React sheet fetched GitHub releases and the update feed from the
 //! WebView. Here both come from Rust on a background thread; the sheet only
@@ -23,6 +23,7 @@ use tenkai_app::ui::Button;
 
 const RELEASES_PAGE: &str = "https://github.com/haonlabs/tenkai/releases";
 const RELEASES_API: &str = "https://api.github.com/repos/haonlabs/tenkai/releases?per_page=10";
+const CHANGELOG_PAGE: &str = "https://github.com/haonlabs/tenkai/blob/main/CHANGES.md";
 /// Outfit's SIL OFL 1.1 text. It ships in the bundle as `OFL.txt` (Cargo.toml resources) and is
 /// shown here so the bundled display face's licence is reachable from About → Licences.
 const OUTFIT_LICENCE: &str = include_str!("../../assets/fonts/OFL.txt");
@@ -79,8 +80,6 @@ pub struct Release {
     tag: String,
     name: String,
     url: String,
-    date: String,
-    notes: String,
 }
 
 #[derive(Clone, Debug)]
@@ -244,14 +243,14 @@ fn about_body(
             el.child(card)
         })
         .child(diagnostics_card(theme, ui, state))
-        .when_some(notes_card(theme, ui), |el, card| el.child(card))
+        .child(changelog_line(theme))
         .when_some(ui.releases_error.clone(), |el, error| {
             el.child(
                 div()
                     .text_size(px(14.))
                     .line_height(px(22.))
                     .text_color(theme.danger)
-                    .child(format!("Couldn't load the release notes. {error}")),
+                    .child(format!("Couldn't load the release list. {error}")),
             )
         });
     body = body.child(links_card(theme, state));
@@ -638,74 +637,23 @@ fn diagnostics_card(theme: &tenkai_app::theme::Theme, ui: &Ui, state: &Entity<Ap
         )
 }
 
-fn notes_card(theme: &tenkai_app::theme::Theme, ui: &Ui) -> Option<Div> {
-    let releases = ui.releases.as_ref()?;
-    if releases.is_empty() {
-        return None;
-    }
-    let mut list = div().flex().flex_col().gap(px(20.));
-    for release in releases {
-        let mut note = div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .text_size(px(14.))
-            .line_height(px(22.))
-            .text_color(theme.muted);
-        for line in notes_lines(&release.notes) {
-            note = note.child(if line.bullet {
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap_2()
-                    .child(div().flex_none().text_color(theme.faint).child("•"))
-                    .child(div().flex_1().min_w_0().child(line.text))
-            } else {
-                div().child(line.text)
-            });
-        }
-        list = list.child(
+fn changelog_line(theme: &tenkai_app::theme::Theme) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(
             div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_baseline()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .font_family(DISPLAY)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(17.))
-                                .text_color(theme.fg)
-                                .child(release.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_size(px(12.))
-                                .text_color(theme.faint)
-                                .child(release_date(&release.date)),
-                        ),
-                )
-                .child(note),
-        );
-    }
-    Some(
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(section_heading(theme, "What's new"))
-            .child(list),
-    )
+                .text_size(px(14.))
+                .text_color(theme.muted)
+                .child("Full changelog:"),
+        )
+        .child(
+            text_button("about-changelog", "See what changed in each version", theme)
+                .on_click(|_, _, cx| cx.open_url(CHANGELOG_PAGE)),
+        )
 }
 
 fn links_card(theme: &tenkai_app::theme::Theme, state: &Entity<AppState>) -> Div {
@@ -934,22 +882,6 @@ fn is_newer(tag: &str, current: &str) -> bool {
     }
 }
 
-/// `2026-12-10T09:12:00Z` → `10 Dec 2026`; anything else is shown as-is.
-fn release_date(date: &str) -> String {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let day = date.get(..10).unwrap_or(date);
-    let parts: Vec<&str> = day.split('-').collect();
-    if parts.len() == 3
-        && let (Ok(month), Ok(day)) = (parts[1].parse::<usize>(), parts[2].parse::<u32>())
-        && let Some(name) = MONTHS.get(month.saturating_sub(1))
-    {
-        return format!("{day} {name} {}", parts[0]);
-    }
-    date.to_string()
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct NoteLine {
     pub bullet: bool,
@@ -988,8 +920,6 @@ struct GhRelease {
     tag_name: String,
     name: Option<String>,
     html_url: String,
-    published_at: String,
-    body: Option<String>,
     #[serde(default)]
     draft: bool,
     #[serde(default)]
@@ -1026,8 +956,6 @@ fn fetch_releases() -> Result<Vec<Release>, String> {
             tag: release.tag_name.clone(),
             name: release.name.unwrap_or(release.tag_name),
             url: release.html_url,
-            date: release.published_at,
-            notes: release.body.unwrap_or_default(),
         })
         .collect())
 }
@@ -1145,9 +1073,7 @@ fn start(state: Entity<AppState>, cx: &App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        NoteLine, OUTFIT_LICENCE, is_newer, notes_lines, release_date, third_party_overview,
-    };
+    use super::{NoteLine, OUTFIT_LICENCE, is_newer, notes_lines, third_party_overview};
 
     #[test]
     fn the_outfit_licence_is_reachable_and_complete() {
@@ -1161,12 +1087,6 @@ mod tests {
         assert!(is_newer("0.9.13", "0.9.12"));
         assert!(!is_newer("v0.9.12", "0.9.12"));
         assert!(!is_newer("nightly", "0.9.12"));
-    }
-
-    #[test]
-    fn release_dates_read_like_a_date() {
-        assert_eq!(release_date("2026-12-10T09:12:00Z"), "10 Dec 2026");
-        assert_eq!(release_date("soon"), "soon");
     }
 
     #[test]
