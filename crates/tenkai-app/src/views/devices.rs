@@ -118,6 +118,7 @@ pub struct Snapshot {
     pub pair_codes: HashMap<String, String>,
     pub kvm: Option<Kvm>,
     pub locked: bool,
+    pub paused: bool,
     pub notices: Vec<String>,
 }
 
@@ -145,6 +146,7 @@ impl Snapshot {
             pair_codes: s.pair_codes.clone(),
             kvm: s.kvm.clone(),
             locked: s.locked,
+            paused: s.paused,
             notices: s.notices.clone(),
         }
     }

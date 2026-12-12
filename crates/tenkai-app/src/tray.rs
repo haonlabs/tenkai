@@ -9,7 +9,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use tenkai_core::DRIVING;
+use tenkai_core::{DRIVING, pause};
 
 use crate::state::AppState;
 
@@ -27,6 +27,7 @@ static HIDE_REQUESTED: AtomicBool = AtomicBool::new(false);
 pub enum Action {
     Open,
     About,
+    Pause,
     Disconnect,
     Quit,
     /// "Control <device>" for the paired device with this fingerprint.
@@ -37,6 +38,7 @@ pub fn action(id: &str) -> Option<Action> {
     Some(match id {
         "open" => Action::Open,
         "about" => Action::About,
+        "pause" => Action::Pause,
         "disconnect" => Action::Disconnect,
         "quit" => Action::Quit,
         other => Action::Control(other.strip_prefix("control:")?.to_string()),
@@ -51,6 +53,16 @@ fn menu(state: &AppState) -> Result<muda::Menu, String> {
     let add = |item: &dyn muda::IsMenuItem| menu.append(item).map_err(|e| e.to_string());
 
     add(&muda::MenuItem::with_id("open", "Open Tenkai", true, None))?;
+    add(&muda::MenuItem::with_id(
+        "pause",
+        if pause::paused() {
+            "Resume Tenkai"
+        } else {
+            "Pause Tenkai"
+        },
+        true,
+        None,
+    ))?;
     add(&muda::PredefinedMenuItem::separator())?;
 
     let busy = state.core.state.lock().unwrap().session.is_some();
@@ -62,7 +74,8 @@ fn menu(state: &AppState) -> Result<muda::Menu, String> {
         let controllable = state
             .peers
             .get(&device.fingerprint)
-            .is_none_or(|peer| peer.info.controllable);
+            .is_none_or(|peer| peer.info.controllable)
+            && !pause::paused();
         add(&muda::MenuItem::with_id(
             format!("control:{}", device.fingerprint),
             control_label(&device.alias, controllable),
@@ -341,6 +354,7 @@ mod tests {
     fn menu_ids_round_trip() {
         assert_eq!(action("open"), Some(Action::Open));
         assert_eq!(action("about"), Some(Action::About));
+        assert_eq!(action("pause"), Some(Action::Pause));
         assert_eq!(action("disconnect"), Some(Action::Disconnect));
         assert_eq!(action("quit"), Some(Action::Quit));
         assert_eq!(action("control:ab12"), Some(Action::Control("ab12".into())));

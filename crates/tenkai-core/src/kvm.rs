@@ -180,6 +180,8 @@ pub enum Refusal {
     NoInput = 3,
     /// a lock screen or UAC prompt has the input there: nothing can be injected
     Secure = 4,
+    /// Tenkai is paused on the other device: portals and input are off there
+    Paused = 5,
 }
 
 impl Refusal {
@@ -189,6 +191,7 @@ impl Refusal {
             Refusal::NoScreen => "the other device has no screen to show the cursor on",
             Refusal::NoInput => "the other device doesn't let Tenkai use its mouse and keyboard yet: there, open About → Allow input access (or run `sudo tenkai --allow-input`)",
             Refusal::Secure => "the other device shows its lock screen or an administrator prompt: use its own mouse and keyboard there (its About → Lock screen lets Tenkai type on the lock screen)",
+            Refusal::Paused => "the other device has Tenkai paused: resume it there to use its mouse and keyboard",
         }
     }
 }
@@ -210,6 +213,7 @@ pub fn explain(e: &io::Error, alias: &str, os: &str, hint: &str) -> String {
         Some(Refusal::NoScreen) => format!("{alias} has no screen to show the cursor on"),
         Some(Refusal::NoInput) => not_controllable(alias, os),
         Some(Refusal::Secure) => format!("{alias} shows its lock screen or an administrator prompt: use its own mouse and keyboard there (its About → Lock screen lets Tenkai type on the lock screen)"),
+        Some(Refusal::Paused) => format!("{alias} has Tenkai paused: resume it there to use its mouse and keyboard"),
         None => match e.kind() {
             io::ErrorKind::HostUnreachable => format!("Can't reach {alias}: {hint}"),
             io::ErrorKind::TimedOut => format!("{alias} stopped answering (Wi-Fi dropped, it went to sleep, or Tenkai closed)"),
@@ -365,6 +369,7 @@ impl Msg {
                 2 => Refusal::NoScreen,
                 3 => Refusal::NoInput,
                 4 => Refusal::Secure,
+                5 => Refusal::Paused,
                 _ => return None,
             }),
             12 => Msg::Lock { on: b[1] != 0 },
@@ -1421,10 +1426,11 @@ pub async fn serve<S: Sink, F: Future<Output = PairAnswer> + Send + 'static>(
     let mut listener = tls.listen_when_free(port).await?;
     let (tx, mut rx) = mpsc::channel::<Incoming>(1);
     let host = Arc::new((allow_session, ask_pair, allow_service, on_service, on_place));
+    let listener_host = host.clone();
     let t = tls.clone();
     tokio::spawn(async move {
         while let Ok((mut s, who, from)) = listener.accept().await {
-            let (t, tx, host) = (t.clone(), tx.clone(), host.clone());
+            let (t, tx, host) = (t.clone(), tx.clone(), listener_host.clone());
             tokio::spawn(async move {
                 let (allow_session, ask_pair, allow_service, on_service, on_place) = &*host;
                 let Ok(Ok(first)) = timeout(Duration::from_secs(5), read_msg(&mut s)).await else {
@@ -1488,6 +1494,12 @@ pub async fn serve<S: Sink, F: Future<Output = PairAnswer> + Send + 'static>(
                 .await
                 .ok_or_else(|| io::Error::other("kvm listener stopped"))?,
         };
+        // Pairing, input permission, the lock screen or a pause may have changed while this waited
+        // for the previous session to end: ask again right before the session starts.
+        if let Err(r) = (host.0)(&who) {
+            tokio::spawn(refuse(s, r));
+            continue;
+        }
         let Some(mut sink) = make_sink(&who, edge.opposite()) else {
             tokio::spawn(refuse(s, Refusal::NoScreen));
             continue;

@@ -11,6 +11,7 @@ use crate::{
         secure::{self},
         telemetry::{self, PacketType, PayloadKind, SpatialPacket},
     },
+    pause,
     platform::{self, CursorSample, Edge, Injected, Portal, Rect, SpatialPlatformEngine},
     state::{portal_label, BAND, DRIVER_UPS, DRIVING, PORTS},
     Core,
@@ -138,8 +139,11 @@ impl Core {
         let core = self.clone();
         self.spawn(async move {
             let (st, e) = (core.state.clone(), core.engine.clone());
-            let allow =
-                move |fp: &str| match (st.lock().unwrap().settings.is_paired(fp), e.can_inject()) {
+            let allow = move |fp: &str| {
+                if !pause::input_allowed() {
+                    return Err(kvm::Refusal::Paused);
+                }
+                match (st.lock().unwrap().settings.is_paired(fp), e.can_inject()) {
                     (false, _) => Err(kvm::Refusal::NotPaired),
                     (_, false) => Err(kvm::Refusal::NoInput),
                     // a lock screen or UAC prompt has the input: the driver stays home and is told why
@@ -147,7 +151,8 @@ impl Core {
                         Err(kvm::Refusal::Secure)
                     }
                     _ => Ok(()),
-                };
+                }
+            };
             let c = core.clone();
             core.spawn(watch_controllable(
                 core.engine.clone(),
@@ -245,6 +250,10 @@ impl Core {
         y: f32,
         drag: Option<u64>,
     ) -> Result<(), String> {
+        // the one way out of this computer: no crossing, tray Control or drag hand-off when paused
+        if !pause::input_allowed() {
+            return Err("Tenkai is paused: resume it to use another computer".into());
+        }
         let (to, transfer_to, prefs, peer) = {
             let s = self.state.lock().unwrap();
             let to = s
@@ -495,6 +504,40 @@ async fn track(core: Arc<Core>) {
         // a cursor hidden when the driver left comes back the moment this machine's own mouse moves
         #[cfg(target_os = "windows")]
         crate::platform::show_idle_cursor_if_moved();
+        // Paused: no portal crosses and no glow is lit, and any overlay that was catching a drag
+        // lets input through again. `Core::set_paused` ends the sessions; this keeps them from
+        // starting while the pause lasts, including one that raced in with the switch.
+        if !pause::input_allowed() {
+            kvm::end_sessions();
+            if core.state.lock().unwrap().session.is_some() {
+                core.free_driven();
+            }
+            if let Some(label) = interactive.take() {
+                core.host.set_click_through(&label, true);
+            }
+            if let Some((label, _)) = streaming.take() {
+                let normalized_y = core.state.lock().unwrap().last_y;
+                core.emit(Event::Spatial {
+                    window: label,
+                    packet: SpatialPacket {
+                        kind: PacketType::Leave,
+                        normalized_y,
+                        proximity: 0.0,
+                        payload: PayloadKind::None,
+                    },
+                });
+            }
+            if let Some(label) = hovering.take() {
+                core.emit(Event::Hover {
+                    window: label,
+                    y: 0.5,
+                    proximity: 0.0,
+                });
+            }
+            resting = None;
+            stuck = None;
+            continue;
+        }
         let (doors, prefs) = {
             let s = core.state.lock().unwrap();
             let doors: Vec<Door> = match &s.session {

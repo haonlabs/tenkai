@@ -11,6 +11,7 @@ use super::devices::{self, Snapshot, palette};
 use super::{Shell, clip_history, pointer, portal, sharing};
 use tenkai_app::fonts;
 use tenkai_app::theme::Theme;
+use tenkai_app::ui::Toggle;
 
 use crate::state::{AppState, Sheet, Tab};
 
@@ -129,9 +130,35 @@ fn header(
                 ),
         )
         .child(div().flex_1())
-        .child(tabs(state, tab, theme, cx))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_5()
+                .child(tabs(state, tab, theme, cx))
+                .child(pause_switch(state, theme, cx)),
+        )
         .child(div().flex_1())
         .child(about)
+}
+
+/// The header's Pause switch: one manual pause for the whole app, saved across restarts.
+fn pause_switch(
+    state: &Entity<AppState>,
+    theme: &Theme,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement {
+    let paused = state.read(cx).paused;
+    let entity = state.clone();
+    Toggle::new("header-pause", "Pause", paused)
+        .on_change(move |on, _window, cx| {
+            entity.update(cx, |state, cx| {
+                state.set_paused(on);
+                cx.notify();
+            });
+        })
+        .render(theme)
 }
 
 fn tabs(state: &Entity<AppState>, current: Tab, theme: &Theme, cx: &mut Context<Shell>) -> Div {
@@ -172,7 +199,13 @@ fn tabs(state: &Entity<AppState>, current: Tab, theme: &Theme, cx: &mut Context<
 /// The React app's bottom toast: crossing now, locked here, or why the move failed.
 /// The shell pins it 20 px from the bottom over every tab.
 pub fn kvm_strip(snap: &Snapshot, theme: &Theme) -> Option<Div> {
-    let (mark, text, tone) = if let Some(kvm) = &snap.kvm {
+    let (mark, text, tone) = if snap.paused {
+        (
+            devices::self_mark(&snap.me.fingerprint, 26., theme),
+            "Paused · portals and input are off".to_string(),
+            theme.fg,
+        )
+    } else if let Some(kvm) = &snap.kvm {
         let alias = snap
             .peers
             .iter()
