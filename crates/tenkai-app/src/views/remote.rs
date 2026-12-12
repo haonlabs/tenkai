@@ -1,21 +1,21 @@
 //! Remote (S10): what this computer can use on one paired device — the viewer side of that device's
-//! sharing switches. Ported from `src/Remote.tsx`: its sound, microphone, notification mirroring,
-//! shared folder and terminal, plus the stops Core reports on its own.
+//! sharing switches. Ported from `src/Remote.tsx`: its sound, microphone, notification mirroring
+//! and shared folder, plus the stops Core reports on its own.
 //!
-//! The panel acts on one paired device at a time. Unlike React's copy (mounted under the selected
-//! device on Home), the GPUI shell gives it its own page, so the device picker lives here.
+//! This is the "From <device>" column of the Devices tab's device panel. It acts on the
+//! fingerprint the panel hands it; switching tiles switches the device.
 
 use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::*;
 use tenkai_app::fonts;
-use tenkai_app::theme::{self, Theme};
-use tenkai_app::ui::{Button, Section, Toggle};
-use tenkai_core::{Core, settings::PairedDevice};
+use tenkai_app::theme;
+use tenkai_app::ui::{Button, Toggle};
+use tenkai_core::Core;
 
-use super::{Shell, link, page_heading};
-use crate::state::{AppState, Sheet, Tab};
+use super::Shell;
+use crate::state::AppState;
 
 /// One Core call the panel can make.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,58 +33,14 @@ const TOGGLES: [(Action, &str); 3] = [
     (Action::Mirror, "Show its notifications here"),
 ];
 
-/// The device panel's "From <device>" slot. P4 fills this in.
-pub fn controls(
-    _state: &Entity<AppState>,
-    _fingerprint: &str,
-    _cx: &Context<Shell>,
-) -> AnyElement {
-    div().into_any_element()
-}
-
-pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
+/// The device panel's "From <device>" slot: three sharing switches and the shared folder button.
+pub fn controls(state: &Entity<AppState>, fingerprint: &str, cx: &Context<Shell>) -> AnyElement {
     let s = state.read(cx);
     let theme = theme::current_for_app(cx);
     let mac = s.device.info.os == "macos";
-    let target = target_device(s);
-    let chosen = target
-        .as_deref()
-        .and_then(|fp| s.device.paired.iter().find(|p| p.fingerprint == fp));
-
-    let mut page = div().flex().flex_col().gap_4().child(page_heading(
-        "Remote",
-        "S10",
-        "What this computer can use on a paired device, when that device shares it.",
-        &theme,
-    ));
-
-    if s.device.paired.is_empty() {
-        page = page.child(
-            Section::new("Remote")
-                .child(note(
-                    "Nothing to use yet. Pair a device first; this panel then shows its sound, microphone, notifications and shared folder.",
-                    &theme,
-                ))
-                .child(link(state, Tab::Devices, "Pair a device", &theme, cx))
-                .render(&theme),
-        );
-        return page.into_any_element();
-    }
-
-    // With more than one pairing, pick the device the panel acts on.
-    if s.device.paired.len() > 1 {
-        page = page.child(device_picker(
-            &s.device.paired,
-            target.as_deref(),
-            state,
-            &theme,
-        ));
-    }
-
-    let alias = chosen.map_or_else(|| "that device".to_string(), |p| p.alias.clone());
     let panel = &s.remote;
     // switches only belong to the device they were turned on for
-    let same_device = panel.device.as_deref() == target.as_deref();
+    let same_device = panel.device.as_deref() == Some(fingerprint);
     let (sound, mic, mirror) = if same_device {
         (panel.sound, panel.mic, panel.mirror)
     } else {
@@ -96,7 +52,17 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
         Action::Mirror => mirror,
         Action::Share => false,
     };
-    // the virtual cable that turns a played sound into a microphone for call apps
+    let busy = same_device && panel.busy;
+    let error = same_device.then(|| panel.error.clone()).flatten();
+    let error_row = error.as_deref().and_then(error_row);
+    let caption = |text: &str| {
+        div()
+            .text_size(px(12.))
+            .text_color(theme.danger)
+            .font_family(fonts::BODY)
+            .child(text.to_string())
+    };
+    // the cable that turns a played sound into a microphone for call apps
     let (cable, cable_device, cable_url) = if mac {
         (
             "BlackHole",
@@ -107,95 +73,74 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
         ("VB-CABLE", "CABLE Output", "https://vb-audio.com/Cable/")
     };
 
-    let mut toggles = div().flex().flex_col().gap_5();
+    let mut column = div().flex().flex_col().gap(px(14.));
+
     for (i, (action, label)) in TOGGLES.into_iter().enumerate() {
         let entity = state.clone();
         let core = s.core.clone();
-        let device = target.clone();
+        let device = fingerprint.to_string();
         let mut toggle = Toggle::new(("remote-toggle", i), label, on_of(action))
-            .disabled(panel.busy || device.is_none())
+            .disabled(busy)
             .on_change(move |want, _window, cx| {
-                if let Some(device) = device.clone() {
-                    perform(action, want, device, entity.clone(), core.clone(), cx);
-                }
+                perform(
+                    action,
+                    want,
+                    device.clone(),
+                    entity.clone(),
+                    core.clone(),
+                    cx,
+                );
             });
-        if action == Action::Mic {
+        if action == Action::Mic && mac {
             toggle = toggle.hint(format!(
                 "In your call app, pick “{cable_device}” as the microphone"
             ));
         }
-        toggles = toggles.child(toggle.render(&theme));
-    }
-
-    let mut actions = div().flex().flex_row().flex_wrap().gap_1().mt_5();
-    {
-        let entity = state.clone();
-        let core = s.core.clone();
-        let device = target.clone();
-        actions = actions.child(
-            Button::new("remote-share", "Open its shared folder")
-                .quiet()
-                .disabled(panel.busy || device.is_none())
-                .on_click(move |_, _window, cx| {
-                    if let Some(device) = device.clone() {
-                        perform(
-                            Action::Share,
-                            true,
-                            device,
-                            entity.clone(),
-                            core.clone(),
-                            cx,
-                        );
-                    }
-                })
-                .render(&theme),
-        );
-    }
-    {
-        let entity = state.clone();
-        let device = target.clone();
-        actions = actions.child(
-            Button::new("remote-terminal", "Open a terminal")
-                .quiet()
-                .on_click(move |_, _, cx| {
-                    let device = device.clone();
-                    entity.update(cx, |state, cx| {
-                        // T1's page has no picker of its own yet; leave the panel pointed at this device
-                        if let Some(device) = device {
-                            state.remote.select(&device);
-                        }
-                        state.open(Sheet::Terminal);
-                        cx.notify();
-                    });
-                })
-                .render(&theme),
-        );
-    }
-
-    let error = same_device.then(|| panel.error.clone()).flatten();
-    let mut section = Section::new(format!("From {alias}"))
-        .subtitle(format!(
-            "Works when {alias} shares it (Tenkai there → This computer shares)."
-        ))
-        .child(toggles)
-        .child(actions);
-    if let Some(error) = error {
-        let needle = format!("needs {cable}");
-        let offers_cable = error.contains(needle.as_str());
-        let mut alert = div()
+        let mut row = div()
             .flex()
             .flex_col()
-            .items_start()
-            .gap_2()
-            .mt_3()
-            .text_sm()
-            .text_color(theme.danger)
-            .font_family(fonts::BODY)
-            .child(error);
-        if offers_cable {
+            .gap(px(6.))
+            .child(toggle.render(&theme));
+        if error_row == Some(action)
+            && let Some(error) = error.as_deref()
+        {
+            row = row.child(caption(error));
+        }
+        column = column.child(row);
+    }
+
+    column = column.child(
+        Button::new("remote-share", "Open its shared folder")
+            .quiet()
+            .disabled(busy)
+            .on_click({
+                let entity = state.clone();
+                let core = s.core.clone();
+                let device = fingerprint.to_string();
+                move |_, _, cx| {
+                    perform(
+                        Action::Share,
+                        true,
+                        device.clone(),
+                        entity.clone(),
+                        core.clone(),
+                        cx,
+                    );
+                }
+            })
+            .render(&theme),
+    );
+
+    // an error that names no row (a lost link, the shared folder) sits at the bottom
+    if let Some(error) = error.as_deref() {
+        if error_row.is_none() || error_row == Some(Action::Share) {
+            column = column.child(caption(error));
+        }
+        let needle = format!("needs {cable}");
+        if error.contains(needle.as_str()) {
             let core = s.core.clone();
             let url = cable_url.to_string();
-            alert = alert.child(
+            column = column.child(
                 Button::new("remote-get-cable", format!("Get {cable}"))
                     .quiet()
                     .small()
@@ -205,59 +150,28 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
                     .render(&theme),
             );
         }
-        section = section.child(alert);
     }
 
-    page.child(section.render(&theme)).into_any_element()
+    column.into_any_element()
 }
 
-/// The device the panel acts on: its last pick while that is still paired, else the first pairing.
-fn target_device(state: &AppState) -> Option<String> {
-    let paired = &state.device.paired;
-    state
-        .remote
-        .device
-        .clone()
-        .filter(|fp| paired.iter().any(|p| p.fingerprint == *fp))
-        .or_else(|| paired.first().map(|p| p.fingerprint.clone()))
-}
-
-fn device_picker(
-    paired: &[PairedDevice],
-    target: Option<&str>,
-    state: &Entity<AppState>,
-    theme: &Theme,
-) -> Div {
-    let mut row = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap_2()
-        .child(
-            div()
-                .text_xs()
-                .text_color(theme.faint)
-                .font_family(fonts::BODY)
-                .child("Device"),
-        );
-    for (i, device) in paired.iter().enumerate() {
-        let entity = state.clone();
-        let fingerprint = device.fingerprint.clone();
-        let active = target == Some(device.fingerprint.as_str());
-        let mut chip = Button::new(("remote-device", i), device.alias.clone()).small();
-        chip = if active { chip.accent() } else { chip.quiet() };
-        row = row.child(
-            chip.on_click(move |_, _, cx| {
-                entity.update(cx, |state, cx| {
-                    state.remote.select(&fingerprint);
-                    cx.notify();
-                });
-            })
-            .render(theme),
-        );
+/// Which control a Core error belongs to, from its wording. Core's stops name the thing they
+/// stopped ("The other computer stopped sharing its sound", "… isn't sharing notifications"), so
+/// the caption can sit under that row. Unrecognised wording goes to the bottom of the column.
+// ponytail: wording match, not a typed error; upgrade path is an `error_row` field on RemotePanel.
+fn error_row(error: &str) -> Option<Action> {
+    let error = error.to_lowercase();
+    if error.contains("microphone") || error.contains("mic") {
+        Some(Action::Mic)
+    } else if error.contains("notification") || error.contains("mirror") {
+        Some(Action::Mirror)
+    } else if error.contains("sound") || error.contains("audio") {
+        Some(Action::Sound)
+    } else if error.contains("folder") || error.contains("file") || error.contains("share") {
+        Some(Action::Share)
+    } else {
+        None
     }
-    row
 }
 
 /// Run one Core call off the UI thread, then put the switch back on the panel. While it runs the
@@ -315,12 +229,4 @@ fn perform(
         });
     })
     .detach();
-}
-
-fn note(text: &'static str, theme: &Theme) -> Div {
-    div()
-        .text_sm()
-        .text_color(theme.muted)
-        .font_family(fonts::BODY)
-        .child(text)
 }
