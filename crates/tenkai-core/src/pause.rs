@@ -251,7 +251,10 @@ mod tests {
 
         observe(&mut watch, true, true, t);
         observe(&mut watch, true, true, t + second * 1);
-        assert!(!paused(), "a brief full-screen blip (alt-tab) does not pause");
+        assert!(
+            !paused(),
+            "a brief full-screen blip (alt-tab) does not pause"
+        );
 
         observe(&mut watch, true, true, t + second * 2);
         assert!(paused(), "a held full-screen game pauses Tenkai");
@@ -293,7 +296,11 @@ mod tests {
         pause(PauseReason::Manual);
         observe(&mut watch, true, true, t);
         observe(&mut watch, true, true, t + second * 2);
-        assert_eq!(reason(), Some(PauseReason::Manual), "the manual reason wins");
+        assert_eq!(
+            reason(),
+            Some(PauseReason::Manual),
+            "the manual reason wins"
+        );
 
         observe(&mut watch, true, false, t + second * 3);
         observe(&mut watch, true, false, t + second * 5);

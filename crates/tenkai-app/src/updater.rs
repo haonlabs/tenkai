@@ -394,6 +394,17 @@ mod tests {
     }
 
     #[test]
+    fn bundled_key_is_the_one_0_9_x_installs_trust() {
+        // 0.9.10–0.9.12 verifies 0.10.x against this key id (tauri.conf.json at v0.9.12).
+        // Rotating it would make every installed 0.9.x app reject the update.
+        let key = public_key_text(|_| None, false).unwrap();
+        assert!(
+            key.contains("minisign public key: C901DEA17478B571"),
+            "unexpected update key: {key}"
+        );
+    }
+
+    #[test]
     fn feed_signature_is_accepted_as_base64_or_plain_text() {
         // The Tauri feed carries the base64 `.sig` file; a `.minisig` on disk is plain text.
         // Both must reach `Signature::decode`, or every update is "unreadable".

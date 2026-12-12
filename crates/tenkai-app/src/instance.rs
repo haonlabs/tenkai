@@ -348,10 +348,13 @@ mod tests {
 
     #[test]
     fn a_batch_keeps_its_paths_and_working_directory() {
-        let files = vec![
-            PathBuf::from("relative.txt"),
-            PathBuf::from("/tmp/absolute.txt"),
-        ];
+        // `/tmp/...` is not absolute on Windows; each platform needs its own root.
+        let absolute = if cfg!(windows) {
+            PathBuf::from(r"C:\tmp\absolute.txt")
+        } else {
+            PathBuf::from("/tmp/absolute.txt")
+        };
+        let files = vec![PathBuf::from("relative.txt"), absolute.clone()];
         let batch = unpack(&pack(&files));
         assert_eq!(batch.len(), 2);
         assert!(
@@ -359,7 +362,7 @@ mod tests {
             "a relative path resolves against the sender's working directory"
         );
         assert!(batch[0].ends_with("relative.txt"));
-        assert_eq!(batch[1], PathBuf::from("/tmp/absolute.txt"));
+        assert_eq!(batch[1], absolute);
 
         assert!(
             unpack(&pack(&[])).is_empty(),

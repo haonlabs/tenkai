@@ -17,8 +17,8 @@ pub fn fullscreen_game_active() -> bool {
 #[cfg(target_os = "windows")]
 fn windows_fullscreen_game() -> bool {
     use windows_sys::Win32::UI::Shell::{
-        SHQueryUserNotificationState, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN,
-        QUERY_USER_NOTIFICATION_STATE,
+        SHQueryUserNotificationState, QUERY_USER_NOTIFICATION_STATE, QUNS_BUSY,
+        QUNS_RUNNING_D3D_FULL_SCREEN,
     };
 
     let mut state: QUERY_USER_NOTIFICATION_STATE = 0;
@@ -43,7 +43,9 @@ unsafe fn foreground_covers_monitor() -> bool {
     use std::mem::{size_of, zeroed};
     use windows_sys::Win32::{
         Foundation::RECT,
-        Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+        Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        },
         UI::WindowsAndMessaging::{
             GetClassNameW, GetDesktopWindow, GetForegroundWindow, GetShellWindow, GetWindowRect,
         },
@@ -63,7 +65,11 @@ unsafe fn foreground_covers_monitor() -> bool {
     let class = String::from_utf16_lossy(&class[..len as usize]);
     if matches!(
         class.as_str(),
-        "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Windows.UI.Core.CoreWindow"
+        "Progman"
+            | "WorkerW"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "Windows.UI.Core.CoreWindow"
     ) {
         return false;
     }
@@ -217,7 +223,8 @@ fn window_covers_display(pid: i32) -> bool {
             // SAFETY: as above.
             unsafe { bounds.get_unchecked(&key) }.and_then(|n| n.as_f64())
         };
-        let (Some(x), Some(y), Some(w), Some(h)) = (get("X"), get("Y"), get("Width"), get("Height"))
+        let (Some(x), Some(y), Some(w), Some(h)) =
+            (get("X"), get("Y"), get("Width"), get("Height"))
         else {
             continue;
         };
@@ -241,14 +248,12 @@ fn fills(x: f64, y: f64, w: f64, h: f64, display: &objc2_core_foundation::CGRect
 #[cfg(target_os = "macos")]
 fn active_displays() -> Vec<objc2_core_foundation::CGRect> {
     use objc2_core_graphics::{
-        CGDirectDisplayID, CGDisplayBounds, CGGetActiveDisplayList, CGError,
+        CGDirectDisplayID, CGDisplayBounds, CGError, CGGetActiveDisplayList,
     };
 
     let mut ids = [CGDirectDisplayID::default(); 16];
     let mut count = 0u32;
-    let r = unsafe {
-        CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count)
-    };
+    let r = unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
     if r != CGError::Success {
         return Vec::new();
     }

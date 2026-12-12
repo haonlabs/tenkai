@@ -6,20 +6,38 @@ headings, so keep their format.
 ## 0.10.0 — Native app, no more WebView
 
 - **Rewritten from the ground up on GPUI**: the interface is now drawn natively in Rust instead of
-  Tauri 2 + React in a WebView. Same screens, tray, overlays, pairing, updates and terminal; no Node,
-  npm, Vite or Tailwind in the build, and no WebView2 dependency on Windows.
+  Tauri 2 + React in a WebView. Same tray, overlays, pairing, updates and terminal; no Node, npm,
+  Vite or Tailwind in the build, and no WebView2 dependency on Windows.
 - **No WebView, no Node**: Tenkai is one native binary, with no WebView2 runtime to install on
   Windows and no browser engine inside the app. (It is not smaller: the app is around 30 MB against
   24 MB for 0.9.12, because GPUI bundles its own font and the native libraries.)
+- **New layout: no sidebar.** Devices, Feel and Sharing are now three tabs across the top. A computer
+  opens in a panel on the Devices tab (where it sits, its remote controls, a connection check), the
+  pointer and edge-light settings live in Feel, clipboard and transfers in Sharing, and About,
+  Update and Send to open as sheets over the window. The terminal takes the whole window.
 - **macOS and Windows only.** The Android app, the phone simulator, and the Linux desktop and
   `--headless` code are gone.
 - **Still works with your 0.9.x computers.** The network protocol and ports are unchanged (UDP 53318),
   so a 0.10.0 computer pairs with and crosses to a 0.9.x one. A new protocol comes later, in the
   Phase 5 clean-room release.
+- **Updates as usual.** 0.9.12 finds 0.10.0 through the same release feed it has always used and
+  installs it in place, so there is nothing to download by hand.
+- **Pause, including for games.** One Pause switch (in the header, the tray menu and Feel) stops
+  portals, the edge glow and mouse/keyboard input in both directions; clipboard and file transfers
+  keep running. It stays paused until you turn it back on. **Auto-pause during full-screen games** is
+  on by default: when a game has covered the screen for two seconds Tenkai pauses itself, and it
+  resumes when the game closes; it never overrides a pause you set. Turn it off in Feel.
 - **Windows: the MSI is gone.** Releases ship the NSIS `Tenkai_<version>_x64-setup.exe` only, from the
   same install folder and uninstall entry as before, so 0.9.x installs update into it.
-- **Windows: a deleted Desktop shortcut stays deleted.** Updates install with NSIS `/NS`, so they no
-  longer recreate the Desktop or Start-menu shortcut the way 0.9.x did; make your own if you want one.
+- **Windows: no more cursor ping-pong after a session.** When a session ended some other way than the
+  Return key (Ctrl+Alt+Esc, a dropped connection, the lock screen, another driver), the pointer left
+  at the portal could pass for your own mouse and cross straight back, swallowing clicks near the
+  edge; in a game it could even take the game's keys to the other computer. The leftover cursor is
+  now cleared however the session ends, and a hidden or clipped game pointer can no longer start a
+  crossing.
+- **Windows: a deleted Desktop shortcut stays deleted.** Updates from 0.10.0 onward install with NSIS
+  `/NS`, so they no longer recreate the Desktop or Start-menu shortcut the way 0.9.x did; make your
+  own if you want one.
 - **One-time preference reset**: the accent colour and the click sound go back to their defaults,
   because the old WebView kept them in browser storage. Pairings, portals, the device identity and
   every other setting carry over untouched.
