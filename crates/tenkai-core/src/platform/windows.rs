@@ -211,8 +211,9 @@ impl SpatialPlatformEngine for WindowsEngine {
     }
 
     fn set_click_through(&self, window: &dyn OverlayWindow, ignore: bool) -> Result<(), String> {
-        // tao owns LAYERED/TRANSPARENT and rewrites the whole ex-style on every flag change
-        // (show, ignore-cursor), so our bits are re-applied after it, not once.
+        // GPUI never rewrites the extended style, so the window's own click-through bits
+        // (`WS_EX_LAYERED | WS_EX_TRANSPARENT`, set by the host's `OverlayWindow`) survive; this
+        // pass only keeps the popup out of the taskbar and the app switcher.
         window.set_ignore_cursor_events(ignore)?;
         let handle = window.window_handle()?;
         let hwnd: HWND = super::hwnd(&handle)?;

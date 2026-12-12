@@ -111,24 +111,9 @@ impl Core {
         if let Err(e) = self.host.open_overlay(BAND, None, Edge::Left) {
             journal!("overlay: {e}");
         }
-        let portals: Vec<(String, Portal)> = {
-            let s = self.state.lock().unwrap();
-            s.settings
-                .portals
-                .iter()
-                .filter(|(fp, _)| s.settings.is_paired(fp))
-                .map(|(f, p)| (f.clone(), *p))
-                .collect()
-        };
-        for (fp, p) in portals {
-            let label = portal_label(&fp);
-            if let Err(e) = self.host.open_overlay(&label, Some(fp), p.edge) {
-                journal!("overlay: {e}");
-            }
-            if let Err(e) = self.host.place_overlay(&label, &p) {
-                journal!("overlay: {e}");
-            }
-        }
+        // paused at launch: a paused Tenkai has no portals on screen, so it builds no overlay
+        // windows; resuming places them from the saved settings
+        self.show_portal_windows(!pause::paused());
         self.spawn_kvm_receiver();
         self.start_auto_pause();
         let core = self.clone();
