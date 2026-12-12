@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::ffi::c_void;
 use tokio::sync::mpsc::UnboundedSender;
 
+mod game_detect;
 mod growing;
 #[cfg(target_os = "windows")]
 pub mod lockscreen;
@@ -20,6 +21,7 @@ mod vdrag_windows;
 #[cfg(target_os = "windows")]
 mod windows;
 
+pub use game_detect::fullscreen_game_active;
 pub use growing::Growing;
 
 #[cfg(target_os = "macos")]

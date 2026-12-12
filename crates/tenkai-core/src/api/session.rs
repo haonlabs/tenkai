@@ -130,6 +130,7 @@ impl Core {
             }
         }
         self.spawn_kvm_receiver();
+        self.start_auto_pause();
         let core = self.clone();
         self.spawn(async move { track(core).await });
     }
