@@ -11,6 +11,8 @@ use super::devices::{self, Snapshot, palette};
 use super::{Shell, clip_history, pointer, portal, sharing};
 use tenkai_app::fonts;
 use tenkai_app::theme::Theme;
+#[cfg(target_os = "macos")]
+use tenkai_app::ui::Button;
 use tenkai_app::ui::Toggle;
 
 use crate::state::{AppState, Sheet, Tab};
@@ -52,8 +54,83 @@ pub fn render(state: &Entity<AppState>, window: &Window, cx: &mut Context<Shell>
         .flex()
         .flex_col()
         .child(header(&snap, state, tab, &theme, cx))
+        .when_some(
+            access_card(state.read(cx).input_access, &theme),
+            |el, card| el.child(div().pt(px(16.)).child(card)),
+        )
         .child(div().pt(px(20.)).child(body))
         .into_any_element()
+}
+
+/// The card shown on every tab until macOS lets Tenkai move the pointer and type. Access is
+/// polled while the card is up, so it clears itself the moment the switch is turned on.
+#[cfg(target_os = "macos")]
+fn access_card(granted: bool, theme: &Theme) -> Option<Div> {
+    if granted {
+        return None;
+    }
+    let allow = Button::new("home-allow-accessibility", "Open System Settings")
+        .on_click(|_: &ClickEvent, _: &mut Window, _: &mut gpui::App| {
+            // shows the system prompt (adds Tenkai to the list) and opens the Accessibility pane
+            if let Err(e) = tenkai_core::platform::allow_input() {
+                log::warn!("opening System Settings failed: {e}");
+            }
+        })
+        .render(theme);
+    Some(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(14.))
+            .p(px(16.))
+            .rounded(theme.card_radius())
+            .bg(theme.raised)
+            .border_1()
+            .border_color(theme.line)
+            .shadow(theme.card_shadow.clone())
+            .child(
+                div()
+                    .size(px(8.))
+                    .rounded_full()
+                    .bg(theme.accent)
+                    .flex_none(),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .font_family(fonts::DISPLAY)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(14.))
+                            .text_color(theme.fg)
+                            .child("Turn on Tenkai in Accessibility"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .line_height(px(17.))
+                            .text_color(theme.muted)
+                            .child(
+                                "macOS lets Tenkai move the pointer and type here only after you \
+                                 turn it on in System Settings → Privacy & Security → Accessibility. \
+                                 After an update, turn it back on; this card goes away by itself \
+                                 once it is on.",
+                            ),
+                    ),
+            )
+            .child(allow),
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
+fn access_card(_granted: bool, _theme: &Theme) -> Option<Div> {
+    None
 }
 
 fn header(

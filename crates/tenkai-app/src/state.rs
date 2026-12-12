@@ -239,6 +239,9 @@ pub struct AppState {
     pub auto_pause_for_games: bool,
     /// the Remote panel's target and switches (S10)
     pub remote: RemotePanel,
+    /// macOS: the system currently allows moving the pointer and typing (Accessibility). Always
+    /// true elsewhere. Polled once a second so the access card clears itself.
+    pub input_access: bool,
 }
 
 impl AppState {
@@ -284,6 +287,7 @@ impl AppState {
             pause_reason: tenkai_core::pause::reason(),
             auto_pause_for_games,
             remote: RemotePanel::default(),
+            input_access: tenkai_core::platform::input_access_granted(),
         }
     }
 

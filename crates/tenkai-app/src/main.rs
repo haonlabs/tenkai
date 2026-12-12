@@ -121,6 +121,10 @@ fn main() {
         );
 
         let mut settings = Settings::load(&data);
+        // macOS keeps an Accessibility entry per code signature: after an update the old one is
+        // stale even though its switch still shows on. Clear it (once per version) before the UI.
+        #[cfg(target_os = "macos")]
+        prepare_input_access(&mut settings);
         // 0.10.0 switch-over: the Tauri build's WebViews are gone, so clear their folders once.
         if !settings.webview_cleanup_done {
             for line in tenkai_core::settings::cleanup_webview_leftovers(&data) {
@@ -233,6 +237,14 @@ fn main() {
             }
             if std::env::var_os("TENKAI_S4_FAIL").is_some() {
                 views::devices::demo_failure(&app_state, cx);
+            }
+            // TENKAI_ACCESS_DEMO=denied keeps the Accessibility card up for screenshots even when
+            // the developer's terminal already has Accessibility (the usual case on a Mac).
+            if std::env::var("TENKAI_ACCESS_DEMO").ok().as_deref() == Some("denied") {
+                app_state.update(cx, |state, cx| {
+                    state.input_access = false;
+                    cx.notify();
+                });
             }
         }
 
@@ -493,9 +505,27 @@ fn main() {
 fn spawn_host_loop(cx: &mut App, link: HostLink, state: Entity<AppState>, core: Arc<Core>) {
     cx.spawn(async move |cx| {
         let mut last_refresh = Instant::now() - Duration::from_secs(5);
+        let mut last_access_check = Instant::now() - Duration::from_secs(2);
+        #[cfg(debug_assertions)]
+        let freeze_access = std::env::var_os("TENKAI_ACCESS_DEMO").is_some();
+        #[cfg(not(debug_assertions))]
+        let freeze_access = false;
         loop {
             while let Ok(request) = link.requests.try_recv() {
                 handle_host_request(cx, &link.geometry, request, state.clone()).await;
+            }
+
+            // The access card disappears (and input starts working) the moment the user flips the
+            // switch in System Settings, so check often; no restart of Tenkai is needed.
+            if !freeze_access && last_access_check.elapsed() >= Duration::from_secs(1) {
+                last_access_check = Instant::now();
+                let granted = tenkai_core::platform::input_access_granted();
+                state.update(cx, |state, cx| {
+                    if state.input_access != granted {
+                        state.input_access = granted;
+                        cx.notify();
+                    }
+                });
             }
 
             if last_refresh.elapsed() >= Duration::from_secs(2) {
@@ -660,6 +690,33 @@ fn sync_visibility_policy(cx: &mut App) {
         MAIN.with(|m| m.borrow_mut().take());
         #[cfg(target_os = "macos")]
         cx.set_activation_policy(ActivationPolicy::Accessory);
+    }
+}
+
+/// After an update macOS keeps the Accessibility entry for the old ad-hoc signature: the switch
+/// still shows on, but the grant belongs to the previous binary. When the binary changed and access
+/// does not work, delete the stale entry so the system prompt re-adds this build. Never while access
+/// works, and at most once per version (recorded so a relaunch does not reset the user's choice).
+#[cfg(target_os = "macos")]
+fn prepare_input_access(settings: &mut Settings) {
+    // Only an installed `.app` is an update of Tenkai; a developer's `cargo run` binary shares the
+    // bundle id but is not the app the user granted, so it must not clear their working entry.
+    if !tenkai_core::platform::app_is_bundled() {
+        return;
+    }
+    let version = tenkai_core::platform::app_version_identity();
+    let trusted = tenkai_core::platform::input_access_granted();
+    if settings.stale_permission_after_update(&version, trusted) {
+        match tenkai_core::platform::reset_input_access() {
+            Ok(()) => tenkai_core::journal!("cleared the stale Accessibility entry for {version}"),
+            Err(e) => tenkai_core::journal!("clearing the stale Accessibility entry failed: {e}"),
+        }
+        // Re-adds Tenkai to the list and shows the system prompt; the user must switch it on.
+        tenkai_core::platform::ask_input_access();
+    }
+    if settings.permission_version.as_deref() != Some(version.as_str()) {
+        settings.permission_version = Some(version);
+        settings.save();
     }
 }
 

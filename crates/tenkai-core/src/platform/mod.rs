@@ -108,7 +108,9 @@ fn hwnd(handle: &WindowHandle<'_>) -> Result<*mut c_void, String> {
 }
 
 #[cfg(target_os = "macos")]
-pub use macos::allow_input;
+pub use macos::{
+    allow_input, app_is_bundled, app_version_identity, ask_input_access, reset_input_access,
+};
 #[cfg(target_os = "macos")]
 pub use macos::{cursor_hidden, cursor_visible, ensure_cursor_visible};
 #[cfg(target_os = "windows")]
@@ -344,6 +346,14 @@ pub fn keep_running() {
     windows::keep_running();
     #[cfg(target_os = "macos")]
     macos::keep_running();
+}
+
+/// Received input can reach this OS (macOS: Accessibility is granted).
+pub fn input_access_granted() -> bool {
+    #[cfg(target_os = "macos")]
+    return macos::input_access_granted();
+    #[allow(unreachable_code)]
+    true
 }
 
 /// A password manager marked what's on the clipboard as secret: it never leaves this computer.

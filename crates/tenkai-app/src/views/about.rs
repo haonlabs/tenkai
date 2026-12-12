@@ -420,7 +420,7 @@ fn fix_card(
     } else if cfg!(target_os = "macos") {
         (
             "Mouse and keyboard",
-            "Another device can only move the cursor and type here when Tenkai is allowed under Accessibility. macOS forgets that after every Tenkai update, so allow it again then.",
+            "Another device can only move the cursor and type here when Tenkai is allowed under Accessibility. macOS forgets that after every Tenkai update: Tenkai clears the old entry, so turn it back on then.",
             "Allow Accessibility",
         )
     } else {
