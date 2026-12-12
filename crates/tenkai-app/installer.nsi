@@ -1,12 +1,13 @@
 ; Vendored from cargo-packager 0.11.8's src/package/nsis/installer.nsi (MIT OR Apache-2.0,
 ; https://github.com/crabnebula-dev/cargo-packager), the template this repo pins in CI.
-; One change, in CheckIfAppIsRunning: Tenkai's Windows lock-screen feature installs a
-; LocalSystem service and helper that are also named tenkai.exe under Program Files.
-; FindProcess matches names case-insensitively, so the per-user installer sees them, but it
-; can never terminate a SYSTEM process; the stock template then aborts the whole update with
-; "Failed to kill Tenkai" (what broke the 0.10.1 update for anyone with that service on).
-; This copy ignores a failed kill and instead retries writing the app's own exe, aborting only
-; if it stays locked. Keep it in sync with cargo-packager when the pin moves.
+; One change, in CheckIfAppIsRunning: cargo-packager 0.11.8 downloads nsis-tauri-utils
+; 0.2.1, whose KillProcess reports failure when the app exits between its two process
+; scans (tauri#12309: the updater starts the setup and quits at once, so the setup
+; races the app's exit). The stock template then aborts with "Failed to kill Tenkai".
+; It also aborts when the optional lock-screen service's SYSTEM tenkai.exe cannot be
+; killed. This copy ignores a failed kill and instead retries writing the app's own
+; exe, aborting only if it stays locked. Keep it in sync with cargo-packager when the
+; pin moves (0.4.2 and later fix the race in the plugin itself).
 
 ; Set the compression algorithm.
 !if "{{compression}}" == ""
@@ -455,10 +456,10 @@ SectionEnd
       IfSilent kill 0
       ${IfThen} $PassiveMode != 1 ${|} MessageBox MB_OKCANCEL "$(appRunningOkKill)" IDOK kill IDCANCEL cancel ${|}
       kill:
-        ; The lock-screen service and helper run as SYSTEM and cannot be killed from
-        ; this per-user installer. Try anyway (it also kills a normal running app),
-        ; then let the Install section prove the app's own exe is writable. Aborting
-        ; on the SYSTEM processes' failure is what showed "Failed to kill Tenkai".
+        ; nsis-tauri-utils 0.2.1 (what cargo-packager 0.11.8 ships) fails when the app
+        ; exits between FindProcess and its own scan (tauri#12309), and it can never
+        ; kill the SYSTEM lock-screen helper. Neither is an install blocker: try, then
+        ; go on and let the Install section prove the app's own exe is writable.
         nsis_tauri_utils::KillProcess "${MAINBINARYNAME}.exe"
         Pop $R0
         Sleep 500

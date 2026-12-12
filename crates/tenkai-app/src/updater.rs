@@ -440,12 +440,12 @@ mod tests {
     }
 
     #[test]
-    fn installer_survives_the_system_lock_screen_service() {
-        // The lock-screen service and helper are `tenkai.exe` running as SYSTEM under
-        // Program Files. The per-user installer cannot kill them, and cargo-packager's
-        // stock CheckIfAppIsRunning treated that as fatal ("Failed to kill Tenkai"),
-        // which is what stopped the 0.10.1 update for machines with the service on.
-        // The vendored template must try, then go on, and retry the real exe copy.
+    fn installer_survives_the_running_app_check_race() {
+        // cargo-packager 0.11.8 ships nsis-tauri-utils 0.2.1, whose KillProcess fails
+        // when the app exits between its two process scans (tauri#12309: the updater
+        // spawns the setup and quits at once). It also fails on the SYSTEM lock-screen
+        // helper. The stock template aborted with "Failed to kill Tenkai"; the vendored
+        // one must try, go on, and retry the real exe copy instead.
         let template = include_str!("../installer.nsi");
         let check = template
             .split("!macro CheckIfAppIsRunning")
