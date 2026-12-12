@@ -147,6 +147,54 @@ fn mirror_portal_places_a_paired_device_and_takes_it_off() {
 }
 
 #[test]
+fn a_new_pairing_lands_on_the_full_right_edge() {
+    let (core, _, _) = harness();
+    pair(&core, "new");
+    core.handle().block_on(core.place_new("new"));
+
+    let portal = core
+        .state
+        .lock()
+        .unwrap()
+        .settings
+        .portals
+        .get("new")
+        .copied()
+        .expect("a newly paired device is placed");
+    assert_eq!(portal.edge, Edge::Right);
+    assert_eq!(
+        portal.monitor,
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1920.0,
+            h: 1080.0
+        }
+    );
+    assert!((portal.start - 150.0 / 1080.0).abs() < 1e-9);
+    assert!((portal.end - (1.0 - 150.0 / 1080.0)).abs() < 1e-9);
+
+    // re-pairing a device the user already placed never moves it
+    let placed = Portal {
+        edge: Edge::Left,
+        start: 0.2,
+        end: 0.4,
+        ..portal
+    };
+    core.state
+        .lock()
+        .unwrap()
+        .settings
+        .portals
+        .insert("new".into(), placed);
+    core.handle().block_on(core.place_new("new"));
+    assert_eq!(
+        core.state.lock().unwrap().settings.portals.get("new"),
+        Some(&placed)
+    );
+}
+
+#[test]
 fn forget_drops_the_pairing_the_portal_and_its_overlay() {
     let (core, host, mut events) = harness();
     pair(&core, "abcd");

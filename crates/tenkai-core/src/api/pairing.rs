@@ -55,6 +55,8 @@ impl Core {
         };
         if answer == kvm::PairAnswer::Accepted {
             self.paired(&fingerprint, &peer.info.alias, peer.info.mac.as_deref());
+            // a new device starts on the right, full height; the other side follows on its opposite edge
+            self.place_new(&fingerprint).await;
         } else {
             journal!(
                 "pairing with {} ({}) ended: {answer:?}",

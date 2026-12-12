@@ -566,8 +566,9 @@ pub fn free_spans(screens: &[Rect], m: Rect, edge: Edge, taken: &[Portal]) -> Ve
     free
 }
 
-/// Where a device newly put on `edge` goes: the middle of the longest free stretch of that edge on any
-/// screen (or as near as it fits), 30 % long at most; `None` when no screen has room left there.
+/// Where a device newly put on `edge` goes: the whole of the longest free stretch of that edge on any
+/// screen; `None` when no screen has room left there. The 150 px corner keep-outs still apply, so a
+/// free edge is covered from caption button to caption button.
 pub fn fit(screens: &[Rect], edge: Edge, taken: &[Portal]) -> Option<Portal> {
     let mut best: Option<(Rect, (f64, f64))> = None;
     for m in screens {
@@ -577,17 +578,38 @@ pub fn fit(screens: &[Rect], edge: Edge, taken: &[Portal]) -> Option<Portal> {
             }
         }
     }
-    let (monitor, (a, b)) = best?;
-    let len = (b - a).min(0.3);
-    if len < 0.05 {
+    let (monitor, (start, end)) = best?;
+    if end - start < 0.05 {
         return None;
     }
-    let start = (0.5 - len / 2.0).clamp(a, b - len);
     Some(Portal {
         edge,
         monitor,
         start,
-        end: start + len,
+        end,
+        reach: 120.0,
+    })
+}
+
+/// Where a device paired just now goes: the whole free stretch of the right edge of the screen
+/// farthest right, whatever the other screens' sizes or heights. `None` when no screen is known, or
+/// the right edge has no room left (another portal on it, or a screen too short for the corners).
+pub fn default_portal(screens: &[Rect], taken: &[Portal]) -> Option<Portal> {
+    let monitor = screens
+        .iter()
+        .copied()
+        .max_by(|a, b| (a.x + a.w).total_cmp(&(b.x + b.w)))?;
+    let (start, end) = free_spans(screens, monitor, Edge::Right, taken)
+        .into_iter()
+        .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))?;
+    if end - start < 0.05 {
+        return None;
+    }
+    Some(Portal {
+        edge: Edge::Right,
+        monitor,
+        start,
+        end,
         reach: 120.0,
     })
 }
@@ -839,10 +861,11 @@ mod tests {
             free_spans(&screens, b, Edge::Right, &taken),
             vec![(c, 0.35), (0.65, 1.0 - c)]
         );
-        // longest stretch wins (first on a tie), as near the middle as it fits
+        // the whole longest stretch wins (first on a tie), corner to corner
         let p = fit(&screens, Edge::Right, &taken).unwrap();
         assert!(
-            p.monitor == a && p.start >= c && (p.end - p.start - 0.3).abs() < 1e-9 && p.end <= 0.5
+            p.monitor == a && (p.start - c).abs() < 1e-9 && (p.end - 0.5).abs() < 1e-9,
+            "{p:?}"
         );
         let p = fit(&[b], Edge::Right, &taken).unwrap();
         assert!((p.start - c).abs() < 1e-9 && (p.end - 0.35).abs() < 1e-9);
@@ -853,6 +876,85 @@ mod tests {
             ..taken[0]
         }];
         assert_eq!(fit(&[b], Edge::Right, &full), None);
+    }
+
+    #[test]
+    fn a_new_device_starts_on_the_full_right_edge() {
+        let m = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1920.0,
+            h: 1080.0,
+        };
+        let p = default_portal(&[m], &[]).expect("a free right edge");
+        assert_eq!((p.edge, p.monitor), (Edge::Right, m));
+        assert!((p.start - CORNER / 1080.0).abs() < 1e-9);
+        assert!((p.end - (1.0 - CORNER / 1080.0)).abs() < 1e-9);
+        assert!(
+            (p.end - p.start - (1.0 - 2.0 * CORNER / 1080.0)).abs() < 1e-9,
+            "the whole height between the corner keep-outs, not a partial segment"
+        );
+        assert_eq!(default_portal(&[], &[]), None, "no screens, no place");
+    }
+
+    #[test]
+    fn a_new_device_takes_the_rightmost_screen_whatever_the_heights() {
+        // a shorter screen on the right, shifted up: its whole edge, measured against its own height
+        let left = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1920.0,
+            h: 1080.0,
+        };
+        let right = Rect {
+            x: 1920.0,
+            y: -240.0,
+            w: 2560.0,
+            h: 1440.0,
+        };
+        let p = default_portal(&[left, right], &[]).expect("room on the right screen");
+        assert_eq!((p.edge, p.monitor), (Edge::Right, right));
+        assert!((p.start - CORNER / 1440.0).abs() < 1e-9);
+        assert!((p.end - (1.0 - CORNER / 1440.0)).abs() < 1e-9);
+
+        // a far taller screen on the left must not win: "the right of this computer" is the outer edge
+        let tall_left = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1920.0,
+            h: 1600.0,
+        };
+        let short_right = Rect {
+            x: 1920.0,
+            y: 700.0,
+            w: 1280.0,
+            h: 800.0,
+        };
+        let p = default_portal(&[tall_left, short_right], &[]).expect("room on the right screen");
+        assert_eq!(p.monitor, short_right);
+        assert!((p.start - CORNER / 800.0).abs() < 1e-9);
+        assert!((p.end - (1.0 - CORNER / 800.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_new_device_gets_no_place_when_the_right_edge_is_used_up() {
+        let m = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1920.0,
+            h: 1080.0,
+        };
+        let full = [Portal {
+            edge: Edge::Right,
+            monitor: m,
+            start: 0.0,
+            end: 1.0,
+            reach: 120.0,
+        }];
+        assert_eq!(default_portal(&[m], &full), None);
+        // a screen shorter than both corner keep-outs has no stretch left in the middle
+        let tiny = Rect { h: 280.0, ..m };
+        assert_eq!(default_portal(&[tiny], &[]), None);
     }
 
     #[test]
