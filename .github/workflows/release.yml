@@ -67,9 +67,19 @@ jobs:
       - name: Package
         env:
           CARGO_BUILD_TARGET: aarch64-apple-darwin
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: cargo packager --release -p tenkai-app --target aarch64-apple-darwin
+      # cargo-packager 0.11.8 signs with minisign 0.7, which treats an empty
+      # password as "not encrypted" and rejects the key Tauri's minisign 0.9
+      # scrypt-encrypted with the empty TAURI_SIGNING_PRIVATE_KEY_PASSWORD.
+      # The Tauri CLI (minisign 0.9) reads the same secrets and writes the same
+      # base64 .sig feed format that 0.9.x used.
+      - name: Sign updater artifact
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: npx --yes @tauri-apps/cli@2.12.4 signer sign target/release/bundle/Tenkai.app.tar.gz --app-version "$VERSION"
       - name: Check the bundle
         shell: bash
         env:
@@ -117,9 +127,15 @@ jobs:
       - name: Package
         env:
           CARGO_BUILD_TARGET: x86_64-pc-windows-msvc
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: cargo packager --release -p tenkai-app --target x86_64-pc-windows-msvc
+      # Same minisign 0.7 vs 0.9 empty-password incompatibility as macOS.
+      - name: Sign updater artifact
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: npx --yes @tauri-apps/cli@2.12.4 signer sign "target/release/bundle/Tenkai_${VERSION}_x64-setup.exe" --app-version "$VERSION"
       - name: Check the installer
         shell: bash
         env:
