@@ -51,21 +51,26 @@ pub(crate) enum CheckState {
 /// Await a Core call that needs tokio (sockets, timers, blocking work) from GPUI's executor, which is
 /// not a tokio runtime. Without this the call fails at once ("no async runtime found"); with it, the
 /// work runs on Core's runtime and only the result crosses back.
+///
+/// `Err` means the Core task never delivered a result (it panicked, or Tenkai is shutting down): the
+/// caller shows that as an ordinary failure instead of taking the window down with it.
 pub(crate) async fn on_core<T: Send + 'static>(
     core: &Arc<Core>,
     work: impl Future<Output = T> + Send + 'static,
-) -> T {
+) -> Result<T, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     core.handle().spawn(async move {
         let _ = tx.send(work.await);
     });
-    rx.await.expect("Tenkai's runtime outlives every window")
+    rx.await.map_err(|_| {
+        "Tenkai's background task stopped before that finished. Try again.".to_string()
+    })
 }
 
 /// Run one Core call on Core's own tokio runtime, then apply the result on the GPUI thread.
 ///
 /// The call cannot run on GPUI's executor (it creates tokio sockets), and the UI cannot be touched
-/// from a tokio thread, so the result crosses back over a oneshot channel.
+/// from a tokio thread, so the result crosses back over a oneshot channel (`on_core`).
 pub(crate) fn run_core<T, F>(
     cx: &mut App,
     core: Arc<Core>,
@@ -76,12 +81,10 @@ pub(crate) fn run_core<T, F>(
     T: Send + 'static,
     F: FnOnce(&mut AppState, &mut Context<AppState>, T) + Send + 'static,
 {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    core.handle().spawn(async move {
-        let _ = tx.send(work.await);
-    });
     cx.spawn(async move |cx| {
-        let Ok(value) = rx.await else { return };
+        let Ok(value) = on_core(&core, work).await else {
+            return;
+        };
         state.update(cx, |state, cx| {
             apply(state, cx, value);
             cx.notify();

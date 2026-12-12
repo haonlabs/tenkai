@@ -86,6 +86,9 @@ semver = "1"
 minisign-verify = "0.3"
 ureq = "3"
 base64 = "0.23"
+# the hardware address discovery announces, so paired computers can wake this one (and a reinstall keeps
+# the same device recognisable). One call at launch; no permissions on macOS or Windows.
+mac_address = "1.2.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 flate2 = "1"

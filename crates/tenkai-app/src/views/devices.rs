@@ -450,20 +450,20 @@ fn perform(
                     UI.with(|ui| {
                         let mut ui = ui.borrow_mut();
                         match answer {
-                            Ok(PairAnswer::Accepted) => {
+                            Ok(Ok(PairAnswer::Accepted)) => {
                                 ui.pairing.remove(&fingerprint);
                                 ui.selected = Some(fingerprint.clone());
                             }
-                            Ok(PairAnswer::Declined) => {
+                            Ok(Ok(PairAnswer::Declined)) => {
                                 ui.pairing.insert(fingerprint.clone(), PairPhase::Declined);
                             }
-                            Ok(PairAnswer::NoAnswer) => {
+                            Ok(Ok(PairAnswer::NoAnswer)) => {
                                 ui.pairing.insert(fingerprint.clone(), PairPhase::NoAnswer);
                             }
-                            Ok(PairAnswer::Unknown) => {
+                            Ok(Ok(PairAnswer::Unknown)) => {
                                 ui.pairing.insert(fingerprint.clone(), PairPhase::Unknown);
                             }
-                            Err(e) => {
+                            Ok(Err(e)) | Err(e) => {
                                 ui.pairing.insert(fingerprint.clone(), PairPhase::Failed(e));
                             }
                         }
@@ -477,13 +477,14 @@ fn perform(
             cx.spawn(async move |cx| {
                 let call = core.clone();
                 let fp = fingerprint.clone();
-                if let Err(e) =
-                    super::pairing::on_core(&core, async move { call.control(fp).await }).await
-                {
-                    state.update(cx, |state, cx| {
-                        push_notice(state, e);
-                        cx.notify();
-                    });
+                match super::pairing::on_core(&core, async move { call.control(fp).await }).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) | Err(e) => {
+                        state.update(cx, |state, cx| {
+                            push_notice(state, e);
+                            cx.notify();
+                        });
+                    }
                 }
             })
             .detach();
@@ -499,17 +500,19 @@ fn perform(
                 if let Ok(Ok(Some(paths))) = prompt.await {
                     let call = core.clone();
                     let fp = fingerprint.clone();
-                    if let Err(e) =
-                        super::pairing::on_core(
-                            &core,
-                            async move { call.send_paths(fp, paths).await },
-                        )
-                        .await
+                    match super::pairing::on_core(
+                        &core,
+                        async move { call.send_paths(fp, paths).await },
+                    )
+                    .await
                     {
-                        state.update(cx, |state, cx| {
-                            push_notice(state, e);
-                            cx.notify();
-                        });
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) | Err(e) => {
+                            state.update(cx, |state, cx| {
+                                push_notice(state, e);
+                                cx.notify();
+                            });
+                        }
                     }
                 }
             })
@@ -528,9 +531,9 @@ fn perform(
                 state.update(cx, |state, cx| {
                     state.sync();
                     match outcome {
-                        Err(e) => push_notice(state, e),
-                        Ok(Some(message)) => push_notice(state, message),
-                        Ok(None) => {}
+                        Ok(Err(e)) | Err(e) => push_notice(state, e),
+                        Ok(Ok(Some(message))) => push_notice(state, message),
+                        Ok(Ok(None)) => {}
                     }
                     cx.notify();
                 });
@@ -541,13 +544,14 @@ fn perform(
             cx.spawn(async move |cx| {
                 let call = core.clone();
                 let fp = fingerprint.clone();
-                if let Err(e) =
-                    super::pairing::on_core(&core, async move { call.wake(fp).await }).await
-                {
-                    state.update(cx, |state, cx| {
-                        push_notice(state, e);
-                        cx.notify();
-                    });
+                match super::pairing::on_core(&core, async move { call.wake(fp).await }).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) | Err(e) => {
+                        state.update(cx, |state, cx| {
+                            push_notice(state, e);
+                            cx.notify();
+                        });
+                    }
                 }
             })
             .detach();

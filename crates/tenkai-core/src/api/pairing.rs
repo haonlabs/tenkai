@@ -158,11 +158,21 @@ impl Core {
         answer
     }
 
-    /// Record an explicit, accepted pairing. A stale record for the same hardware (the other computer
-    /// was wiped or reinstalled, so it has a new certificate) is replaced rather than left behind.
+    /// Record an explicit, accepted pairing. A stale record for the same computer (wiped or
+    /// reinstalled, so a new certificate) is replaced only if its name and self-reported hardware
+    /// address match this peer and no other live peer claims that address right now; otherwise both
+    /// records stay (the user can forget the old one).
     pub(crate) fn paired(&self, fingerprint: &str, alias: &str, mac: Option<&str>) {
+        let mac_live_elsewhere =
+            mac.is_some_and(|mac| {
+                self.state.lock().unwrap().live_peers().any(|p| {
+                    p.info.fingerprint != fingerprint && p.info.mac.as_deref() == Some(mac)
+                })
+            });
         let mut s = self.state.lock().unwrap();
-        let old = s.settings.replace_old_identity(fingerprint, mac);
+        let old = s
+            .settings
+            .replace_old_identity(fingerprint, alias, mac, mac_live_elsewhere);
         if let Some(mac) = mac {
             s.settings.macs.insert(fingerprint.into(), mac.into());
         }

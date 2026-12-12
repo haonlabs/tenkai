@@ -95,10 +95,14 @@ pub fn render(
                     cx.spawn(async move |cx| {
                         let call = core.clone();
                         let target = fp.clone();
-                        let result = super::pairing::on_core(&core, async move {
+                        let result = match super::pairing::on_core(&core, async move {
                             call.send_paths(target, paths).await
                         })
-                        .await;
+                        .await
+                        {
+                            Ok(result) => result,
+                            Err(e) => Err(e),
+                        };
                         let ok = result.is_ok();
                         cx.update(|cx| {
                             UI.with(|ui| {

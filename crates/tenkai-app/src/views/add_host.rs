@@ -238,7 +238,7 @@ fn submit(state: Entity<AppState>, ip: String, cx: &mut App) {
         let call = core.clone();
         let address = ip.clone();
         match super::pairing::on_core(&core, async move { call.add_host(address).await }).await {
-            Ok(()) => {
+            Ok(Ok(())) => {
                 ADD.with(|add| {
                     let mut add = add.borrow_mut();
                     add.input = None;
@@ -249,7 +249,7 @@ fn submit(state: Entity<AppState>, ip: String, cx: &mut App) {
                     cx.notify();
                 });
             }
-            Err(error) => {
+            Ok(Err(error)) | Err(error) => {
                 ADD.with(|add| add.borrow_mut().error = Some(error));
                 state.update(cx, |_, cx| cx.notify());
             }

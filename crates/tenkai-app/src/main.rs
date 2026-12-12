@@ -147,8 +147,12 @@ fn main() {
             transfer_port: tenkai_core::PORTS.1,
             kvm_port: tenkai_core::PORTS.2,
             proto: kvm::PROTOCOL,
-            // See To / Open With carries the address in I2; discovery then lets paired devices wake this one
-            mac: None,
+            // discovery announces it so paired computers can wake this one; also how an explicit
+            // re-pairing recognises this same machine after a wipe (new certificate)
+            mac: mac_address::get_mac_address()
+                .ok()
+                .flatten()
+                .map(|m| m.to_string()),
             controllable: true,
             text: true,
         };
@@ -379,14 +383,16 @@ fn main() {
                     cx.spawn(async move |cx| {
                         let call = core.clone();
                         let fp = fingerprint.clone();
-                        if let Err(error) =
-                            views::pairing::on_core(&core, async move { call.control(fp).await })
-                                .await
+                        match views::pairing::on_core(&core, async move { call.control(fp).await })
+                            .await
                         {
-                            state.update(cx, |state, cx| {
-                                state.notices.push(format!("Control: {error}"));
-                                cx.notify();
-                            });
+                            Ok(Ok(())) => {}
+                            Ok(Err(error)) | Err(error) => {
+                                state.update(cx, |state, cx| {
+                                    state.notices.push(format!("Control: {error}"));
+                                    cx.notify();
+                                });
+                            }
                         }
                     })
                     .detach();

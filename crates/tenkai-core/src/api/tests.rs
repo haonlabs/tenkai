@@ -7,7 +7,7 @@ use crate::{
     host::Host,
     kvm,
     network::{
-        discovery::{DeviceInfo, DeviceType},
+        discovery::{DeviceInfo, DeviceType, Peer},
         secure::{Identity, Tls},
     },
     platform::{Edge, Portal, Rect},
@@ -201,6 +201,8 @@ fn an_accepted_pairing_replaces_the_same_computers_old_identity() {
     pair(&core, "old");
     {
         let mut s = core.state.lock().unwrap();
+        // the record was learned under this name, with this machine's hardware address
+        s.settings.paired[0].alias = "MacBook".into();
         s.settings.macs.insert("old".into(), "aa:bb:cc".into());
         s.settings.portals.insert(
             "old".into(),
@@ -219,7 +221,7 @@ fn an_accepted_pairing_replaces_the_same_computers_old_identity() {
         );
     }
 
-    // the other computer was reinstalled: a new certificate, the same hardware, an explicit accept
+    // the other computer was reinstalled: a new certificate, the same name and hardware, an explicit accept
     core.paired("new", "MacBook", Some("aa:bb:cc"));
 
     let s = core.state.lock().unwrap();
@@ -236,6 +238,62 @@ fn an_accepted_pairing_replaces_the_same_computers_old_identity() {
     drop(s);
     assert_eq!(*host.closed.lock().unwrap(), vec![portal_label("old")]);
     assert!(matches!(events.try_recv(), Ok(Event::Paired)));
+}
+
+#[test]
+fn a_live_peer_on_the_same_address_keeps_both_records() {
+    let (core, _, _) = harness();
+    pair(&core, "old");
+    {
+        let mut s = core.state.lock().unwrap();
+        s.settings.paired[0].alias = "MacBook".into();
+        s.settings.macs.insert("old".into(), "aa:bb:cc".into());
+        // another computer is heard on that address right now (spoofed or a genuine clash)
+        s.peers.insert(
+            "live".into(),
+            Peer {
+                info: DeviceInfo {
+                    alias: "MacBook".into(),
+                    device_type: DeviceType::Desktop,
+                    os: "macos".into(),
+                    fingerprint: "live".into(),
+                    aspect_ratio: 1.0,
+                    telemetry_port: 1,
+                    transfer_port: 2,
+                    kvm_port: 3,
+                    proto: kvm::PROTOCOL,
+                    mac: Some("aa:bb:cc".into()),
+                    controllable: true,
+                    text: true,
+                },
+                addr: "192.168.1.9".parse().unwrap(),
+                seen: std::time::Instant::now(),
+            },
+        );
+    }
+
+    core.paired("new", "MacBook", Some("aa:bb:cc"));
+
+    let s = core.state.lock().unwrap();
+    assert!(s.settings.is_paired("old"), "the old record is kept");
+    assert!(s.settings.is_paired("new"));
+}
+
+#[test]
+fn a_differently_named_device_on_the_same_address_is_not_replaced() {
+    let (core, _, _) = harness();
+    pair(&core, "old");
+    {
+        let mut s = core.state.lock().unwrap();
+        s.settings.paired[0].alias = "MacBook".into();
+        s.settings.macs.insert("old".into(), "aa:bb:cc".into());
+    }
+
+    core.paired("new", "Some other Mac", Some("aa:bb:cc"));
+
+    let s = core.state.lock().unwrap();
+    assert!(s.settings.is_paired("old"), "names must match too");
+    assert!(s.settings.is_paired("new"));
 }
 
 #[test]
