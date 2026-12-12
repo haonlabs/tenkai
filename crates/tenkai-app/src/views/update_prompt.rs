@@ -2,17 +2,20 @@
 //! relaunch. The whole update lives in `updater.rs`; this file starts it on a
 //! worker thread and paints the progress the worker reports.
 //!
-//! A successful install replaces this process, so the page only ever shows an
-//! error or the progress up to the relaunch.
+//! A successful install replaces this process, so the sheet only ever shows an
+//! error or the progress up to the relaunch. P1 draws the 384-wide sheet frame;
+//! this file only draws what goes inside it.
 
 use std::sync::{Arc, Mutex};
 
 use gpui::prelude::*;
 use gpui::*;
-use tenkai_app::ui::{Badge, Button, Tone};
+use tenkai_app::fonts::DISPLAY;
+use tenkai_app::ui::Button;
 
 use super::Shell;
-use super::about::{mascot, notes_lines};
+use super::about::{notes_lines, text_button};
+use super::devices;
 use crate::state::AppState;
 use crate::updater;
 
@@ -66,6 +69,7 @@ pub fn render(
 
     let ui = UI.with(|ui| ui.borrow().clone());
     let entity = state.clone();
+    let seed = state.read(cx).device.info.fingerprint.clone();
     let close = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
         entity.update(cx, |state, cx| {
             state.close_sheet();
@@ -73,51 +77,69 @@ pub fn render(
         });
     };
 
-    let header =
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_2()
-            .child(
+    let header = div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(150.))
+                .rounded_full()
+                .border_1()
+                .border_color(theme.accent.alpha(0.15))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(96.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme.accent.alpha(0.30))
+                        .child(devices::self_mark(&seed, 64., theme)),
+                ),
+        )
+        .when(ui.version.is_some(), |el| {
+            el.child(
                 div()
-                    .p(px(10.))
+                    .px(px(10.))
+                    .py_0p5()
                     .rounded_full()
-                    .border_2()
-                    .border_color(theme.accent.alpha(0.35))
-                    .child(
-                        div()
-                            .p(px(10.))
-                            .rounded_full()
-                            .border_2()
-                            .border_color(theme.accent.alpha(0.55))
-                            .child(mascot(theme, 84.)),
-                    ),
+                    .bg(theme.accent.alpha(0.20))
+                    .text_size(px(12.))
+                    .text_color(theme.accent_text)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("New version"),
             )
-            .child(Badge::new("New version").tone(Tone::Accent).render(theme))
-            .child(
-                div()
-                    .font_family(tenkai_app::fonts::DISPLAY)
-                    .text_size(px(28.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(theme.fg)
-                    .child(if let Some(version) = &ui.version {
-                        format!("Tenkai {version} is here")
-                    } else {
-                        "Tenkai updates".into()
-                    }),
-            )
-            .child(div().text_size(px(13.)).text_color(theme.muted).child(
-                if ui.current.is_empty() {
-                    String::new()
+        })
+        .child(
+            div()
+                .font_family(DISPLAY)
+                .text_size(px(26.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(theme.fg)
+                .child(if let Some(version) = &ui.version {
+                    format!("Tenkai {version} is here")
                 } else {
-                    format!("You have {}.", ui.current)
-                },
-            ));
+                    "Tenkai updates".into()
+                }),
+        )
+        .when(!ui.current.is_empty(), |el| {
+            el.child(
+                div()
+                    .text_size(px(14.))
+                    .text_color(theme.muted)
+                    .child(format!("You have {}.", ui.current)),
+            )
+        });
 
     let body = if ui.checking {
         div()
-            .text_size(px(13.))
+            .text_size(px(14.))
             .text_color(theme.muted)
             .child("Checking for updates…")
             .into_any_element()
@@ -129,7 +151,7 @@ pub fn render(
             .gap_3()
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(px(14.))
                     .text_color(theme.danger)
                     .child(format!("Couldn't update: {error}")),
             )
@@ -138,12 +160,7 @@ pub fn render(
                     .flex()
                     .flex_row()
                     .gap_2()
-                    .child(
-                        Button::new("update-close-failed", "Close")
-                            .quiet()
-                            .on_click(close.clone())
-                            .render(theme),
-                    )
+                    .child(text_button("update-close-failed", "Close", theme).on_click(close))
                     .child(
                         Button::new("update-download-failed", "Download instead")
                             .accent()
@@ -164,17 +181,12 @@ pub fn render(
                 div()
                     .flex()
                     .flex_row()
+                    .items_center()
                     .justify_center()
                     .gap_2()
-                    .child(
-                        Button::new("update-later", "Later")
-                            .quiet()
-                            .on_click(close)
-                            .render(theme),
-                    )
+                    .child(text_button("update-later", "Later", theme).on_click(close))
                     .child(
                         Button::new("update-install", "Update now")
-                            .accent()
                             .on_click({
                                 let entity = state.clone();
                                 move |_, _, cx| install(entity.clone(), cx)
@@ -184,6 +196,18 @@ pub fn render(
             )
             .into_any_element()
     } else if let Some(error) = &ui.error {
+        let recheck = {
+            let entity = state.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                UI.with(|ui| {
+                    let mut ui = ui.borrow_mut();
+                    ui.checking = true;
+                    ui.error = None;
+                });
+                entity.update(cx, |_, cx| cx.notify());
+                start(entity.clone(), cx);
+            }
+        };
         div()
             .flex()
             .flex_col()
@@ -191,7 +215,7 @@ pub fn render(
             .gap_3()
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(px(14.))
                     .text_color(theme.danger)
                     .child(format!("Couldn't check for updates. {error}")),
             )
@@ -200,27 +224,11 @@ pub fn render(
                     .flex()
                     .flex_row()
                     .gap_2()
-                    .child(
-                        Button::new("update-close-error", "Close")
-                            .quiet()
-                            .on_click(close)
-                            .render(theme),
-                    )
+                    .child(text_button("update-close-error", "Close", theme).on_click(close))
                     .child(
                         Button::new("update-recheck-error", "Check again")
-                            .accent()
-                            .on_click({
-                                let entity = state.clone();
-                                move |_, _, cx| {
-                                    UI.with(|ui| {
-                                        let mut ui = ui.borrow_mut();
-                                        ui.checking = true;
-                                        ui.error = None;
-                                    });
-                                    entity.update(cx, |_, cx| cx.notify());
-                                    start(entity.clone(), cx);
-                                }
-                            })
+                            .quiet()
+                            .on_click(recheck)
                             .render(theme),
                     )
                     .child(
@@ -232,6 +240,18 @@ pub fn render(
             )
             .into_any_element()
     } else {
+        let recheck = {
+            let entity = state.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                UI.with(|ui| {
+                    let mut ui = ui.borrow_mut();
+                    ui.checking = true;
+                    ui.error = None;
+                });
+                entity.update(cx, |_, cx| cx.notify());
+                start(entity.clone(), cx);
+            }
+        };
         div()
             .flex()
             .flex_col()
@@ -239,7 +259,7 @@ pub fn render(
             .gap_3()
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(px(14.))
                     .text_color(theme.muted)
                     .child("You have the latest version."),
             )
@@ -247,28 +267,14 @@ pub fn render(
                 div()
                     .flex()
                     .flex_row()
+                    .items_center()
+                    .justify_center()
                     .gap_2()
-                    .child(
-                        Button::new("update-close-latest", "Close")
-                            .quiet()
-                            .on_click(close)
-                            .render(theme),
-                    )
+                    .child(text_button("update-close-latest", "Close", theme).on_click(close))
                     .child(
                         Button::new("update-recheck", "Check again")
                             .quiet()
-                            .on_click({
-                                let entity = state.clone();
-                                move |_, _, cx| {
-                                    UI.with(|ui| {
-                                        let mut ui = ui.borrow_mut();
-                                        ui.checking = true;
-                                        ui.error = None;
-                                    });
-                                    entity.update(cx, |_, cx| cx.notify());
-                                    start(entity.clone(), cx);
-                                }
-                            })
+                            .on_click(recheck)
                             .render(theme),
                     ),
             )
@@ -280,26 +286,11 @@ pub fn render(
         .flex_col()
         .items_center()
         .gap_4()
-        .py(px(10.))
         .w_full()
-        .h_full()
-        .bg(theme.ink)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_3()
-                .w(px(400.))
-                .p(px(28.))
-                .rounded(theme.card_radius())
-                .bg(theme.raised)
-                .border_1()
-                .border_color(theme.line)
-                .shadow(theme.pop_shadow.clone())
-                .child(header)
-                .child(body),
-        )
+        .p(px(28.))
+        .text_color(theme.fg)
+        .child(header)
+        .child(body)
         .into_any_element()
 }
 
@@ -344,7 +335,7 @@ fn busy(theme: &tenkai_app::theme::Theme, phase: &Phase) -> AnyElement {
         )
         .child(
             div()
-                .text_size(px(13.))
+                .text_size(px(14.))
                 .text_color(theme.muted)
                 .child(label),
         )
@@ -355,9 +346,10 @@ fn notes_card(theme: &tenkai_app::theme::Theme, notes: &str) -> impl IntoElement
     let mut list = div()
         .flex()
         .flex_col()
-        .gap_1p5()
-        .w(px(280.))
-        .text_size(px(13.))
+        .gap(px(6.))
+        .w_full()
+        .text_size(px(14.))
+        .line_height(px(20.))
         .text_color(theme.muted);
     for line in notes_lines(notes) {
         list = list.child(if line.bullet {
@@ -365,27 +357,27 @@ fn notes_card(theme: &tenkai_app::theme::Theme, notes: &str) -> impl IntoElement
                 .flex()
                 .flex_row()
                 .gap_2()
-                .w(px(280.))
+                .w_full()
                 .child(div().flex_none().text_color(theme.faint).child("•"))
-                .child(div().w(px(264.)).child(line.text))
+                .child(div().flex_1().min_w_0().child(line.text))
         } else {
-            div().w(px(280.)).child(line.text)
+            div().w_full().child(line.text)
         });
     }
     div()
         .flex()
         .flex_col()
-        .gap_2()
-        .w(px(312.))
+        .gap(px(6.))
+        .w_full()
         .max_h(px(190.))
         .id("update-notes")
         .overflow_y_scroll()
         .p(px(16.))
-        .rounded(theme.card_radius())
+        .rounded(theme.node_radius())
         .bg(theme.wash(0.04))
         .child(
             div()
-                .text_size(px(11.5))
+                .text_size(px(12.))
                 .text_color(theme.faint)
                 .child("What's new"),
         )
