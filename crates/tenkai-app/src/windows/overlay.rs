@@ -64,6 +64,12 @@ pub async fn place(
     state: Entity<AppState>,
 ) -> Option<Rect> {
     let band = portal.hit_box();
+    // A paused Tenkai has no glow and must never sit over another app's clicks. No overlay window
+    // is created while paused; Core re-places every portal on resume, so the spec registered by
+    // `open_overlay` is all this call has to leave behind.
+    if tenkai_core::pause::paused() {
+        return Some(band);
+    }
     log::debug!("overlay {label}: place {:?} on {:?}", band, portal.edge);
     let screens = native::screens();
     let target = window_frame(&screens, band, portal.edge);

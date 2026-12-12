@@ -97,8 +97,15 @@ impl NativeWindow {
         }
         #[cfg(target_os = "windows")]
         {
-            let _ = self;
-            None
+            const GWL_EXSTYLE: i32 = -20;
+            unsafe extern "system" {
+                fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
+            }
+            let style = unsafe { GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE) };
+            Some(
+                (style & (WS_EX_LAYERED | WS_EX_TRANSPARENT))
+                    == (WS_EX_LAYERED | WS_EX_TRANSPARENT),
+            )
         }
     }
 
@@ -166,6 +173,25 @@ impl NativeWindow {
     }
 }
 
+/// Windows extended styles for a click-through overlay: the transparent bit alone only changes
+/// painting order, and hit testing still delivers clicks to a top-level window that is not also
+/// layered ("Layered Windows", Win32). The layer is added only while click-through is on, so an
+/// overlay that catches a dragged file draws through its normal DirectComposition path.
+#[allow(dead_code)]
+const WS_EX_TRANSPARENT: isize = 0x20;
+#[allow(dead_code)]
+const WS_EX_LAYERED: isize = 0x0008_0000;
+
+#[allow(dead_code)]
+fn click_through_exstyle(style: isize, ignore: bool) -> isize {
+    let style = style & !(WS_EX_LAYERED | WS_EX_TRANSPARENT);
+    if ignore {
+        style | WS_EX_LAYERED | WS_EX_TRANSPARENT
+    } else {
+        style
+    }
+}
+
 impl OverlayWindow for NativeWindow {
     fn set_ignore_cursor_events(&self, ignore: bool) -> Result<(), String> {
         #[cfg(target_os = "macos")]
@@ -176,18 +202,40 @@ impl OverlayWindow for NativeWindow {
         #[cfg(target_os = "windows")]
         unsafe {
             const GWL_EXSTYLE: i32 = -20;
-            const WS_EX_TRANSPARENT: isize = 0x20;
+            const LWA_ALPHA: u32 = 0x02;
             unsafe extern "system" {
                 fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
                 fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
+                fn SetLayeredWindowAttributes(
+                    hwnd: isize,
+                    color_key: u32,
+                    alpha: u8,
+                    flags: u32,
+                ) -> i32;
             }
-            let style = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
-            let style = if ignore {
-                style | WS_EX_TRANSPARENT
-            } else {
-                style & !WS_EX_TRANSPARENT
-            };
-            SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, style);
+            let before = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+            let after = click_through_exstyle(before, ignore);
+            if after != before {
+                SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, after);
+                // A window that just became layered is invisible until it has an alpha; 255
+                // keeps the DirectComposition content exactly as drawn.
+                if ignore
+                    && after & WS_EX_LAYERED != 0
+                    && SetLayeredWindowAttributes(self.hwnd, 0, 255, LWA_ALPHA) == 0
+                {
+                    tenkai_core::journal!(
+                        "overlay {}: layered window has no alpha: {}",
+                        self.describe(),
+                        std::io::Error::last_os_error()
+                    );
+                }
+                // once per change, so a user's log proves what Windows actually has
+                tenkai_core::journal!(
+                    "overlay {}: click-through {ignore}, exstyle {:#x}",
+                    self.describe(),
+                    GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
+                );
+            }
         }
         Ok(())
     }
@@ -371,4 +419,36 @@ fn screens_windows() -> Vec<ScreenInfo> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WS_EX_LAYERED, WS_EX_TRANSPARENT, click_through_exstyle};
+
+    const WS_EX_TOPMOST: isize = 0x8;
+    const WS_EX_NOREDIRECTIONBITMAP: isize = 0x20_0000;
+
+    #[test]
+    fn click_through_sets_layered_with_transparent() {
+        let style = click_through_exstyle(WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP, true);
+        assert_eq!(
+            style & (WS_EX_LAYERED | WS_EX_TRANSPARENT),
+            WS_EX_LAYERED | WS_EX_TRANSPARENT
+        );
+        // unrelated bits (topmost, GPUI's DirectComposition swapchain) survive untouched
+        assert_eq!(
+            style & (WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP),
+            WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP
+        );
+    }
+
+    #[test]
+    fn catching_input_clears_both_bits_again() {
+        let click_through = click_through_exstyle(0, true);
+        assert_eq!(
+            click_through_exstyle(click_through, false) & (WS_EX_LAYERED | WS_EX_TRANSPARENT),
+            0
+        );
+        assert_eq!(click_through_exstyle(0, false), 0);
+    }
 }

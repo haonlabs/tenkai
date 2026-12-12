@@ -107,6 +107,12 @@ impl Core {
             if driven {
                 self.free_driven();
             }
+            // Paused Tenkai shows no portals; destroying their windows means not even a style bug
+            // in the OS seam can leave something over another app's clicks.
+            self.show_portal_windows(false);
+        } else if !paused() {
+            // back from the last pause reason: the saved portals get their windows again
+            self.show_portal_windows(true);
         }
         let now = paused();
         let why = crate::pause::reason();
@@ -121,6 +127,29 @@ impl Core {
     /// Whether Tenkai is paused for any reason.
     pub fn paused(&self) -> bool {
         paused()
+    }
+
+    /// Create or destroy every saved portal's overlay window. Hiding leaves the portal in
+    /// settings, so resume builds its window again through `place_portal`.
+    pub(crate) fn show_portal_windows(&self, show: bool) {
+        let portals: Vec<(String, crate::platform::Portal)> = {
+            let s = self.state.lock().unwrap();
+            s.settings
+                .portals
+                .iter()
+                .filter(|(fp, _)| s.settings.is_paired(fp))
+                .map(|(fp, portal)| (fp.clone(), *portal))
+                .collect()
+        };
+        for (fp, portal) in portals {
+            if show {
+                if let Err(e) = self.place_portal(&fp, &portal) {
+                    journal!("overlay: {e}");
+                }
+            } else {
+                self.host.hide_window(&crate::state::portal_label(&fp));
+            }
+        }
     }
 
     /// Watch for a full-screen game while `auto_pause_for_games` is on: pause Tenkai (`Auto`) about
