@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! What `Core` still needs from its host UI: windows, the tray and the domains not yet moved into
 //! `tenkai-core` (checks, C2d).
 //!

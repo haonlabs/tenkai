@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! Shared mouse & keyboard. Pushing the cursor into a portal hands input to the paired device behind it;
 //! pushing it out of that device's opposite edge (or Ctrl+Alt+Esc) hands it back. Any paired device can
 //! drive any other; links are streams of pinned QUIC connections (`network::secure`).

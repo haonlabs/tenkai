@@ -1,4 +1,4 @@
-# No-sidebar plan: Tenkai GPUI app in the LOKA layout
+# No-sidebar plan: Tenkai GPUI app layout
 
 Status: plan only, no code yet. Base commit: `058f083` on `main`.
 
@@ -429,7 +429,7 @@ The title bar (`views/title_bar.rs`) and tray already match the design, so they 
      - **Mouse and keyboard:** the Accessibility explanation, a secondary **Allow Accessibility**, and the state ("Allowed") in 12 `fg`. Keep the Windows variants from `fix_card` / `lock_screen_card` and the Windows firewall fix already in about.rs.
      - **Troubleshooting:** a secondary **Copy diagnostics**.
      - **What's new:** each release as "Tenkai 0.9.12" (Outfit 17 semibold) with the date on the right (12 `faint`) and its notes.
-     - At the bottom, the links, licences and the one-line LOKA credit, as now.
+     - At the bottom, the links and the licence texts, as now.
    - Drop any page heading and full-page background.
 2. **`update_prompt::render`** (inside a 384-wide sheet, centred text):
    - The self mark at 64 inside two thin `accent` rings (96 / 150 px, `accent` at 30% and 15%).

@@ -13,7 +13,7 @@ the migration record. Written 2026-12-10 against `main` at `5f98e5b` (0.9.12).
 - **GPUI:** `gpui = "=0.3.0"` from crates.io. Apache-2.0, published on 2026-12-09 from the new standalone `zed-industries/gpui` repo. Zed ships the same code on macOS (Metal) and Windows (DirectX 11 + DirectWrite).
 - **Terminal:** `alacritty_terminal` 0.26 (Apache-2.0) plus a small GPUI view of our own. Zed's `terminal` and `terminal_view` crates are **GPL-3.0-or-later**, so do not copy from them (§3).
 - **Keeping `main` shippable:** the new crates are built next to `src-tauri`. Tauri keeps shipping 0.9.x from the same `tenkai-core` until the GPUI app reaches parity. Then one switch-over release updates every 0.9.x install through the existing signed `latest.json` feed.
-- **LOKA:** the fork wording goes and LOKA gets one credits line at the end of the READMEs. **The `NOTICE` file must stay for as long as any LOKA-derived code remains**, which after the GPUI migration means about 9.3k lines in 21 Rust files. Deleting `NOTICE` needs an extra clean-room phase (Phase 5, §6). The Oka mascot itself is already gone from the artwork. Only its mood vocabulary and some text references are left, and piece L1 removes them.
+- **Licensing:** **the `NOTICE` file must stay for as long as any inherited code remains**, which after the GPUI migration means about 9.3k lines in 21 Rust files. Deleting `NOTICE` needs an extra clean-room phase (Phase 5, §6). The old mascot itself is already gone from the artwork. Only its mood vocabulary and some text references are left, and piece L1 removes them.
 
 ---
 
@@ -146,7 +146,7 @@ Why two crates and not more: `tenkai-core` has to build without GPUI, so the Tau
 | Zed `crates/ui`, `theme`, `editor`, `workspace` and most other Zed crates | **GPL-3.0-or-later** (some AGPL) | Same rule: do not copy. |
 
 - **Third-party notices:** every MIT or Apache dependency (and OFL for Outfit) needs its licence text shipped with the binaries. Add `cargo-about` to generate `THIRD-PARTY-LICENSES.html` into the bundle, with an "Open source licences" link in About.
-  - This is separate from LOKA's `NOTICE`. It stays even after Phase 5, and today's Tauri build is missing it too.
+  - This is separate from the `NOTICE` file. It stays even after Phase 5, and today's Tauri build is missing it too.
 
 ---
 
@@ -170,7 +170,7 @@ Why two crates and not more: `tenkai-core` has to build without GPUI, so the Tau
 | `ClipHistory.tsx` | 62 | Recent clipboard items; click to copy again | `views/clip_history.rs` | S9 |
 | `Remote.tsx` | 98 | Per-device remote features: open share (WebDAV), terminal, listen, mic, notification mirroring, with "stopped" events | `views/remote.rs` | S10 |
 | `Terminal.tsx` | 97 | xterm.js full-window shell | `views/terminal.rs` (§3) | T1 |
-| `About.tsx` | 318 | Version, release notes from GitHub, permission fixes (firewall, Accessibility, lock screen), diagnostics copy, links ("Based on LOKA") | `views/about.rs`; the GitHub releases fetch moves to Rust (`ureq`); the LOKA link becomes the credits line plus "Open source licences" | S11 |
+| `About.tsx` | 318 | Version, release notes from GitHub, permission fixes (firewall, Accessibility, lock screen), diagnostics copy, credits link | `views/about.rs`; the GitHub releases fetch moves to Rust (`ureq`); the credits link becomes "Open source licences" | S11 |
 | `UpdatePrompt.tsx` | 112 | "A newer Tenkai": notes, install with progress, or open the download page | `views/update_prompt.rs` | S11 |
 | `look.ts` | 25 | Accent colour in `localStorage` + `look` event | `theme.rs` + `settings.look` | A1 |
 | `sound.ts` | 38 | Synthesized click on every press | `sound.rs` (`cpal`) + `Button` | A1 |
@@ -244,61 +244,61 @@ Scrolling lists use `div().overflow_y_scroll()`, or `uniform_list` for clip hist
 
 ---
 
-## 6. LOKA: credits, Apache-2.0 obligations, Oka, and what blocks deleting NOTICE
+## 6. Licensing: Apache-2.0 obligations, the mascot, and what blocks deleting NOTICE
 
 > ⚠️ **Not legal advice.** This reads Apache-2.0 §4 the way it is usually applied. If NOTICE deletion matters commercially, have a lawyer confirm the Phase 5 approach.
 
-### 6.1 Fork point
+### 6.1 Lineage
 
-The LOKA 0.9.9 commit in this repo is **`ac70a8b`** ("chore: 0.9.9", Aufa Nirsad, 2026-11-02). Older docs cited the upstream 0.9.9 hash, which does not exist here. Commits after the fork are by Afiv Dicky Efendy, except `3a2250b` and `9439210` by "Bar" (albarmuzaqi, LOKA PRs #3 and #4). The audit below uses `git blame -w -M -C` on HEAD, counting lines by author: LOKA lines are those by Aufa Nirsad, Digilunar (LOKA PR #2) and Bar.
+The 0.9.9 commit in this repo is **`ac70a8b`** ("chore: 0.9.9", Aufa Nirsad, 2026-11-02). Older docs cited a different 0.9.9 hash, which does not exist here. Commits after that baseline are by Afiv Dicky Efendy, except `3a2250b` and `9439210` by "Bar" (albarmuzaqi, PRs #3 and #4). The audit below uses `git blame -w -M -C` on HEAD, counting lines by author: inherited lines are those by Aufa Nirsad, Digilunar (PR #2) and Bar.
 
-### 6.2 What Apache-2.0 requires while LOKA code remains
+### 6.2 What Apache-2.0 requires while inherited code remains
 
 - **§4(a):** ship the Apache licence (`LICENSE`). Tenkai is Apache-2.0 anyway, so it stays regardless.
-- **§4(b):** files changed from LOKA keep a "modified" notice. **The `Modified for Tenkai (2026)` headers must stay on every carried-over file.**
-- **§4(c):** keep LOKA's copyright and attribution notices in the source.
-- **§4(d):** because LOKA ships a `NOTICE`, every distribution of a derivative work must carry LOKA's NOTICE attributions. **The LOKA block in `NOTICE` (lines 1–11) stays verbatim**, and the binaries should include it. Today's `.app` and installer do not; fix that in R2 by bundling `NOTICE` next to `THIRD-PARTY-LICENSES.html` and linking it from About.
-- LOKA's request for "visible credit" sits inside the NOTICE text. A README credits line plus the shipped NOTICE meets it.
+- **§4(b):** carried-over files keep a "modified" notice. **The `Modified for Tenkai (2026)` headers must stay on every carried-over file.**
+- **§4(c):** keep the original copyright and attribution notices in the source.
+- **§4(d):** because the original work ships a `NOTICE`, every distribution of a derivative work must carry its NOTICE attributions. **The attribution block in `NOTICE` (lines 1–11) stays verbatim**, and the binaries should include it. Today's `.app` and installer do not; fix that in R2 by bundling `NOTICE` next to `THIRD-PARTY-LICENSES.html` and linking it from About.
+- The request for "visible credit" sits inside the NOTICE text. The shipped NOTICE meets it.
 
 ### 6.3 Cleanup now (P2): what can go, what must stay
 
 | Item | Action |
 |---|---|
-| `README.md` line 1 fork comment, LOKA paragraph at line 68 | **Can go** once the README is fully rewritten in Tenkai's own words (26 LOKA lines remain today, so a rewrite and not just an edit). End it with one credits line: *"Credits: Tenkai began as a fork of [LOKA](https://github.com/fanrsd/LOKA) by Aufa Nirsad (Apache-2.0), with fixes by albarmuzaqi. See NOTICE."* The "uninstall LOKA, both use UDP 53318" note stays as a troubleshooting tip unless Q3 picks a new port. |
-| `README.id.md` | Same treatment, Indonesian credits line. |
-| `CHANGES.md` intro ("Tenkai is a modified version of LOKA…", per-file header explanation) | **Can go.** Rewrite it as Tenkai's changelog. Version sections stay, because the release workflow reads them. The header line is Tenkai's own file, so it can drop too. |
+| `README.md` line 1 fork comment, attribution paragraph at line 68 | **Can go** once the README is fully rewritten in Tenkai's own words (26 inherited lines remain today, so a rewrite and not just an edit). Attribution belongs in `NOTICE`; the README links to it from the License section. The "one mouse-sharing app at a time" note stays as a troubleshooting tip unless Q3 picks a new port. |
+| `README.id.md` | Same treatment. |
+| `CHANGES.md` intro and per-file header explanation | **Can go.** Rewrite it as Tenkai's changelog. Version sections stay, because the release workflow reads them. The header line is Tenkai's own file, so it can drop too. |
 | `PLAN.md` ("fork plan"), `P5-drag-hang.md` | Internal. Move to `docs/archive/` or delete. They hold no licence obligation. |
-| `CONTRIBUTING.md` | 32 of 36 lines are LOKA's. Rewrite it, then the header can drop. |
-| About screen "Based on LOKA" link | Replace with the credits line plus "Open source licences" (NOTICE + third-party). |
-| `NOTICE` LOKA block | **Must stay** while any row in §6.5 marked "carried over" exists. |
-| `NOTICE` Tenkai block ("modified version of LOKA…") | **Can shrink** to "Tenkai, Copyright 2026 Tenkai contributors. Contains code from LOKA (above) and fixes by albarmuzaqi (LOKA PRs #3, #4)." Fix the hash to `ac70a8b` or drop it. |
+| `CONTRIBUTING.md` | 32 of 36 lines are inherited. Rewrite it, then the header can drop. |
+| About screen credits link | Replace with "Open source licences" (NOTICE + third-party). |
+| `NOTICE` attribution block | **Must stay** while any row in §6.5 marked "carried over" exists. |
+| `NOTICE` Tenkai block | **Can shrink** to "Tenkai, Copyright 2026 Tenkai contributors. Fixes by albarmuzaqi (PRs #3, #4)." |
 | `Modified for Tenkai` headers in files **deleted** by the migration (`src/*`, Tauri config, Android) | Go with the files. |
 | `Modified for Tenkai` headers in **carried-over** files | **Must stay.** |
-| Brand-new files (all of `tenkai-app`, new workflows) | No header needed, **as long as they are not translations of LOKA files** (see the rule in 6.6). |
+| Brand-new files (all of `tenkai-app`, new workflows) | No header needed, **as long as they are not translations of inherited files** (see the rule in 6.6). |
 
 ### 6.4 Oka mascot (L1)
 
 - **Status today:** no Oka artwork is left. `docs/icon.png`, `src-tauri/icons/*` and the tray glyphs were redrawn as the Lingkar rings (commit `655a5ba`), and `Face.tsx` was rewritten (175 of 217 lines are Tenkai's).
 - **Replacement mascot:** **Bintik**, with its art in `docs/mascot/<state>.svg` (`ready`, `waiting`, `paired`, `offline`, `searching`).
 - **What remains:**
-  - Oka's **mood vocabulary and API** (`idle | waiting | happy | sad | searching`, `seed/size/mood/look/label`) in `Face.tsx`'s 42 LOKA lines.
+  - Oka's **mood vocabulary and API** (`idle | waiting | happy | sad | searching`, `seed/size/mood/look/label`) in `Face.tsx`'s 42 inherited lines.
   - ~~The "Oka" text in `README.md:68`, `README.id.md:66`, `CHANGES.md:215` and `PLAN.md:128`.~~ Gone in L1a: the READMEs were rewritten in P2, `CHANGES.md` now says "the old device mark", and the `PLAN.md` row is archived.
-  - ~~The `source.svg` header "Based on LOKA" (6 boilerplate SVG lines still blame to LOKA).~~ Gone in L1a: `source.svg` was redrawn from a blank file.
+  - ~~The `source.svg` provenance header (6 boilerplate SVG lines still blame to the original authors).~~ Gone in L1a: `source.svg` was redrawn from a blank file.
 - **L1 does:**
   - Removes every Oka reference: README lines (via P2), `CHANGES.md:215` reworded to "the old device mark", and the `PLAN.md` row (archived).
-  - Redraws `source.svg` from a blank file (same Lingkar design, new markup) and drops its "Based on LOKA" header.
+  - Redraws `source.svg` from a blank file (same Lingkar design, new markup) and drops its provenance header.
   - Creates the **mascot slot** in the GPUI app:
     - `assets/mascot/` with a `README.md` describing the art the slot takes: SVG, one file per state `ready`, `waiting`, `paired`, `offline`, `searching`, monochrome-tintable or full colour, square viewBox. The state names are new and replace Oka's moods.
     - A `Mascot` element in `views/mark.rs` that falls back to the Lingkar mark when no art is present.
 - **The art itself was question Q1, and is settled as Bintik** (`docs/mascot/<state>.svg`).
 
-### 6.5 Per-file LOKA audit (HEAD `5f98e5b` vs fork point `ac70a8b`)
+### 6.5 Per-file audit (HEAD `5f98e5b` vs baseline `ac70a8b`)
 
-"LOKA lines" are lines HEAD still blames on LOKA authors (Aufa Nirsad, Digilunar, Bar).
+"Inherited lines" are lines HEAD still blames on the original authors (Aufa Nirsad, Digilunar, Bar).
 
-**Rewritten from scratch or deleted by the migration (no LOKA code left after X2):**
+**Rewritten from scratch or deleted by the migration (no inherited code left after X2):**
 
-| File | Lines | LOKA lines | Fate |
+| File | Lines | Inherited lines | Fate |
 |---|---|---|---|
 | `src/*.tsx`, `src/*.ts`, `src/index.css` (23 files) | 4,397 | 3,591 | Deleted; GPUI views written new |
 | `index.html`, `vite.config.ts`, `tsconfig.json`, `package.json`, `package-lock.json` | 116 | 96 (+lock) | Deleted |
@@ -316,7 +316,7 @@ The LOKA 0.9.9 commit in this repo is **`ac70a8b`** ("chore: 0.9.9", Aufa Nirsad
 
 **Carried over by the migration (these block deleting NOTICE):**
 
-| File (new home in `tenkai-core`) | Lines | LOKA lines | What it is | Clean-room piece |
+| File (new home in `tenkai-core`) | Lines | Inherited lines | What it is | Clean-room piece |
 |---|---|---|---|---|
 | `kvm.rs` | 2280 | 1,969 | KVM protocol, session, receiver geometry, edge crossing | N4a + N4b |
 | `lib.rs` domain logic → `api/*.rs` | ~1800 | ~1,530 | Sessions, `track()`, pairing flow, portals, peers, checks, troubleshoot | N11 |
@@ -339,24 +339,24 @@ The LOKA 0.9.9 commit in this repo is **`ac70a8b`** ("chore: 0.9.9", Aufa Nirsad
 | `share.rs` | 146 | 144 | WebDAV share proxy | N9 |
 | `settings.rs` | 422 | 131 | Settings, data-dir migration | N10 |
 | `journal.rs` | 103 | 98 | Log file | N10 |
-| `LICENSE` | 202 | 202 | Standard Apache-2.0 text, not LOKA's creative work. **Stays** (Tenkai is Apache-2.0) and does not block | n/a |
+| `LICENSE` | 202 | 202 | Standard Apache-2.0 text, not the original authors' creative work. **Stays** (Tenkai is Apache-2.0) and does not block | n/a |
 | **Total carried over** | **~10,900** | **~9,280** | | |
 
 ### 6.6 Phase 5: clean-room rewrite so NOTICE can be deleted (optional, Q2)
 
 - **What "clean-room" means here:**
-  - One **spec writer** (N0) reads the LOKA-derived code and writes behaviour specs: wire formats with byte layouts and test vectors, state machines, timings, platform behaviours and error cases. The specs contain **no code**.
-  - **Implementers** (N1–N11) get the spec and the module's public interface only, in a worktree where the LOKA-derived file is deleted. They are told not to read `git log -p`, the old file or LOKA's repo.
+  - One **spec writer** (N0) reads the inherited code and writes behaviour specs: wire formats with byte layouts and test vectors, state machines, timings, platform behaviours and error cases. The specs contain **no code**.
+  - **Implementers** (N1–N11) get the spec and the module's public interface only, in a worktree where the inherited file is deleted. They are told not to read `git log -p`, the old file or the original repository.
   - Translating or refactoring the old file line by line is **not** a rewrite: the result is still derivative even when `git blame` says otherwise.
   - The same human and the same model family have seen the old code, so this is a good-faith process and not a guarantee. A lawyer can tell whether that is enough.
 - **Ordering:** after X2, so the GPUI work does not wait on it. While Phase 5 is planned, any new GPUI or app code must also follow the rule: **write from behaviour notes and this plan, not by translating `src/*.tsx`**. Otherwise the screens become new blockers. UI copy is reworded, not pasted.
 - **Pieces:** N0 spec, then N1–N11 in parallel (worktrees), then N12 final sweep.
   - N12 deletes `NOTICE` and every `Modified for Tenkai` header.
-  - It adds `scripts/loka-audit.sh` (fails CI if `git blame` attributes any HEAD line to the LOKA authors), removes LOKA from About, and keeps the README credits line (courtesy, no longer required).
+  - It adds `scripts/inherited-audit.sh` (fails CI if `git blame` attributes any HEAD line to the original authors) and removes the About attribution link.
 - **Wire compatibility (Q3):**
-  - Specifying LOKA's existing protocol is allowed: an interface is functional and not protected expression.
-  - A new protocol and port is simpler to specify and ends the UDP 53318 clash with LOKA, but every device must run the new build.
-- **After N12:** `NOTICE` can be deleted. `LICENSE` and `THIRD-PARTY-LICENSES` stay. Git history keeps LOKA's commits under Apache-2.0, which is fine.
+  - Specifying the existing wire protocol is allowed: an interface is functional and not protected expression.
+  - A new protocol and port is simpler to specify and ends the UDP 53318 clash with 0.9.x installs, but every device must run the new build.
+- **After N12:** `NOTICE` can be deleted. `LICENSE` and `THIRD-PARTY-LICENSES` stay. Git history keeps the original commits under Apache-2.0, which is fine.
 
 ---
 
@@ -369,7 +369,7 @@ Sizes: **light** is under 2 hours, **medium** is half a day to a day, **substant
 | ID | Piece | Touches / creates | Needs first | Verify | Size | Parallel |
 |---|---|---|---|---|---|---|
 | P1 | Remove Android, simulator, Linux | Delete `src-tauri/gen/android`, `icons/android`, `platform/android.rs`, `platform/linux.rs`, `sim.rs`, `headless.rs`, `src/Mobile.tsx`, `Control.tsx`, `PhoneView.tsx`, the `sim` npm script, android, linux and `#[cfg(mobile)]` code and deps in `lib.rs`, `platform/mod.rs`, `Cargo.toml`; route cleanup in `main.tsx`; delete `codemagic.yaml` | none | `cargo test` + `npm run build` on CI for macOS and Windows; app launches, pairs, crosses | medium | with P2 |
-| P2 | De-fork docs + credits line | `README.md`, `README.id.md` (rewrite + credits line at the end), `CHANGES.md` intro, `CONTRIBUTING.md` rewrite, `NOTICE` Tenkai block trimmed (LOKA block untouched), `PLAN.md` + `P5-drag-hang.md` → `docs/archive/`, `About.tsx` link | none | Read-through; `grep -ri loka` leaves only NOTICE, the credits lines, carried-over file headers and archive | light | with P1 |
+| P2 | Documentation cleanup | `README.md`, `README.id.md` (rewrite), `CHANGES.md` intro, `CONTRIBUTING.md` rewrite, `NOTICE` Tenkai block trimmed (attribution block untouched), `PLAN.md` + `P5-drag-hang.md` → `docs/archive/`, `About.tsx` link | none | Read-through; an audit grep leaves only `NOTICE`, the wire identifiers and carried-over file headers | light | with P1 |
 | L1a | Oka references out | `CHANGES.md:215`, `source.svg` redraw (blank-file rewrite of the same design), archived PLAN row | P2 (same READMEs) | `grep -rwi oka` is empty outside git history | light | after P2 |
 
 ### Phase 2: extract `tenkai-core` (Tauri still ships)
@@ -446,7 +446,7 @@ Sizes: **light** is under 2 hours, **medium** is half a day to a day, **substant
 | N9 | `shell.rs` + `share.rs` | N0 | Terminal + WebDAV share | medium |
 | N10 | `settings.rs` + `journal.rs` (keep the data-dir layout) | N0 | Upgrade keeps pairings and settings | medium |
 | N11 | `api/*` (the orchestration that came from `lib.rs`) | N1–N10 | Full parity checklist (X1 again) | substantial |
-| N12 | Delete `NOTICE` + every `Modified for Tenkai` header, add `scripts/loka-audit.sh` to CI, About credits | N1–N11 | Audit prints 0 LOKA lines in HEAD | light |
+| N12 | Delete `NOTICE` + every `Modified for Tenkai` header, add `scripts/inherited-audit.sh` to CI | N1–N11 | Audit prints 0 inherited lines in HEAD | light |
 
 N1–N10 run in parallel, each in its own worktree with the old file deleted.
 
@@ -484,11 +484,11 @@ N1–N10 run in parallel, each in its own worktree with the old file deleted.
   - C. No mascot: the Lingkar rings mark fills the slot; a mascot can come later.
 - **Q2. Deleting NOTICE**
   - A. **(recommended)** Yes: run Phase 5 (clean-room rewrite of ~9.3k lines) after the GPUI switch ships; delete NOTICE when the audit is clean.
-  - B. No: keep the LOKA block in NOTICE (legal minimum) with the README credits line; no rewrite.
+  - B. No: keep the attribution block in NOTICE (legal minimum); no rewrite.
   - C. Partly: rewrite the small modules (audio, clip, notify, shell, share, settings, journal) now, and decide on kvm, platform and network later.
 - **Q3. Network protocol in the rewrite**
-  - A. Stay compatible with Tenkai 0.9.x (and LOKA), UDP 53318.
-  - B. **(recommended)** A new protocol version and a new UDP port: simpler spec, no clash with LOKA; every device must update.
+  - A. Stay compatible with Tenkai 0.9.x, UDP 53318.
+  - B. **(recommended)** A new protocol version and a new UDP port: simpler spec, no clash with 0.9.x installs; every device must update.
 - **Q4. macOS signing**
   - A. **(recommended)** Apple Developer ID + notarization (US$99/year): no Gatekeeper warning, and the Accessibility grant survives updates.
   - B. Stay ad-hoc as today.

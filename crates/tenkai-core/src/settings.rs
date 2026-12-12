@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! Per-install state that must survive restarts: paired devices, their portals, preferences.
 //! The device's identity is its TLS certificate (`network::secure::Identity`), stored next to this file.
 

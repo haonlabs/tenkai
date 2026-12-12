@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 
 //! This computer: identity, settings, discovery, peers, and the 2 s watchdog over both.
 

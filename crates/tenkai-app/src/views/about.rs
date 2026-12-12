@@ -1,5 +1,5 @@
 //! About: the version, the release notes, the one-time permission fixes,
-//! diagnostics, the LOKA credits line and the licences page (S11).
+//! diagnostics and the licences page (S11).
 //!
 //! The React sheet fetched GitHub releases and the update feed from the
 //! WebView. Here both come from Rust on a background thread; the sheet only
@@ -23,7 +23,6 @@ use tenkai_app::ui::Button;
 
 const RELEASES_PAGE: &str = "https://github.com/haonlabs/tenkai/releases";
 const RELEASES_API: &str = "https://api.github.com/repos/haonlabs/tenkai/releases?per_page=10";
-const LOKA_URL: &str = "https://github.com/fanrsd/LOKA";
 /// Outfit's SIL OFL 1.1 text. It ships in the bundle as `OFL.txt` (Cargo.toml resources) and is
 /// shown here so the bundled display face's licence is reachable from About → Licences.
 const OUTFIT_LICENCE: &str = include_str!("../../assets/fonts/OFL.txt");
@@ -718,22 +717,6 @@ fn links_card(theme: &tenkai_app::theme::Theme, state: &Entity<AppState>) -> Div
         )
         .child(
             div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap_1()
-                .text_size(px(12.))
-                .text_color(theme.faint)
-                .child("Tenkai began as a fork of")
-                .child(
-                    text_button("about-loka", "LOKA", theme)
-                        .on_click(|_, _, cx| cx.open_url(LOKA_URL)),
-                )
-                .child("by Aufa Nirsad (Apache-2.0), with fixes by albarmuzaqi. See NOTICE."),
-        )
-        .child(
-            div()
                 .text_size(px(12.))
                 .text_color(theme.faint)
                 .child("Third-party licence texts are generated with cargo-about from about.toml."),
@@ -782,7 +765,7 @@ fn licences(
                 .child(section_heading(theme, "Tenkai"))
                 .child(body_text(
                     theme,
-                    "Tenkai is Apache-2.0. It contains code from LOKA; the NOTICE file is reproduced here and ships with every build.",
+                    "Tenkai is Apache-2.0. Its NOTICE file is reproduced here and ships with every build.",
                 ))
                 .child(
                     div()

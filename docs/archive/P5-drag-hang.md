@@ -32,10 +32,10 @@ The log ends at 02:23:31. Two readings:
 **A. Windows was already stuck before the drag.** Fits: no line for the 02:23:08 session ending, none for 02:24:26 or 02:24:47. `back from the Windows PC` at 02:24:40 does not contradict this: the Mac logs `back` for any clean end, including Ctrl+Alt+Esc and double Ctrl, with no answer from Windows (`kvm.rs:710-836`).
 
 **B. The pasted text is an older snapshot or cut short.** Fits better on two points:
-- At 02:27:37 Windows drove the Mac, so LOKA was running again on Windows. A complete log would show that restart and a `crossing to` line. It shows neither.
+- At 02:27:37 Windows drove the Mac, so Tenkai was running again on Windows. A complete log would show that restart and a `crossing to` line. It shows neither.
 - `sending stopped by peer` at 02:23:59 means Windows dropped the session stream. The code that drops it logs `kvm: driven session ended` right after.
 
-**Needed to decide:** a fresh copy of `%APPDATA%\dev.loka.app\logs\loka.log` and `loka.1.log`, copied from disk now.
+**Needed to decide:** a fresh copy of `tenkai.log` and `tenkai.1.log`, copied from disk now.
 
 ### Could the screen change or the discovery flap block anything?
 
@@ -69,7 +69,7 @@ I found no lock held across a network write, and KVM writes have a 1 s timeout (
 
 **b. After `timed out` at 02:25:12 (not explained).** The code does call `stop_capture` (`kvm.rs:835` → `platform/macos.rs:370`, `243`) before logging that line. The repeated crossings show the mouse was free again. If the cursor stayed invisible, `CGDisplayShowCursor` did not take effect. The Mac logs nothing there and never checks the result (`macos.rs:237`).
 
-**The Windows cursor.** LOKA blanks Windows cursors only while Windows is *driving* (`platform/windows.rs` `start_capture` → `hide_cursors`). The Mac log shows no such session in this window, so LOKA's hide does not explain it. A stuck OLE drag controlling the cursor is a guess.
+**The Windows cursor.** Tenkai blanks Windows cursors only while Windows is *driving* (`platform/windows.rs` `start_capture` → `hide_cursors`). The Mac log shows no such session in this window, so Tenkai's hide does not explain it. A stuck OLE drag controlling the cursor is a guess.
 
 ## 3. Why tray Quit did nothing
 
@@ -105,4 +105,4 @@ If only one thing ships first: F1, plus the `HANG:` logging part of F5, because 
 | `capture stopped…`, `dead-man switch`, `crossing to` | Windows was driving, which would explain its hidden cursor |
 | `this computer's own mouse pushed the way back`, `lock screen or administrator prompt` | Why Windows ended the 02:22:10 and 02:23:59 sessions (the `error 0` on the Mac is likely a harmless race with the `Return` frame) |
 
-Also useful: Windows Event Viewer → Application, "Application Hang" entry for LOKA around 02:25.
+Also useful: Windows Event Viewer → Application, "Application Hang" entry for Tenkai around 02:25.

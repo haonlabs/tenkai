@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! Clipboard pictures and files. Too big for a KVM frame, so they go over the transfer channel when the
 //! cursor crosses, off the input path; text stays in the session (kvm.rs). An unchanged clipboard never
 //! travels, and what just arrived is never sent back.

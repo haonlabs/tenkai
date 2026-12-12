@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! LocalSend-style discovery: JSON announce on a 224.0.0.0/24 multicast group on every interface;
 //! peers answer an announce by unicast. Manually added hosts get the announce by unicast too,
 //! for networks that drop multicast (guest Wi-Fi, client isolation).

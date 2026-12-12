@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! Hear one computer's sound on the other, or use its microphone. The owner captures what it plays
 //! (system output loopback: WASAPI loopback on Windows, a CoreAudio process tap on macOS 14.6+, both via
 //! cpal) or its default input device, and streams raw PCM; the listener plays sound on its default

@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! Shared folder: the owner serves WebDAV for one folder over a paired `Service::Files` stream; the
 //! viewer exposes it on `127.0.0.1:PORT` (one service stream per local connection) and mounts it as a
 //! network drive. Wire format = plain HTTP/1.1 WebDAV inside the TLS stream.

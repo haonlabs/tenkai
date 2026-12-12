@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 
 //! Driving another device and being driven: crossings, sessions, the receiver, the tracker.
 

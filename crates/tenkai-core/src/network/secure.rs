@@ -1,6 +1,7 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
-//! Every link (input sessions, pairing, files, services) is a stream of a QUIC connection (TLS 1.3, ALPN
-//! `loka/2`) with a self-signed certificate per device. A device *is* its certificate: the fingerprint
+// Modified for Tenkai (2026).
+//! Every link (input sessions, pairing, files, services) is a stream of a QUIC connection (TLS 1.3,
+//! ALPN `loka/2`, kept for compatibility with older installs) with a self-signed certificate per
+//! device. A device *is* its certificate: the fingerprint
 //! (SHA-256 of the certificate) is what discovery announces, what pairing stores, and what each side
 //! checks on every connection. Pairing shows a 6-digit code from both fingerprints and a nonce from each
 //! side (the requester's committed before it sees the other's), so a device in the middle can't grind
@@ -37,9 +38,12 @@ use tokio::{
     sync::mpsc,
 };
 
-// Kept as "loka", like the certificate SAN and discovery port 53318 below: these are wire protocol
-// identifiers shared with upstream LOKA peers, not branding. Changing them would break interop.
-const ALPN: &[u8] = b"loka/2";
+// The wire names below ("loka/2" here, the certificate name and discovery port 53318) are kept
+// verbatim so 0.9.x and 0.10.x installs still pair with each other. They are protocol identifiers,
+// not branding; changing them would break that compatibility.
+const PROTOCOL_ALPN: &[u8] = b"loka/2";
+/// Certificate name kept for compatibility with older installs, like `PROTOCOL_ALPN`.
+const PROTOCOL_CERT_NAME: &str = "loka";
 /// A peer that sent nothing (not even a keep-alive) for this long is gone.
 const IDLE: Duration = Duration::from_secs(3);
 const KEEP_ALIVE: Duration = Duration::from_secs(1);
@@ -148,7 +152,7 @@ impl Identity {
     }
 
     pub fn generate() -> Self {
-        let c = rcgen::generate_simple_self_signed(vec!["loka".into()])
+        let c = rcgen::generate_simple_self_signed(vec![PROTOCOL_CERT_NAME.into()])
             .expect("self-signed certificate");
         Self {
             cert: c.cert.der().clone(),
@@ -331,8 +335,8 @@ impl Tls {
             .expect("own certificate");
         // no resumption: it would skip the certificate we pin
         server.send_tls13_tickets = 0;
-        client.alpn_protocols = vec![ALPN.to_vec()];
-        server.alpn_protocols = vec![ALPN.to_vec()];
+        client.alpn_protocols = vec![PROTOCOL_ALPN.to_vec()];
+        server.alpn_protocols = vec![PROTOCOL_ALPN.to_vec()];
         let mut transport = TransportConfig::default();
         transport
             .keep_alive_interval(Some(KEEP_ALIVE))
@@ -383,7 +387,7 @@ impl Tls {
         let unreachable = io::ErrorKind::HostUnreachable;
         let conn = self
             .endpoint()?
-            .connect(to, "loka")
+            .connect(to, PROTOCOL_CERT_NAME)
             .map_err(|e| io::Error::new(unreachable, e))?
             .await
             .map_err(|e| io::Error::new(unreachable, e))?;

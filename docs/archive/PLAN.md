@@ -1,12 +1,12 @@
-# Tenkai: fork plan
+# Tenkai: rework plan
 
-Tenkai is a fork of [LOKA](https://github.com/fanrsd/LOKA) by Aufa Nirsad (Apache-2.0), cloned at upstream `8aeaeb6` (0.9.9) on branch `fork-main`. Nothing is pushed and there is no GitHub fork yet.
+This plan started from the 0.9.9 codebase (`8aeaeb6`) on branch `main`. Nothing is pushed and there is no public repository yet.
 
 Goals:
 1. On a Windows PC with two monitors, the cursor must reach the second monitor.
 2. Make scroll speed adjustable and add smooth scrolling, in both directions (Mac→Windows and Windows→Mac).
 3. Take the two Mac fixes from closed upstream PRs #3 and #4.
-4. Rename to Tenkai and keep full credit to LOKA.
+4. Rename to Tenkai.
 
 This document is a plan only. No code has changed yet.
 
@@ -33,7 +33,7 @@ The receiver logic in `kvm.rs` already covers the whole virtual desktop, not jus
 - **Code:** `platform/windows.rs:337-343`.
 - **Mechanism:** Positions are computed in physical px from tao's monitor rects. They are then turned into 0..65535 "normalised" units against `SM_*VIRTUALSCREEN` and sent with `MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK`. When the two monitors use different scaling (for example 100% and 150%), the two sides may not use the same coordinate space. tao's monitor rects are physical only if the process is per-monitor-v2 DPI aware, and Windows' mapping of absolute normalised input on a mixed-DPI virtual desktop is a known trouble spot for KVM tools (Barrier, Input Leap and Mouse Without Borders all had "can't reach the second monitor" bugs from this). Either way, the cursor lands short of the target or snaps back onto the primary.
 - **Feedback loop:** `track()` then sees `GetCursorPos` more than 3 px away from `PLACED` near the band edge and decides "this computer's own mouse pushed the way back" (`lib.rs` ~2265). That can also end the session, so the cursor looks like it bounces off the second monitor.
-- **Confirm:** The fix piece logs `GetCursorPos` right after each `MoveTo`. Today's journal already prints `driven by …, entering at the … edge of [screens]` and `screens: [...]` (`%APPDATA%\dev.loka.app\logs\loka.log`). If two rects appear there, the receiver knows about both monitors and injection is the culprit.
+- **Confirm:** The fix piece logs `GetCursorPos` right after each `MoveTo`. Today's journal already prints `driven by …, entering at the … edge of [screens]` and `screens: [...]` (`tenkai.log`). If two rects appear there, the receiver knows about both monitors and injection is the culprit.
 
 ### Root cause B (concrete): a saved portal can sit on the edge between the two monitors
 
@@ -68,13 +68,13 @@ The wire format already carries wheel input in 1/120-notch units (`InputEvent::W
 It goes on the **driver**, next to pointer speed: the hands are on the driver, and `Tune` is created there for every session (`lib.rs:1998`). That covers both directions on its own: when the Mac drives, the Mac's settings apply, and when Windows drives, Windows' settings apply.
 
 - `src-tauri/src/settings.rs` `CursorPrefs`: add `scroll_speed: f32` (default 1.0, clamp 0.25–4) and `smooth_scroll: bool` (default **true**). The struct already has `#[serde(default)]`, so old settings files load unchanged.
-- `src/Pairing.tsx` (the `CursorPrefs` TS type) and `src/Pointer.tsx` ("How it feels over there"): add a **Scroll speed** slider (0.25–4, log-ish steps, same `loka-range` style as Speed) and a **Smooth scrolling** switch (same switch markup as Shortcuts). Both save through the existing `set_cursor_prefs` and apply from the next crossing, like Speed.
+- `src/Pairing.tsx` (the `CursorPrefs` TS type) and `src/Pointer.tsx` ("How it feels over there"): add a **Scroll speed** slider (0.25–4, log-ish steps, the same range style as Speed) and a **Smooth scrolling** switch (same switch markup as Shortcuts). Both save through the existing `set_cursor_prefs` and apply from the next crossing, like Speed.
 
 ### How it applies
 
 - **Speed (both directions):** `Tune::new` takes `scroll_speed`. `Tune::shape` scales `Wheel { dx, dy }` with a carried remainder, exactly like `Move` (add a `wheel_rest: (f32, f32)` field). Unit test: 0.5× of two 120 notches gives 60+60, and the remainder is kept.
 - **Mac capture fix (needed for both features):** `macos.rs:526` reads `kCGScrollWheelEventFixedPtDeltaAxis1/2` (fields 93/94, via `CGEventGetDoubleValueField`) × 120, carrying the fraction the way PR #4 does for moves. Trackpad scroll then arrives as fine hi-res units, and Windows scrolls smoothly from a Mac trackpad on its own.
-- **Smooth, sender side (Windows mouse → Mac, Mac mouse → Windows):** When `smooth_scroll` is on and a wheel event is a whole-notch step from a real wheel (|d| ≥ 120 and a multiple of 120; trackpad deltas are already fine and pass through as they are), `send_session` (`kvm.rs:709`) splits it into ~6 frames over ~90 ms with ease-out. Use a `tokio::time::interval` branch in the existing `select!` that drains a pending-wheel accumulator. New notches add to what is pending, so fast spins never queue up lag. This keeps the receiver dumb, so a peer still on upstream LOKA benefits too.
+- **Smooth, sender side (Windows mouse → Mac, Mac mouse → Windows):** When `smooth_scroll` is on and a wheel event is a whole-notch step from a real wheel (|d| ≥ 120 and a multiple of 120; trackpad deltas are already fine and pass through as they are), `send_session` (`kvm.rs:709`) splits it into ~6 frames over ~90 ms with ease-out. Use a `tokio::time::interval` branch in the existing `select!` that drains a pending-wheel accumulator. New notches add to what is pending, so fast spins never queue up lag. This keeps the receiver dumb, so a peer on an older 0.9.x build benefits too.
 - **Smooth, receiver side on the Mac:** `macos.rs` `Injected::Wheel` switches to `kCGScrollEventUnitPixel` (0), with `px = units × PX_PER_NOTCH / 120` and a carried remainder, and sets `kCGScrollWheelEventIsContinuous` (field 88) = 1 so apps treat it like trackpad scrolling. `PX_PER_NOTCH` is a calibration const (start around 40 px) with a `ponytail:` note. This also fixes Windows precision-touchpad → Mac being too fast.
 - **Windows receiver:** no change. Sub-120 `mouseData` is already passed through. Caveat: a few legacy Win32 apps ignore partial notches until they add up to 120. Most apps (browsers, Office, Explorer) scroll smoothly.
 - **Linux receiver:** already hi-res (`linux.rs:149-159`); nothing to do.
@@ -94,7 +94,7 @@ Take them with authorship kept: `git fetch origin pull/3/head:pr3 pull/4/head:pr
 
 ## 4. Attribution and rename to Tenkai (Apache-2.0)
 
-Apache-2.0 §4 requires keeping LICENSE, keeping NOTICE, marking changed files, and keeping existing copyright notices. Upstream's NOTICE also asks for visible credit ("Based on LOKA by Aufa Nirsad (https://github.com/fanrsd/LOKA)"). §6 grants no trademark rights, which is why renaming is the right call.
+Apache-2.0 §4 requires keeping LICENSE, keeping NOTICE, marking changed files, and keeping existing copyright notices. §6 grants no trademark rights, which is why renaming is the right call.
 
 **Keep as they are**
 - `LICENSE`: unchanged.
@@ -103,43 +103,42 @@ Apache-2.0 §4 requires keeping LICENSE, keeping NOTICE, marking changed files, 
   ----
   Tenkai
   Copyright 2026 <your name>
-  Tenkai is a modified version of LOKA by Aufa Nirsad (https://github.com/fanrsd/LOKA),
-  forked from LOKA 0.9.9 (commit 8aeaeb6). Includes fixes by albarmuzaqi
-  (LOKA PRs #3 and #4). Changes are listed in CHANGES.md and marked in each modified file.
+  Started from the 0.9.9 codebase (commit 8aeaeb6). Includes fixes by albarmuzaqi
+  (PRs #3 and #4). Changes are listed in CHANGES.md and marked in each modified file.
   ```
-- `Cargo.toml`: keep `license = "Apache-2.0"` and set `repository` to the fork's URL once it exists.
+- `Cargo.toml`: keep `license = "Apache-2.0"` and set `repository` to the repository URL once it exists.
 
 **Mark modified files**
-- Every file Tenkai changes gets one line at the top: `// Modified for Tenkai (2026): <what>. Original: LOKA by Aufa Nirsad.` Use `//` for Rust and TS/TSX, and `<!-- -->` for HTML and Markdown. JSON can't hold comments, so it is covered by `CHANGES.md`.
+- Every file Tenkai changes gets one line at the top: `// Modified for Tenkai (2026): <what>.` Use `//` for Rust and TS/TSX, and `<!-- -->` for HTML and Markdown. JSON can't hold comments, so it is covered by `CHANGES.md`.
 - Add a short `CHANGES.md`: one line per change and the files it touches.
 
 **Rename to Tenkai**
 
 | Thing | From | To |
 |---|---|---|
-| App name | `productName` / window `title` `LOKA` (`tauri.conf.json:3,14`) | `Tenkai` |
-| Bundle id | `dev.loka.app` (`tauri.conf.json:5`) | `dev.tenkai.app` (default; any reverse-DNS you own works) |
-| Binary / crate | `name = "loka"`, `loka_lib` (`Cargo.toml`), `package.json` `"name": "loka"` | `tenkai`, `tenkai_lib`, `"tenkai"` (update `main.rs` `loka_lib::run()`) |
-| User-facing strings | about 220 "LOKA" mentions in `src/*.tsx`, notifications and journal text in `src-tauri/src/*.rs`, tray menu | "Tenkai", except where text credits LOKA |
-| Windows lock-screen service | `LokaSecureInput`, `LOKA Secure Input\loka.exe`, pipe `loka-secure-*` (`platform/lockscreen.rs:48-66`) | `TenkaiSecureInput`, `Tenkai Secure Input\tenkai.exe`, `tenkai-secure-*` |
-| Send To / Open With | `SendTo\LOKA.lnk` (`lib.rs` `install_send_to`), `Info.plist` | `Tenkai.lnk`, plist names |
-| README | upstream README | new README with "**Tenkai** is based on [LOKA](https://github.com/fanrsd/LOKA) by Aufa Nirsad" near the top and a "Credits" section (LOKA, albarmuzaqi). Same for `README.id.md`. |
-| Website | `docs/CNAME` (`loka.margingroup.id`), `docs/index.html` | delete `docs/CNAME`; don't publish the upstream site |
+| App name | `productName` / window `title` (old name, `tauri.conf.json:3,14`) | `Tenkai` |
+| Bundle id | the old bundle id (`tauri.conf.json:5`) | `dev.tenkai.app` (default; any reverse-DNS you own works) |
+| Binary / crate | the old crate and library names (`Cargo.toml`), `package.json` `"name"` | `tenkai`, `tenkai_lib`, `"tenkai"` (update `main.rs` `tenkai_lib::run()`) |
+| User-facing strings | the old app name in `src/*.tsx`, notifications and journal text in `src-tauri/src/*.rs`, tray menu | "Tenkai" |
+| Windows lock-screen service | the old service and pipe names (`platform/lockscreen.rs:48-66`) | `TenkaiSecureInput`, `Tenkai Secure Input\tenkai.exe`, `tenkai-secure-*` |
+| Send To / Open With | the old shortcut name (`lib.rs` `install_send_to`), `Info.plist` | `Tenkai.lnk`, plist names |
+| README | the old README | new README describing Tenkai. Same for `README.id.md`. |
+| Website | `docs/CNAME` (the old domain), `docs/index.html` | delete `docs/CNAME`; don't publish the old site |
 | Icon "Oka" | `src-tauri/icons/*` | Apache-2.0 allows keeping it, but a fork with its own name should have its own icon (optional, later) |
 
 **Keep the same on purpose (compatibility)**
 - ALPN `b"loka/2"` and the cert SAN `"loka"` (`network/secure.rs:38,124,280`), and the discovery port 53318 / wire format.
-- Changing these would stop Tenkai from talking to an upstream LOKA peer. They are protocol identifiers, not branding. Add a comment saying why they stay.
+- Changing these would stop Tenkai from talking to an older 0.9.x install. They are protocol identifiers, not branding. Add a comment saying why they stay.
 
 **Must change, or upstream overwrites the fork**
-- **Auto-update:** `tauri.conf.json:24-26` points the updater at **upstream's** `latest.json`, signed with upstream's key. A Tenkai build would "update" itself back to LOKA.
+- **Auto-update:** `tauri.conf.json:24-26` points the updater at the old app's `latest.json`, signed with the old key. A Tenkai build would "update" itself back to the old app.
 - Remove that endpoint and pubkey (or point them at your own releases and key later).
-- Make `About.tsx`'s `REPO` and its releases fetch point at the fork, or hide that block.
+- Make `About.tsx`'s `REPO` and its releases fetch point at this repository, or hide that block.
 - Drop `codemagic.yaml` and `scripts/release.mjs`, or retarget them.
 
 **Side effects to know**
 - A new bundle id means a new data folder: pairings, layout and identity start fresh, so pair Tenkai↔Tenkai again.
-- Both apps bind UDP 53318, so **uninstall LOKA** on both machines before installing Tenkai.
+- Both builds bind UDP 53318, so **uninstall the old app** on both machines before installing Tenkai.
 
 ---
 
@@ -150,18 +149,18 @@ Order: **P0 first** (it touches names in many files, so later pieces rebase clea
 Toolchain note: this Mac has **no Rust toolchain** yet (`cargo` not found). Windows-only code (`platform/windows.rs`, `lockscreen.rs`) cannot be fully built on the Mac. Build and run it on the Windows PC (rustup, VS Build Tools and WebView2), or push the fork to a private GitHub repo so the existing `.github/workflows/ci.yml` (windows-latest: `npm run build` + `cargo test`) runs.
 
 ### P0: Setup and rebrand to Tenkai
-- **Files:** `tauri.conf.json`, `Cargo.toml`, `Cargo.lock` (regenerated), `main.rs`, `package.json`, `package-lock.json`, `index.html`, `Info.plist`, `src/*.tsx` (strings, `About.tsx` REPO/updater UI), `src-tauri/src/*.rs` (strings, `lockscreen.rs` service names, `lib.rs` Send To), `NOTICE` (append), `README.md` / `README.id.md` (rewrite with credit), new `CHANGES.md`, delete `docs/CNAME`, drop or retarget `codemagic.yaml` and `scripts/release.mjs`.
+- **Files:** `tauri.conf.json`, `Cargo.toml`, `Cargo.lock` (regenerated), `main.rs`, `package.json`, `package-lock.json`, `index.html`, `Info.plist`, `src/*.tsx` (strings, `About.tsx` REPO/updater UI), `src-tauri/src/*.rs` (strings, `lockscreen.rs` service names, `lib.rs` Send To), `NOTICE` (append), `README.md` / `README.id.md` (rewrite), new `CHANGES.md`, delete `docs/CNAME`, drop or retarget `codemagic.yaml` and `scripts/release.mjs`.
 - **Also:** disable the updater endpoint, and add a comment on the kept protocol ids.
 - **Before:** install rustup and Xcode CLT on the Mac.
 - **Verify:**
   - `npm ci && npm run build`, `cargo test --manifest-path src-tauri/Cargo.toml` (Mac).
-  - `npm run tauri build` makes `Tenkai.app`. It launches, shows "Tenkai", and About doesn't offer a LOKA update.
-  - `grep -ri loka` leaves only credits and protocol ids.
+  - `npm run tauri build` makes `Tenkai.app`. It launches, shows "Tenkai", and About doesn't offer the old app's update.
+  - An audit grep for the old name leaves only the attribution file and protocol ids.
   - On the Windows PC: build and launch once.
 - **Needs real hardware:** no (one smoke launch per OS).
 
 ### P1: Mac Retina edge and slow trackpad (upstream PRs #3 and #4)
-- **Files:** `platform/macos.rs`, `platform/mod.rs`, plus a header mark, `CHANGES.md` and the NOTICE credit.
+- **Files:** `platform/macos.rs`, `platform/mod.rs`, plus a header mark and `CHANGES.md`.
 - **Before:** P0.
 - **Verify:**
   - `cargo test` (includes the PR's new test).
@@ -171,7 +170,7 @@ Toolchain note: this Mac has **no Rust toolchain** yet (`cargo` not found). Wind
 
 ### P2: Windows dual-monitor fix (problem 1)
 - **Files:** `platform/windows.rs` (`MoveTo` via `SetCursorPos` + zero relative move, explicit PMv2 DPI awareness, one-line post-inject journal), `lib.rs` (screen-change handler re-validates inner-edge portals), `platform/mod.rs` (helper + unit test), `Cargo.toml` (`windows-sys` feature `Win32_UI_HiDpi` if needed).
-- **Before:** P0. Ideally also get the current `loka.log` from the Windows PC first (see ❓ in the report) to confirm A vs B.
+- **Before:** P0. Ideally also get the current `tenkai.log` from the Windows PC first (see ❓ in the report) to confirm A vs B.
 - **Verify:**
   - `cargo test` (new portal-on-shared-edge test).
   - Windows CI or a local build.

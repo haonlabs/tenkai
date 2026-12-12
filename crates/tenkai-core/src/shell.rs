@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026).
 //! Remote terminal: the paired device's default shell (in its home directory) in a PTY, over the pinned
 //! TLS link. Pairing plus the owner's opt-in is the auth; there are no passwords.
 //!

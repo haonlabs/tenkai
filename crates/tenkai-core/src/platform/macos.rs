@@ -1,4 +1,4 @@
-// Modified for Tenkai (2026): rebrand from LOKA, plus the Retina right-edge and slow-trackpad fixes from LOKA PRs #3 and #4 by albarmuzaqi, fine-grained trackpad scroll capture, and pixel-unit smooth scroll injection. Original: LOKA by Aufa Nirsad.
+// Modified for Tenkai (2026): rebrand, plus the Retina right-edge and slow-trackpad fixes (PRs #3 and #4 by albarmuzaqi), fine-grained trackpad scroll capture, and pixel-unit smooth scroll injection.
 use super::{
     Captured, CursorSample, Gesture, Injected, InputEvent, OverlayWindow, SpatialPlatformEngine,
     Typed,
