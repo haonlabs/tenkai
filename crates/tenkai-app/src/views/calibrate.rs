@@ -24,7 +24,7 @@ use tenkai_core::{
     settings::{Look, LookColor, Motion},
 };
 
-use super::{Shell, rgba_from_hex};
+use super::{Shell, devices, rgba_from_hex};
 use crate::state::AppState;
 use tenkai_app::{
     fonts,
@@ -590,14 +590,307 @@ fn device_mark(seed: &str, size: f32, state: State, selected: bool, theme: &Them
 // The screen
 // ---------------------------------------------------------------------------
 
-/// The device panel's "Where it sits" slot. P3 fills this in.
+/// The mini desk map's size, and the chip drawn beside the edge.
+const MINI_W: f32 = 300.0;
+const MINI_H: f32 = 80.0;
+const MINI_CHIP: f32 = 48.0;
+const MINI_GAP: f32 = 8.0;
+const MINI_BAR: f32 = 3.0;
+
+/// The device panel's "Where it sits" slot: a mini desk map, the side pills and the reach slider.
+/// Unpaired devices get nothing (the panel only shows Pair… for them).
 pub fn placement(
-    _state: &Entity<AppState>,
-    _fingerprint: &str,
-    _window: &Window,
-    _cx: &Context<Shell>,
+    state: &Entity<AppState>,
+    fingerprint: &str,
+    window: &Window,
+    cx: &Context<Shell>,
 ) -> AnyElement {
-    div().into_any_element()
+    let theme = theme::current(window, cx);
+    let s = state.read(cx);
+    let screens = s.screens.clone();
+    let alias = s
+        .device
+        .paired
+        .iter()
+        .find(|device| device.fingerprint == fingerprint)
+        .map(|device| device.alias.clone());
+    let Some(alias) = alias else {
+        return div().into_any_element();
+    };
+    if screens.is_empty() {
+        return div().into_any_element();
+    }
+
+    let portals = portals_now(state, cx);
+    let portal = portals.get(fingerprint).copied();
+
+    // Fit the screens into the map with room for the chip on the side it sits.
+    let min_x = screens.iter().map(|screen| screen.x).fold(f64::INFINITY, f64::min);
+    let min_y = screens.iter().map(|screen| screen.y).fold(f64::INFINITY, f64::min);
+    let max_x = screens
+        .iter()
+        .map(|screen| screen.x + screen.w)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let max_y = screens
+        .iter()
+        .map(|screen| screen.y + screen.h)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let span_x = (max_x - min_x).max(1.0);
+    let span_y = (max_y - min_y).max(1.0);
+
+    let horizontal = portal.is_some_and(|portal| vertical(portal.edge));
+    let chip_space = MINI_CHIP + MINI_GAP;
+    let avail_w = if horizontal { MINI_W - chip_space } else { MINI_W };
+    let avail_h = if horizontal { MINI_H } else { MINI_H - chip_space };
+    let scale = (f64::from(avail_w) / span_x).min(f64::from(avail_h) / span_y);
+
+    let group_w = (span_x * scale) as f32 + if horizontal { chip_space } else { 0.0 };
+    let group_h = (span_y * scale) as f32 + if horizontal { 0.0 } else { chip_space };
+    let origin_x = (MINI_W - group_w) / 2.0
+        + if portal.is_some_and(|portal| portal.edge == Edge::Left) {
+            chip_space
+        } else {
+            0.0
+        };
+    let origin_y = (MINI_H - group_h) / 2.0
+        + if portal.is_some_and(|portal| portal.edge == Edge::Top) {
+            chip_space
+        } else {
+            0.0
+        };
+    let map_x = |x: f64| origin_x + (x - min_x) as f32 * scale as f32;
+    let map_y = |y: f64| origin_y + (y - min_y) as f32 * scale as f32;
+
+    let mut map = div()
+        .relative()
+        .flex_none()
+        .w(px(MINI_W))
+        .h(px(MINI_H));
+
+    for (index, screen) in screens.iter().enumerate() {
+        map = map.child(
+            rect_at(Frame {
+                x: map_x(screen.x),
+                y: map_y(screen.y),
+                w: (screen.w * scale) as f32,
+                h: (screen.h * scale) as f32,
+            })
+            .rounded(px(8.))
+            .bg(theme.wash(0.04))
+            .border_1()
+            .border_color(theme.line)
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(11.))
+            .text_color(theme.faint)
+            .child((index + 1).to_string()),
+        );
+    }
+
+    if let Some(portal) = portal {
+        let monitor = portal.monitor;
+        let v = vertical(portal.edge);
+        let line = match portal.edge {
+            Edge::Left => map_x(monitor.x),
+            Edge::Right => map_x(monitor.x + monitor.w),
+            Edge::Top => map_y(monitor.y),
+            Edge::Bottom => map_y(monitor.y + monitor.h),
+        };
+        let along = if v {
+            map_y(monitor.y + portal.start * monitor.h)
+        } else {
+            map_x(monitor.x + portal.start * monitor.w)
+        };
+        let length =
+            ((portal.end - portal.start) * if v { monitor.h } else { monitor.w } * scale) as f32;
+        let centre = along + length / 2.0;
+
+        let bar = if v {
+            Frame {
+                x: line - MINI_BAR / 2.0,
+                y: along,
+                w: MINI_BAR,
+                h: length,
+            }
+        } else {
+            Frame {
+                x: along,
+                y: line - MINI_BAR / 2.0,
+                w: length,
+                h: MINI_BAR,
+            }
+        };
+        let chip = match portal.edge {
+            Edge::Left => Frame {
+                x: line - MINI_GAP - MINI_CHIP,
+                y: centre - MINI_CHIP / 2.0,
+                w: MINI_CHIP,
+                h: MINI_CHIP,
+            },
+            Edge::Right => Frame {
+                x: line + MINI_GAP,
+                y: centre - MINI_CHIP / 2.0,
+                w: MINI_CHIP,
+                h: MINI_CHIP,
+            },
+            Edge::Top => Frame {
+                x: centre - MINI_CHIP / 2.0,
+                y: line - MINI_GAP - MINI_CHIP,
+                w: MINI_CHIP,
+                h: MINI_CHIP,
+            },
+            Edge::Bottom => Frame {
+                x: centre - MINI_CHIP / 2.0,
+                y: line + MINI_GAP,
+                w: MINI_CHIP,
+                h: MINI_CHIP,
+            },
+        };
+
+        map = map
+            .child(rect_at(bar).rounded_full().bg(theme.accent))
+            .child(
+                rect_at(chip)
+                    .rounded(px(10.))
+                    .bg(theme.wash(0.04))
+                    .border_1()
+                    .border_color(theme.accent)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(devices::mark(
+                        fingerprint,
+                        devices::Mood::Happy,
+                        false,
+                        30.0,
+                        &theme,
+                    )),
+            );
+    }
+
+    let item = Item {
+        fingerprint: fingerprint.to_string(),
+        alias,
+        aspect: 16.0 / 10.0,
+        peer: None,
+    };
+    let mut sides = div().flex().flex_row().items_center().gap_2();
+    for edge in EDGES {
+        let entity = state.clone();
+        let screens = screens.clone();
+        let item = item.clone();
+        sides = sides.child(edge_pill(
+            edge as usize,
+            edge_name(edge),
+            portal.is_some_and(|portal| portal.edge == edge),
+            &theme,
+            cx.listener(move |_shell, _: &ClickEvent, _window, cx| {
+                if portal.is_some_and(|portal| portal.edge == edge) {
+                    return;
+                }
+                let portals = portals_now(&entity, cx);
+                let taken = others(&portals, &item.fingerprint);
+                match platform::fit(&screens, edge, &taken) {
+                    Some(to) => put(&entity, item.clone(), to, portal, cx),
+                    None => {
+                        notice(Some(format!(
+                            "No room left on the {} edge.",
+                            edge_name(edge).to_lowercase()
+                        )));
+                        cx.notify();
+                    }
+                }
+            }),
+        ));
+    }
+
+    let mut column = div().flex().flex_col().gap_4().child(map).child(sides);
+
+    if let Some(portal) = portal {
+        let length = portal.end - portal.start;
+        let entity = state.clone();
+        let screens = screens.clone();
+        let fingerprint = fingerprint.to_string();
+        let size = Slider::new(
+            ("placement-size", 0usize),
+            "",
+            ((length - MIN_LENGTH) / (1.0 - MIN_LENGTH)) as f32,
+        )
+        .value_text("")
+        .on_change(move |value, _window, cx| {
+            let portals = portals_now(&entity, cx);
+            let Some(portal) = portals.get(&fingerprint).copied() else {
+                return;
+            };
+            let length = MIN_LENGTH + f64::from(value) * (1.0 - MIN_LENGTH);
+            let taken = others(&portals, &fingerprint);
+            if let Some(to) = slot(
+                &screens,
+                portal.monitor,
+                portal.edge,
+                &taken,
+                (portal.start + portal.end) / 2.0,
+                length,
+            ) {
+                run_portal(&entity, fingerprint.clone(), Some(to), false, cx);
+            }
+        })
+        .render(&theme);
+
+        column = column.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(12.))
+                        .text_color(theme.muted)
+                        .child("Size"),
+                )
+                .child(div().flex_1().min_w_0().child(size)),
+        );
+    }
+
+    column.into_any_element()
+}
+
+/// The panel's side picker: a full-radius pill, `fg` when selected and a quiet wash otherwise.
+fn edge_pill(
+    id: usize,
+    label: &'static str,
+    on: bool,
+    theme: &Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let selected = theme.clone();
+    let idle = theme.clone();
+    let hover = theme.clone();
+    div()
+        .id(("placement-edge", id))
+        .role(Role::Button)
+        .aria_label(label)
+        .flex()
+        .items_center()
+        .h(px(32.))
+        .px(px(14.))
+        .rounded_full()
+        .text_size(px(14.))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .when(on, move |pill| {
+            pill.bg(selected.fg).text_color(selected.ink)
+        })
+        .when(!on, move |pill| {
+            pill.bg(idle.wash(0.06))
+                .text_color(idle.muted)
+                .hover(move |style| style.text_color(hover.fg))
+        })
+        .child(label)
+        .on_click(on_click)
 }
 
 pub fn render(state: &Entity<AppState>, window: &Window, cx: &Context<Shell>) -> AnyElement {
