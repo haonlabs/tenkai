@@ -9,7 +9,6 @@ use std::{collections::HashMap, sync::Arc};
 
 use gpui::prelude::*;
 use gpui::*;
-use tenkai_app::ui::Section;
 
 use super::Shell;
 use crate::state::AppState;
@@ -40,12 +39,12 @@ pub fn render(
     if entries.is_empty() {
         list = list.child(
             div()
-                .text_size(px(13.))
-                .text_color(theme.muted)
-                .child("Things you copy show up here."),
+                .text_size(px(12.))
+                .text_color(theme.faint)
+                .child("Copy something and it shows up here."),
         );
     }
-    for entry in entries {
+    for entry in entries.into_iter().take(6) {
         let id = entry.id();
         let copied = ui.copied == Some(id);
         let inner = if entry.kind() == "image" {
@@ -147,7 +146,9 @@ pub fn render(
         );
     }
 
-    let mut card = Section::new("Recent clipboard").child(list);
+    let mut card = div().flex().flex_col().gap_3().child(
+        div().font_family(tenkai_app::fonts::DISPLAY).text_size(px(19.)).font_weight(FontWeight::BOLD).text_color(theme.fg).child("Recent clipboard")
+    ).child(list);
     if let Some(error) = &ui.error {
         card = card.child(
             div()
@@ -157,46 +158,7 @@ pub fn render(
         );
     }
 
-    let body = div()
-        .flex()
-        .flex_col()
-        .gap_4()
-        .w(px(620.))
-        .max_w_full()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .font_family(tenkai_app::fonts::DISPLAY)
-                        .text_size(px(22.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.fg)
-                        .child("Clipboard"),
-                )
-                .child(div().text_size(px(12.5)).text_color(theme.muted).child(
-                    "Copied here or arrived from the other device; click one to copy it again.",
-                )),
-        )
-        .child(card.render(theme))
-        .child(
-            div()
-                .text_size(px(11.))
-                .text_color(theme.faint)
-                .child("Memory only: this list is gone when Tenkai quits."),
-        );
-
-    div()
-        .flex()
-        .flex_row()
-        .justify_center()
-        .w_full()
-        .h_full()
-        .bg(theme.ink)
-        .child(body)
-        .into_any_element()
+    card.w(px(288.)).p(px(20.)).rounded(theme.card_radius()).bg(theme.raised).border_1().border_color(theme.line).shadow(theme.card_shadow.clone()).into_any_element()
 }
 
 fn thumbnail(id: u64, preview: &str) -> Option<Arc<RenderImage>> {

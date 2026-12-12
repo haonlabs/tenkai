@@ -187,16 +187,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
             .child("pastes the files that arrived last into the app in front."),
     );
 
-    div()
-        .flex()
-        .flex_col()
-        .gap_4()
-        .child(heading(
-            &theme,
-            "Sharing",
-            "What paired devices may open here, and where received files land.",
-        ))
-        .child(section.render(&theme))
+    section.render(&theme).w(px(400.)).into_any_element()
         .into_any_element()
 }
 
@@ -282,25 +273,4 @@ fn kbd(label: &str, theme: &theme::Theme) -> Div {
         .text_xs()
         .text_color(theme.fg)
         .child(label.to_string())
-}
-
-fn heading(theme: &theme::Theme, title: &str, note: &str) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .font_family(fonts::DISPLAY)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_xl()
-                .text_color(theme.fg)
-                .child(title.to_string()),
-        )
-        .child(
-            div()
-                .text_sm()
-                .text_color(theme.muted)
-                .child(note.to_string()),
-        )
 }
