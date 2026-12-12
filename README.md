@@ -61,3 +61,5 @@ Tenkai uses UDP port 53318. Run only one mouse-sharing app at a time; a second o
 ## License
 
 [Apache License 2.0](LICENSE). Third-party attribution is in [NOTICE](NOTICE). Every change is listed in [CHANGES.md](CHANGES.md).
+
+Inspired by [LOKA](https://github.com/fanrsd/LOKA) by Aufa Nirsad.
