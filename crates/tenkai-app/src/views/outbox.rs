@@ -1,11 +1,9 @@
 //! Outbox (S9): files handed over by Explorer's Send to or Finder's Open With.
 //!
 //! `instance.rs` puts the launch's files in `Core`'s outbox and Core raises
-//! `Event::Outbox`; A2 mirrors that list into `AppState::outbox` and switches
-//! this page in. Picking a paired device sends the whole batch and dismisses
-//! the sheet; Cancel drops it.
-
-use std::path::Path;
+//! `Event::Outbox`; A2 mirrors that list into `AppState::outbox` and opens this
+//! sheet. Picking a paired device sends the whole batch and closes the sheet;
+//! Cancel drops it.
 
 use gpui::prelude::*;
 use gpui::*;
@@ -13,6 +11,7 @@ use tenkai_app::ui::Button;
 
 use super::Shell;
 use crate::state::AppState;
+use crate::views::devices::{self, Mood};
 
 #[derive(Clone, Debug, Default)]
 struct Ui {
@@ -32,60 +31,25 @@ pub fn render(
     let s = state.read(cx);
     let ui = UI.with(|ui| ui.borrow().clone());
     let files = s.outbox.clone();
-    let targets: Vec<(String, String, String)> = s
+    let targets: Vec<(String, String)> = s
         .live_peers()
         .into_iter()
         .filter(|peer| s.is_paired(&peer.info.fingerprint))
-        .map(|peer| {
-            (
-                peer.info.fingerprint.clone(),
-                peer.info.alias.clone(),
-                peer.info.os.clone(),
-            )
-        })
+        .map(|peer| (peer.info.fingerprint.clone(), peer.info.alias.clone()))
         .collect();
 
-    let title = match files.as_slice() {
-        [] => "Nothing to send".to_string(),
-        [one] => format!("Send {} to…", file_name(one)),
-        many => format!("Send {} items to…", many.len()),
-    };
+    let title = title(files.len());
 
-    let mut file_list = div().flex().flex_col().gap_1();
-    for path in &files {
-        file_list = file_list.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_baseline()
-                .justify_between()
-                .gap_3()
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(theme.fg)
-                        .child(file_name(path)),
-                )
-                .child(
-                    div().text_size(px(11.)).text_color(theme.faint).child(
-                        path.parent()
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_default(),
-                    ),
-                ),
-        );
-    }
-
-    let mut devices = div().flex().flex_col().gap_1();
+    let mut devices = div().flex().flex_col();
     if targets.is_empty() {
         devices = devices.child(
             div()
-                .text_size(px(13.))
+                .text_size(px(14.))
                 .text_color(theme.muted)
-                .child("No paired device is on the network right now."),
+                .child("No paired device is online. Open Tenkai on the other computer."),
         );
     }
-    for (fingerprint, alias, os) in targets {
+    for (fingerprint, alias) in targets {
         let entity = state.clone();
         let paths = files.clone();
         let fp = fingerprint.clone();
@@ -99,29 +63,20 @@ pub fn render(
                 .flex_row()
                 .items_center()
                 .gap_3()
-                .px(px(10.))
-                .py(px(8.))
+                .p(px(12.))
                 .rounded(theme.node_radius())
                 .when(!sending, |el| {
                     el.cursor_pointer()
                         .hover(|style| style.bg(theme.wash(0.06)))
                 })
                 .when(sending, |el| el.opacity(0.5))
-                .child(div().size(px(8.)).rounded_full().bg(theme.accent))
+                .child(devices::mark(&fingerprint, Mood::Happy, false, 32., theme))
                 .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.fg)
-                                .child(alias),
-                        )
-                        .child(div().text_size(px(11.)).text_color(theme.muted).child(os)),
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.fg)
+                        .child(alias),
                 )
                 .on_click(move |_, _, cx| {
                     if sending {
@@ -176,17 +131,11 @@ pub fn render(
         }
     };
 
-    let card = div()
+    div()
         .flex()
         .flex_col()
-        .gap_4()
-        .w(px(420.))
+        .w_full()
         .p(px(28.))
-        .rounded(theme.card_radius())
-        .bg(theme.raised)
-        .border_1()
-        .border_color(theme.line)
-        .shadow(theme.pop_shadow.clone())
         .child(
             div()
                 .font_family(tenkai_app::fonts::DISPLAY)
@@ -195,49 +144,47 @@ pub fn render(
                 .text_color(theme.fg)
                 .child(title),
         )
-        .when(!files.is_empty(), |el| el.child(file_list))
-        .child(devices)
+        .child(div().flex().flex_col().mt(px(24.)).child(devices))
         .when_some(ui.error.clone(), |el, error| {
             el.child(
                 div()
-                    .text_size(px(13.))
+                    .mt(px(12.))
+                    .text_size(px(12.))
                     .text_color(theme.danger)
                     .child(error),
             )
         })
         .child(
-            Button::new("outbox-cancel", "Cancel")
-                .quiet()
-                .on_click(cancel)
-                .render(theme),
-        );
-
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .min_h(px(520.))
-        .w_full()
-        .h_full()
-        .bg(theme.ink)
-        .child(card)
+            div()
+                .flex()
+                .justify_center()
+                .mt(px(16.))
+                .child(
+                    Button::new("outbox-cancel", "Cancel")
+                        .quiet()
+                        .on_click(cancel)
+                        .render(theme),
+                ),
+        )
         .into_any_element()
 }
 
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string())
+fn title(count: usize) -> String {
+    match count {
+        0 => "Nothing to send".to_string(),
+        1 => "Send 1 item to…".to_string(),
+        many => format!("Send {many} items to…"),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::file_name;
-    use std::path::Path;
+    use super::title;
 
     #[test]
-    fn a_file_is_named_by_its_last_part() {
-        assert_eq!(file_name(Path::new("/Users/me/My file.txt")), "My file.txt");
-        assert_eq!(file_name(Path::new("/")), "/");
+    fn the_title_counts_items() {
+        assert_eq!(title(0), "Nothing to send");
+        assert_eq!(title(1), "Send 1 item to…");
+        assert_eq!(title(2), "Send 2 items to…");
     }
 }
