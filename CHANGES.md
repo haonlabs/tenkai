@@ -3,6 +3,13 @@
 What changed in each released version of Tenkai, newest first. The release workflow reads the version
 headings, so keep their format.
 
+## 0.10.6 — Clicks pass through on Windows
+
+- **On Windows, apps under a portal's edge strip can be clicked again.** A sidebar or anything else
+  sitting at the edge of the screen no longer swallows clicks.
+- **Pausing Tenkai removes its portal windows entirely.** Nothing at the edge catches clicks while
+  Tenkai is paused, and the portals come back when you resume.
+
 ## 0.10.5 — Sliders that reach the end
 
 - **The portal Size slider reaches Full.** Its end now shows Full instead of a percentage, the
