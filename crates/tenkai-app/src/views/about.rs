@@ -2,9 +2,11 @@
 //! diagnostics, the LOKA credits line and the licences page (S11).
 //!
 //! The React sheet fetched GitHub releases and the update feed from the
-//! WebView. Here both come from Rust on a background thread; the page only
+//! WebView. Here both come from Rust on a background thread; the sheet only
 //! reads the result from a small screen-local snapshot and never blocks the
 //! main thread on the network.
+//!
+//! P1 draws the 448-wide sheet frame; this file only draws what goes inside it.
 
 use std::{path::PathBuf, sync::OnceLock};
 
@@ -13,9 +15,10 @@ use gpui::*;
 use tenkai_core::platform;
 
 use super::Shell;
+use super::devices;
 use crate::state::{AppState, Sheet};
 use crate::updater;
-use crate::views::card;
+use tenkai_app::fonts::DISPLAY;
 use tenkai_app::ui::Button;
 
 const RELEASES_PAGE: &str = "https://github.com/haonlabs/tenkai/releases";
@@ -139,153 +142,151 @@ pub fn render(
     }
 
     let ui = UI.with(|ui| ui.borrow().clone());
-    let s = state.read(cx);
     let at_licences = ui.licences;
+    let seed = state.read(cx).device.info.fingerprint.clone();
+    let controllable = state.read(cx).device.info.controllable;
 
-    let header =
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_4()
-            .child(mascot(theme, 52.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .font_family(tenkai_app::fonts::DISPLAY)
-                            .text_size(px(26.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.fg)
-                            .child(if at_licences { "Licences" } else { "Tenkai" }),
-                    )
-                    .child(div().text_size(px(13.)).text_color(theme.muted).child(
-                        if at_licences {
-                            "Open source, and the projects it stands on.".to_string()
-                        } else {
-                            format!("Version {current}")
-                        },
-                    )),
-            )
-            .child(
-                Button::new("about-close", if at_licences { "Back" } else { "Close" })
-                    .quiet()
-                    .on_click({
-                        let entity = state.clone();
-                        move |_, _, cx| {
-                            if at_licences {
-                                UI.with(|ui| ui.borrow_mut().licences = false);
-                                entity.update(cx, |_, cx| cx.notify());
-                            } else {
-                                entity.update(cx, |state, cx| {
-                                    state.close_sheet();
-                                    cx.notify();
-                                });
-                            }
-                        }
-                    })
-                    .render(theme),
-            );
-
+    let header = header_row(theme, &seed, &current, at_licences, state);
     let body = if at_licences {
         licences(theme, &ui, state, cx)
     } else {
-        about_body(theme, &ui, s, state, cx)
+        about_body(theme, &ui, controllable, state)
     };
 
     div()
         .flex()
-        .flex_row()
-        .justify_center()
+        .flex_col()
+        .gap(px(24.))
         .w_full()
-        .h_full()
-        .bg(theme.ink)
+        .p(px(28.))
+        .text_color(theme.fg)
+        .child(header)
+        .child(body)
+        .into_any_element()
+}
+
+fn header_row(
+    theme: &tenkai_app::theme::Theme,
+    seed: &str,
+    current: &str,
+    at_licences: bool,
+    state: &Entity<AppState>,
+) -> Div {
+    let entity = state.clone();
+    let close = text_button(
+        "about-close",
+        if at_licences { "Back" } else { "Close" },
+        theme,
+    )
+    .on_click(move |_, _, cx| {
+        let entity = entity.clone();
+        if at_licences {
+            UI.with(|ui| ui.borrow_mut().licences = false);
+            entity.update(cx, |_, cx| cx.notify());
+        } else {
+            entity.update(cx, |state, cx| {
+                state.close_sheet();
+                cx.notify();
+            });
+        }
+    });
+
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_4()
+        .child(devices::self_mark(seed, 44., theme))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap_5()
-                .p(px(2.))
-                .w(px(620.))
-                .max_w_full()
-                .text_color(theme.fg)
-                .child(header)
-                .child(body),
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .font_family(DISPLAY)
+                        .text_size(px(26.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme.fg)
+                        .child(if at_licences { "Licences" } else { "Tenkai" }),
+                )
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .text_color(theme.muted)
+                        .child(if at_licences {
+                            "Open source, and the projects it stands on.".to_string()
+                        } else {
+                            format!("Version {current}")
+                        }),
+                ),
         )
-        .into_any_element()
+        .child(close)
 }
 
 fn about_body(
     theme: &tenkai_app::theme::Theme,
     ui: &Ui,
-    s: &AppState,
+    controllable: bool,
     state: &Entity<AppState>,
-    _cx: &Context<Shell>,
 ) -> Div {
-    let update_card = update_card(theme, ui, state);
-    let fix_card = fix_card(theme, ui, s, state);
-    let diagnostics_card = diagnostics_card(theme, ui, state);
-    let notes = notes_card(theme, ui);
-    let links = links_card(theme, state);
-
-    div()
+    let mut body = div()
         .flex()
         .flex_col()
-        .gap_5()
-        .child(update_card)
-        .when_some(fix_card, |el, card| el.child(card))
+        .gap(px(24.))
+        .child(update_card(theme, ui, state))
+        .when_some(fix_card(theme, ui, controllable, state), |el, card| {
+            el.child(card)
+        })
         .when_some(lock_screen_card(theme, ui, state), |el, card| {
             el.child(card)
         })
-        .child(diagnostics_card)
-        .when_some(notes, |el, card| el.child(card))
+        .child(diagnostics_card(theme, ui, state))
+        .when_some(notes_card(theme, ui), |el, card| el.child(card))
         .when_some(ui.releases_error.clone(), |el, error| {
             el.child(
-                card().bg(theme.raised).border_color(theme.line).child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(theme.danger)
-                        .child(format!("Couldn't load the release notes. {error}")),
-                ),
+                div()
+                    .text_size(px(14.))
+                    .line_height(px(22.))
+                    .text_color(theme.danger)
+                    .child(format!("Couldn't load the release notes. {error}")),
             )
-        })
-        .child(links)
+        });
+    body = body.child(links_card(theme, state));
+    body
 }
 
 fn update_card(theme: &tenkai_app::theme::Theme, ui: &Ui, state: &Entity<AppState>) -> Div {
     let inner = if ui.checking {
         div()
-            .text_size(px(13.))
+            .flex_1()
+            .text_size(px(14.))
             .text_color(theme.muted)
             .child("Checking for updates…")
     } else if let Some(update) = &ui.update {
+        let entity = state.clone();
         div()
             .flex()
             .flex_row()
             .items_center()
             .gap_3()
             .child(
-                div().flex_1().text_size(px(13.)).child(
-                    div()
-                        .text_color(theme.fg)
-                        .child(format!("Tenkai {} is available.", update.version)),
-                ),
+                div()
+                    .flex_1()
+                    .text_size(px(14.))
+                    .text_color(theme.fg)
+                    .child(format!("Tenkai {} is available.", update.version)),
             )
             .child(
-                Button::new("about-update", "Update now")
-                    .accent()
-                    .on_click({
-                        let entity = state.clone();
-                        move |_, _, cx| {
-                            entity.update(cx, |state, cx| {
-                                state.open(Sheet::Update);
-                                cx.notify();
-                            });
-                        }
+                Button::new("about-update", "Update…")
+                    .quiet()
+                    .on_click(move |_, _, cx| {
+                        entity.update(cx, |state, cx| {
+                            state.open(Sheet::Update);
+                            cx.notify();
+                        });
                     })
                     .render(theme),
             )
@@ -299,7 +300,7 @@ fn update_card(theme: &tenkai_app::theme::Theme, ui: &Ui, state: &Entity<AppStat
             .child(
                 div()
                     .flex_1()
-                    .text_size(px(13.))
+                    .text_size(px(14.))
                     .text_color(theme.danger)
                     .child(format!("Couldn't check for updates. {error}")),
             )
@@ -313,25 +314,23 @@ fn update_card(theme: &tenkai_app::theme::Theme, ui: &Ui, state: &Entity<AppStat
             )
     } else if let Some(latest) = ui.releases.as_ref().and_then(|r| r.first()) {
         if is_newer(&latest.tag, &current_version()) {
+            let url = latest.url.clone();
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_3()
                 .child(
-                    div().flex_1().text_size(px(13.)).child(
-                        div()
-                            .text_color(theme.accent_text)
-                            .child(format!("{} is available.", latest.name)),
-                    ),
+                    div()
+                        .flex_1()
+                        .text_size(px(14.))
+                        .text_color(theme.accent_text)
+                        .child(format!("{} is available.", latest.name)),
                 )
                 .child(
                     Button::new("about-download", "Download")
-                        .accent()
-                        .on_click({
-                            let url = latest.url.clone();
-                            move |_, _, cx| cx.open_url(&url)
-                        })
+                        .quiet()
+                        .on_click(move |_, _, cx| cx.open_url(&url))
                         .render(theme),
                 )
         } else {
@@ -341,15 +340,53 @@ fn update_card(theme: &tenkai_app::theme::Theme, ui: &Ui, state: &Entity<AppStat
         up_to_date(theme, state)
     };
 
-    card()
-        .bg(theme.raised)
-        .border_color(theme.line)
-        .shadow(theme.card_shadow.clone())
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .w_full()
+        .p(px(16.))
+        .rounded(theme.node_radius())
+        .bg(theme.wash(0.04))
         .child(inner)
 }
 
 fn up_to_date(theme: &tenkai_app::theme::Theme, state: &Entity<AppState>) -> Div {
     let entity = state.clone();
+    let recheck = text_button("about-recheck", "Check again", theme).on_click(move |_, _, cx| {
+        let entity = entity.clone();
+        cx.spawn(async move |cx| {
+            cx.update(|cx| {
+                UI.with(|ui| {
+                    let mut ui = ui.borrow_mut();
+                    ui.checking = true;
+                    ui.update_error = None;
+                });
+                entity.update(cx, |_, cx| cx.notify());
+            });
+            let result = cx.background_spawn(async { updater::check() }).await;
+            cx.update(|cx| {
+                UI.with(|ui| {
+                    let mut ui = ui.borrow_mut();
+                    ui.checking = false;
+                    match result {
+                        Ok(update) => {
+                            ui.update = update.map(|u| Upd { version: u.version });
+                            ui.update_error = None;
+                        }
+                        Err(e) => {
+                            ui.update = None;
+                            ui.update_error = Some(e);
+                        }
+                    }
+                });
+                entity.update(cx, |_, cx| cx.notify());
+            });
+        })
+        .detach();
+    });
+
     div()
         .flex()
         .flex_row()
@@ -358,53 +395,17 @@ fn up_to_date(theme: &tenkai_app::theme::Theme, state: &Entity<AppState>) -> Div
         .child(
             div()
                 .flex_1()
-                .text_size(px(13.))
+                .text_size(px(14.))
                 .text_color(theme.muted)
                 .child("You have the latest version."),
         )
-        .child(
-            Button::new("about-recheck", "Check again")
-                .quiet()
-                .on_click(move |_, _, cx| {
-                    let entity = entity.clone();
-                    cx.spawn(async move |cx| {
-                        cx.update(|cx| {
-                            UI.with(|ui| {
-                                let mut ui = ui.borrow_mut();
-                                ui.checking = true;
-                                ui.update_error = None;
-                            });
-                            entity.update(cx, |_, cx| cx.notify());
-                        });
-                        let result = cx.background_spawn(async { updater::check() }).await;
-                        cx.update(|cx| {
-                            UI.with(|ui| {
-                                let mut ui = ui.borrow_mut();
-                                ui.checking = false;
-                                match result {
-                                    Ok(update) => {
-                                        ui.update = update.map(|u| Upd { version: u.version });
-                                        ui.update_error = None;
-                                    }
-                                    Err(e) => {
-                                        ui.update = None;
-                                        ui.update_error = Some(e);
-                                    }
-                                }
-                            });
-                            entity.update(cx, |_, cx| cx.notify());
-                        });
-                    })
-                    .detach();
-                })
-                .render(theme),
-        )
+        .child(recheck)
 }
 
 fn fix_card(
     theme: &tenkai_app::theme::Theme,
     ui: &Ui,
-    s: &AppState,
+    controllable: bool,
     state: &Entity<AppState>,
 ) -> Option<Div> {
     let (title, text, button) = if cfg!(target_os = "windows") {
@@ -423,7 +424,7 @@ fn fix_card(
         return None;
     };
 
-    let done = (cfg!(target_os = "macos") && s.device.info.controllable)
+    let done = (cfg!(target_os = "macos") && controllable)
         || (cfg!(target_os = "windows") && ui.firewall.as_deref() == Some("allowed"));
     let busy = matches!(ui.fix, Fix::Busy);
     let allowed = done || matches!(&ui.fix, Fix::Message(text) if text == "Allowed");
@@ -442,12 +443,11 @@ fn fix_card(
         theme.danger
     };
 
-    let mut allow = Button::new("about-fix", button)
-        .quiet()
-        .disabled(allowed || busy);
+    let mut allow = secondary_button("about-fix", button, allowed || busy, theme);
     if !(allowed || busy) {
         let entity = state.clone();
         allow = allow.on_click(move |_, _, cx| {
+            tenkai_app::sound::tick();
             UI.with(|ui| ui.borrow_mut().fix = Fix::Busy);
             entity.update(cx, |_, cx| cx.notify());
             let core = entity.read(cx).core.clone();
@@ -487,10 +487,11 @@ fn fix_card(
     }
 
     Some(
-        card()
-            .bg(theme.raised)
-            .border_color(theme.line)
-            .child(small_heading(theme, title))
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(section_heading(theme, title))
             .child(body_text(theme, text))
             .child(
                 div()
@@ -498,10 +499,10 @@ fn fix_card(
                     .flex_row()
                     .items_center()
                     .gap_3()
-                    .child(allow.render(theme))
+                    .child(allow)
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(12.))
                             .text_color(status_color)
                             .child(status.to_string()),
                     ),
@@ -541,10 +542,11 @@ fn lock_screen_card(
     });
 
     Some(
-        card()
-            .bg(theme.raised)
-            .border_color(theme.line)
-            .child(small_heading(theme, "Lock screen"))
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(section_heading(theme, "Lock screen"))
             .child(body_text(
                 theme,
                 "Let paired devices use this computer's lock screen too, so you can type its password from the other keyboard. This adds a small Windows service, and Windows asks for an administrator once. Administrator prompts still need this computer's own mouse.",
@@ -556,7 +558,7 @@ fn lock_screen_card(
                     .items_center()
                     .gap_3()
                     .child(toggle.render(theme))
-                    .child(div().text_size(px(11.5)).text_color(if on { theme.fg } else { theme.danger }).child(match error {
+                    .child(div().text_size(px(12.)).text_color(if on { theme.fg } else { theme.danger }).child(match error {
                         Some(e) => e,
                         None if on => "On".into(),
                         None => "Off".into(),
@@ -577,10 +579,9 @@ fn diagnostics_card(theme: &tenkai_app::theme::Theme, ui: &Ui, state: &Entity<Ap
     };
 
     let entity = state.clone();
-    let mut copy = Button::new("about-diagnostics", "Copy diagnostics")
-        .quiet()
-        .disabled(busy);
+    let mut copy = secondary_button("about-diagnostics", "Copy diagnostics", busy, theme);
     copy = copy.on_click(move |_, _, cx| {
+        tenkai_app::sound::tick();
         let entity = entity.clone();
         let core = entity.read(cx).core.clone();
         UI.with(|ui| ui.borrow_mut().diagnostics = Diag::Busy);
@@ -598,10 +599,11 @@ fn diagnostics_card(theme: &tenkai_app::theme::Theme, ui: &Ui, state: &Entity<Ap
         .detach();
     });
 
-    card()
-        .bg(theme.raised)
-        .border_color(theme.line)
-        .child(small_heading(theme, "Troubleshooting"))
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(section_heading(theme, "Troubleshooting"))
         .child(body_text(
             theme,
             "Something not working? Copy a report from this device and the paired ones nearby (versions, network, screens, recent events; no keys) and paste it into your problem report.",
@@ -612,8 +614,8 @@ fn diagnostics_card(theme: &tenkai_app::theme::Theme, ui: &Ui, state: &Entity<Ap
                 .flex_row()
                 .items_center()
                 .gap_3()
-                .child(copy.render(theme))
-                .child(div().text_size(px(11.5)).text_color(color).child(status)),
+                .child(copy)
+                .child(div().text_size(px(12.)).text_color(color).child(status)),
         )
 }
 
@@ -622,13 +624,14 @@ fn notes_card(theme: &tenkai_app::theme::Theme, ui: &Ui) -> Option<Div> {
     if releases.is_empty() {
         return None;
     }
-    let mut list = div().flex().flex_col().gap_5();
+    let mut list = div().flex().flex_col().gap(px(20.));
     for release in releases {
         let mut note = div()
             .flex()
             .flex_col()
-            .gap_1p5()
-            .text_size(px(13.))
+            .gap(px(6.))
+            .text_size(px(14.))
+            .line_height(px(22.))
             .text_color(theme.muted);
         for line in notes_lines(&release.notes) {
             note = note.child(if line.bullet {
@@ -636,8 +639,8 @@ fn notes_card(theme: &tenkai_app::theme::Theme, ui: &Ui) -> Option<Div> {
                     .flex()
                     .flex_row()
                     .gap_2()
-                    .child(div().text_color(theme.faint).child("•"))
-                    .child(line.text)
+                    .child(div().flex_none().text_color(theme.faint).child("•"))
+                    .child(div().flex_1().min_w_0().child(line.text))
             } else {
                 div().child(line.text)
             });
@@ -646,7 +649,7 @@ fn notes_card(theme: &tenkai_app::theme::Theme, ui: &Ui) -> Option<Div> {
             div()
                 .flex()
                 .flex_col()
-                .gap_1p5()
+                .gap(px(6.))
                 .child(
                     div()
                         .flex()
@@ -656,14 +659,15 @@ fn notes_card(theme: &tenkai_app::theme::Theme, ui: &Ui) -> Option<Div> {
                         .gap_3()
                         .child(
                             div()
-                                .font_family(tenkai_app::fonts::DISPLAY)
+                                .font_family(DISPLAY)
                                 .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(17.))
                                 .text_color(theme.fg)
                                 .child(release.name.clone()),
                         )
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(12.))
                                 .text_color(theme.faint)
                                 .child(release_date(&release.date)),
                         ),
@@ -672,19 +676,21 @@ fn notes_card(theme: &tenkai_app::theme::Theme, ui: &Ui) -> Option<Div> {
         );
     }
     Some(
-        card()
-            .bg(theme.raised)
-            .border_color(theme.line)
-            .child(small_heading(theme, "What's new"))
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(section_heading(theme, "What's new"))
             .child(list),
     )
 }
 
 fn links_card(theme: &tenkai_app::theme::Theme, state: &Entity<AppState>) -> Div {
     let licences_state = state.clone();
-    card()
-        .bg(theme.raised)
-        .border_color(theme.line)
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
         .child(
             div()
                 .flex()
@@ -692,28 +698,24 @@ fn links_card(theme: &tenkai_app::theme::Theme, state: &Entity<AppState>) -> Div
                 .flex_wrap()
                 .gap_2()
                 .child(
-                    Button::new("about-github", "GitHub")
-                        .quiet()
-                        .on_click(|_, _, cx| cx.open_url("https://github.com/haonlabs/tenkai"))
-                        .render(theme),
+                    text_button("about-github", "GitHub", theme)
+                        .on_click(|_, _, cx| cx.open_url("https://github.com/haonlabs/tenkai")),
                 )
                 .child(
-                    Button::new("about-release-notes", "Releases")
-                        .quiet()
-                        .on_click(move |_, _, cx| {
+                    text_button("about-release-notes", "Releases", theme).on_click(
+                        move |_, _, cx| {
                             cx.open_url(RELEASES_PAGE);
-                        })
-                        .render(theme),
+                        },
+                    ),
                 )
                 .child(
-                    Button::new("about-licences", "Open source licences")
-                        .quiet()
-                        .on_click(move |_, _, cx| {
+                    text_button("about-licences", "Open source licences", theme).on_click(
+                        move |_, _, cx| {
                             licences_state.update(cx, |_, cx| cx.notify());
                             UI.with(|ui| ui.borrow_mut().licences = true);
                             licences_state.update(cx, |_, cx| cx.notify());
-                        })
-                        .render(theme),
+                        },
+                    ),
                 ),
         )
         .child(
@@ -723,21 +725,18 @@ fn links_card(theme: &tenkai_app::theme::Theme, state: &Entity<AppState>) -> Div
                 .flex_wrap()
                 .items_center()
                 .gap_1()
-                .text_size(px(11.5))
+                .text_size(px(12.))
                 .text_color(theme.faint)
                 .child("Tenkai began as a fork of")
                 .child(
-                    Button::new("about-loka", "LOKA")
-                        .quiet()
-                        .small()
-                        .on_click(|_, _, cx| cx.open_url(LOKA_URL))
-                        .render(theme),
+                    text_button("about-loka", "LOKA", theme)
+                        .on_click(|_, _, cx| cx.open_url(LOKA_URL)),
                 )
                 .child("by Aufa Nirsad (Apache-2.0), with fixes by albarmuzaqi. See NOTICE."),
         )
         .child(
             div()
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.faint)
                 .child("Third-party licence texts are generated with cargo-about from about.toml."),
         )
@@ -761,12 +760,12 @@ fn licences(
                 .justify_between()
                 .gap_3()
                 .py(px(2.))
-                .text_size(px(13.))
+                .text_size(px(14.))
                 .text_color(theme.fg)
                 .child(name.clone())
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(px(12.))
                         .text_color(theme.faint)
                         .child(format!("{count}")),
                 ),
@@ -776,12 +775,13 @@ fn licences(
     div()
         .flex()
         .flex_col()
-        .gap_5()
+        .gap_4()
         .child(
-            card()
-                .bg(theme.raised)
-                .border_color(theme.line)
-                .child(small_heading(theme, "Tenkai"))
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(section_heading(theme, "Tenkai"))
                 .child(body_text(
                     theme,
                     "Tenkai is Apache-2.0. It contains code from LOKA; the NOTICE file is reproduced here and ships with every build.",
@@ -792,17 +792,18 @@ fn licences(
                         .rounded(theme.node_radius())
                         .bg(theme.wash(0.04))
                         .font_family(tenkai_app::fonts::BODY)
-                        .text_size(px(11.5))
+                        .text_size(px(12.))
                         .line_height(px(17.))
                         .text_color(theme.muted)
                         .child(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../NOTICE"))),
                 ),
         )
         .child(
-            card()
-                .bg(theme.raised)
-                .border_color(theme.line)
-                .child(small_heading(theme, "Bundled fonts"))
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(section_heading(theme, "Bundled fonts"))
                 .child(body_text(
                     theme,
                     "Tenkai draws its headings in Outfit, bundled with the app under the SIL Open Font License 1.1. The licence text also ships as OFL.txt.",
@@ -812,17 +813,18 @@ fn licences(
                         .p(px(12.))
                         .rounded(theme.node_radius())
                         .bg(theme.wash(0.04))
-                        .text_size(px(11.5))
+                        .text_size(px(12.))
                         .line_height(px(17.))
                         .text_color(theme.muted)
                         .child(OUTFIT_LICENCE),
                 ),
         )
         .child(
-            card()
-                .bg(theme.raised)
-                .border_color(theme.line)
-                .child(small_heading(theme, "Third-party components"))
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(section_heading(theme, "Third-party components"))
                 .child(list)
                 .child(
                     div()
@@ -830,10 +832,9 @@ fn licences(
                         .flex_row()
                         .flex_wrap()
                         .items_center()
-                        .gap_3()
+                        .gap_2()
                         .child(
-                            Button::new("licences-open", "Open the full licence texts")
-                                .quiet()
+                            text_button("licences-open", "Open the full licence texts", theme)
                                 .on_click({
                                     let entity = entity.clone();
                                     move |_, _, cx| {
@@ -845,37 +846,83 @@ fn licences(
                                         };
                                         open_licence_file(path, entity.clone(), cx);
                                     }
-                                })
-                                .render(theme),
+                                }),
                         )
                         .child(
-                            Button::new("licences-notice", "Open the NOTICE file")
-                                .quiet()
+                            text_button("licences-notice", "Open the NOTICE file", theme)
                                 .on_click({
                                     let entity = entity.clone();
                                     move |_, _, cx| {
                                         open_licence_file(notice_path(), entity.clone(), cx);
                                     }
-                                })
-                                .render(theme),
+                                }),
                         )
                         .when_some(ui.licence_error.clone(), |el, error| {
-                            el.child(div().text_size(px(11.5)).text_color(theme.danger).child(error))
+                            el.child(div().text_size(px(12.)).text_color(theme.danger).child(error))
                         }),
                 ),
         )
 }
 
-pub(super) fn mascot(theme: &tenkai_app::theme::Theme, size: f32) -> AnyElement {
-    super::mark::Mascot::new(super::mark::MascotState::Ready)
-        .size(size)
-        .render(theme)
-        .into_any_element()
+/// A plain text button: no ring, `muted` until hovered. The design's Close, Check again and
+/// Later read this way.
+pub(super) fn text_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    theme: &tenkai_app::theme::Theme,
+) -> Stateful<Div> {
+    let hover = theme.fg;
+    let wash = theme.wash(0.06);
+    div()
+        .id(id)
+        .role(Role::Button)
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(34.))
+        .px(px(12.))
+        .rounded_full()
+        .text_size(px(14.))
+        .text_color(theme.muted)
+        .cursor_pointer()
+        .hover(move |s| s.bg(wash).text_color(hover))
+        .child(label.into())
 }
 
-fn small_heading(theme: &tenkai_app::theme::Theme, text: &str) -> Div {
+/// A ringed secondary button: 1 px `line` ring and `fg` text. A disabled one keeps its ring and
+/// drops the text to `muted`, as "Allow Accessibility" reads once allowed in the About sheet.
+fn secondary_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    disabled: bool,
+    theme: &tenkai_app::theme::Theme,
+) -> Stateful<Div> {
+    let wash = theme.wash(0.06);
+    let mut button = div()
+        .id(id)
+        .role(Role::Button)
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(34.))
+        .px(px(16.))
+        .rounded_full()
+        .border_1()
+        .border_color(theme.line)
+        .font_family(tenkai_app::fonts::BODY)
+        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(14.))
+        .text_color(if disabled { theme.muted } else { theme.fg })
+        .child(label.into());
+    if !disabled {
+        button = button.cursor_pointer().hover(move |s| s.bg(wash));
+    }
+    button
+}
+
+fn section_heading(theme: &tenkai_app::theme::Theme, text: &str) -> Div {
     div()
-        .text_size(px(11.5))
+        .text_size(px(12.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.faint)
         .child(text.to_string())
@@ -883,8 +930,8 @@ fn small_heading(theme: &tenkai_app::theme::Theme, text: &str) -> Div {
 
 fn body_text(theme: &tenkai_app::theme::Theme, text: &str) -> Div {
     div()
-        .text_size(px(13.))
-        .line_height(px(20.))
+        .text_size(px(14.))
+        .line_height(px(22.))
         .text_color(theme.muted)
         .child(text.to_string())
 }
