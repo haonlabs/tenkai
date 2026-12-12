@@ -404,23 +404,24 @@ pub fn window_frame(
             cx >= r.x && cx < r.x + r.w && cy >= r.y && cy < r.y + r.h
         })?
         .clone();
+    // a zero or non-finite band (a stale saved portal) has no window to create or resize
+    if !(band.x.is_finite() && band.y.is_finite() && band.w.is_finite() && band.h.is_finite())
+        || band.w < 1.0
+        || band.h < 1.0
+    {
+        return None;
+    }
     let scale = screen.scale.max(0.1);
+    let inflate = PILL_REACH as f64 * scale;
+    let depth = PILL_DEPTH as f64 * scale;
     let frame = match edge {
-        Edge::Left => (band.x, band.y, band.w + PILL_REACH as f64 * scale, band.h),
-        Edge::Right => (
-            band.x - PILL_REACH as f64 * scale,
-            band.y,
-            band.w + PILL_REACH as f64 * scale,
-            band.h,
-        ),
-        Edge::Top => (band.x, band.y, band.w, band.h + PILL_DEPTH as f64 * scale),
-        Edge::Bottom => (
-            band.x,
-            band.y - PILL_DEPTH as f64 * scale,
-            band.w,
-            band.h + PILL_DEPTH as f64 * scale,
-        ),
+        Edge::Left => (band.x, band.y, band.w + inflate, band.h),
+        Edge::Right => (band.x - inflate, band.y, band.w + inflate, band.h),
+        Edge::Top => (band.x, band.y, band.w, band.h + depth),
+        Edge::Bottom => (band.x, band.y - depth, band.w, band.h + depth),
     };
+    // never hand GPUI a size it cannot create (0 or a fractional pixel that rounds to it)
+    let frame = (frame.0, frame.1, frame.2.max(1.0), frame.3.max(1.0));
     Some((frame, screen))
 }
 
@@ -527,6 +528,35 @@ mod tests {
         let (frame, s) = window_frame(&[screen(), second], b, Edge::Right).unwrap();
         assert_eq!(s.index, 1);
         assert_eq!(frame, (4400.0 - 300.0, 100.0, 421.0, 400.0));
+    }
+
+    #[test]
+    fn an_empty_or_unbounded_band_never_becomes_a_window() {
+        for band in [
+            Rect {
+                x: 100.0,
+                y: 200.0,
+                w: 0.0,
+                h: 500.0,
+            },
+            Rect {
+                x: 100.0,
+                y: 200.0,
+                w: 121.0,
+                h: -5.0,
+            },
+            Rect {
+                x: f64::NAN,
+                y: 200.0,
+                w: 121.0,
+                h: 500.0,
+            },
+        ] {
+            assert!(
+                window_frame(&[screen()], band, Edge::Left).is_none(),
+                "{band:?}"
+            );
+        }
     }
 
     #[test]
