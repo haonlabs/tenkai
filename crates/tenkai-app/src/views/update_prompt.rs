@@ -118,6 +118,7 @@ pub fn render(
         })
         .child(
             div()
+                .max_w_full()
                 .font_family(DISPLAY)
                 .text_size(px(26.))
                 .font_weight(FontWeight::BOLD)
@@ -131,6 +132,7 @@ pub fn render(
         .when(!ui.current.is_empty(), |el| {
             el.child(
                 div()
+                    .max_w_full()
                     .text_size(px(14.))
                     .text_color(theme.muted)
                     .child(format!("You have {}.", ui.current)),
@@ -151,6 +153,7 @@ pub fn render(
             .gap_3()
             .child(
                 div()
+                    .max_w_full()
                     .text_size(px(14.))
                     .text_color(theme.danger)
                     .child(format!("Couldn't update: {error}")),
@@ -215,6 +218,7 @@ pub fn render(
             .gap_3()
             .child(
                 div()
+                    .max_w_full()
                     .text_size(px(14.))
                     .text_color(theme.danger)
                     .child(format!("Couldn't check for updates. {error}")),
@@ -335,6 +339,7 @@ fn busy(theme: &tenkai_app::theme::Theme, phase: &Phase) -> AnyElement {
         )
         .child(
             div()
+                .max_w_full()
                 .text_size(px(14.))
                 .text_color(theme.muted)
                 .child(label),

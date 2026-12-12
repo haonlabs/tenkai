@@ -110,6 +110,8 @@ pub fn prompt_modal(
         .flex_col()
         .items_center()
         .w(px(384.))
+        .max_h(px(500.))
+        .overflow_y_scroll()
         .p(px(28.))
         .rounded(theme.card_radius())
         .bg(theme.raised)

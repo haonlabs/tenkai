@@ -73,6 +73,9 @@ pub fn render(
                 .child(devices::mark(&fingerprint, Mood::Happy, false, 32., theme))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
                         .text_size(px(15.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.fg)

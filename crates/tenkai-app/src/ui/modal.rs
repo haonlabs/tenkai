@@ -86,6 +86,9 @@ impl Modal {
             .gap(px(16.))
             .child(
                 gpui::div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .font_family(fonts::DISPLAY)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(17.))

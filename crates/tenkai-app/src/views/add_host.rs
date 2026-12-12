@@ -143,7 +143,13 @@ fn form(
             .flex_row()
             .items_center()
             .gap_2()
-            .child(div().w(px(176.)).child(input.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .max_w(px(260.))
+                    .child(input.clone()),
+            )
             .child(add),
     );
     if !snap.ips.is_empty() {
@@ -155,9 +161,11 @@ fn form(
                 .gap_1()
                 .text_size(px(12.))
                 .text_color(theme.faint)
-                .child("This device's address: ")
+                .child(div().flex_none().child("This device's address: "))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .font_family(fonts::MONO)
                         .text_color(theme.fg)
                         .child(ips_text(&snap.ips)),
@@ -226,8 +234,8 @@ fn host_chip(host: IpAddr, index: usize, state: &Entity<AppState>, theme: &Theme
         .border_color(theme.line)
         .text_size(px(11.5))
         .text_color(theme.muted)
-        .child(host.to_string())
-        .child(remove)
+        .child(div().min_w_0().truncate().child(host.to_string()))
+        .child(remove.flex_none())
 }
 
 fn submit(state: Entity<AppState>, ip: String, cx: &mut App) {

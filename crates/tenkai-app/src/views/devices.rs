@@ -936,12 +936,18 @@ fn selected_panel(
                                 .when(!os.is_empty(), |d| {
                                     d.child(
                                         div()
+                                            .min_w_0()
+                                            .truncate()
                                             .text_size(px(12.))
                                             .text_color(theme.muted)
                                             .child(os_label(&os)),
                                     )
                                     .child(
-                                        div().text_size(px(12.)).text_color(theme.faint).child("·"),
+                                        div()
+                                            .flex_none()
+                                            .text_size(px(12.))
+                                            .text_color(theme.faint)
+                                            .child("·"),
                                     )
                                 })
                                 .child(div().size(px(5.)).rounded_full().bg(status_dot))
@@ -1051,6 +1057,8 @@ fn selected_panel(
                 .child(checks::connection(state, &fingerprint, cx))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .text_size(px(12.))
                         .text_color(theme.faint)
                         .child(edge_hint(snap, &fingerprint, &name)),
@@ -1109,6 +1117,7 @@ fn context_menu(
         .flex_col()
         .p_1()
         .min_w(px(210.))
+        .max_w(px(340.))
         .rounded(px(10.))
         .bg(theme.raised)
         .border_1()
@@ -1245,6 +1254,8 @@ fn menu_item(
         .h(px(28.))
         .px_2()
         .rounded(px(6.))
+        .min_w_0()
+        .truncate()
         .text_size(px(12.5))
         .text_color(color)
         .child(label.to_string());
@@ -1267,6 +1278,8 @@ fn menu_text(label: &str, theme: &Theme) -> AnyElement {
         .items_center()
         .h(px(28.))
         .px_2()
+        .min_w_0()
+        .truncate()
         .text_size(px(12.5))
         .text_color(theme.muted)
         .child(label.to_string())

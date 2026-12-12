@@ -70,6 +70,9 @@ impl Progress {
                     .gap(px(12.))
                     .child(
                         gpui::div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .font_family(fonts::BODY)
                             .font_weight(FontWeight::MEDIUM)
                             .text_size(px(12.5))
@@ -79,6 +82,7 @@ impl Progress {
                     .when_some(self.detail.clone(), |el, detail| {
                         el.child(
                             gpui::div()
+                                .flex_none()
                                 .font_family(fonts::BODY)
                                 .text_size(px(11.))
                                 .text_color(theme.muted)

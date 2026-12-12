@@ -270,6 +270,8 @@ fn slider_row(label: &str, value: String, slider: Div, theme: &Theme) -> Div {
             div()
                 .w(px(46.))
                 .flex_none()
+                .text_right()
+                .truncate()
                 .text_size(px(12.5))
                 .text_color(theme.muted)
                 .child(value),
@@ -766,7 +768,7 @@ impl Render for OverlayView {
                 .text_xs()
                 .text_color(theme.fg)
                 .opacity(label_alpha)
-                .child(reason);
+                .child(div().line_clamp(2).child(reason));
             match self.edge {
                 Edge::Left => {
                     pill = pill.left(px(band + 10.0)).top(px(pill_top(

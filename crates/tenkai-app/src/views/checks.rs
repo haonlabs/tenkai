@@ -115,6 +115,8 @@ pub fn connection(state: &Entity<AppState>, fingerprint: &str, cx: &Context<Shel
                 )
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .text_size(px(12.))
                         .text_color(theme.faint)
                         .child(format!(

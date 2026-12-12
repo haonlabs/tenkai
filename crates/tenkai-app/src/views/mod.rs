@@ -126,6 +126,7 @@ impl Shell {
                     .border_color(theme.line)
                     .shadow(theme.pop_shadow.clone())
                     .overflow_y_scroll()
+                    .overflow_x_hidden()
                     .on_click(cx.listener(|_this, _: &ClickEvent, _window, cx| {
                         cx.stop_propagation();
                     }))
@@ -169,6 +170,7 @@ impl Render for Shell {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .overflow_x_hidden()
                     .bg(theme.ink)
                     .child(
                         div()
@@ -181,19 +183,25 @@ impl Render for Shell {
             );
 
             let snap = devices::Snapshot::read(&self.state, cx);
+            let transfers_open = !self.state.read(cx).transfers.is_empty();
             if let Some(pill) = home::kvm_strip(&snap, &theme) {
-                content = content.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .bottom(px(20.))
-                        .flex()
-                        .justify_center()
-                        .child(pill),
-                );
+                // The transfer card docks in the bottom-right corner; keep the pill clear of it
+                // instead of letting a long notice run underneath.
+                let mut strip = div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom(px(20.))
+                    .flex()
+                    .justify_center();
+                strip = if transfers_open {
+                    strip.pl(px(20.)).pr(px(360.)).justify_start()
+                } else {
+                    strip.px(px(20.))
+                };
+                content = content.child(strip.child(pill));
             }
-            if !self.state.read(cx).transfers.is_empty() {
+            if transfers_open {
                 content = content.child(
                     div()
                         .absolute()
