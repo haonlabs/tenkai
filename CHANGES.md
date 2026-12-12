@@ -3,6 +3,17 @@
 What changed in each released version of Tenkai, newest first. The release workflow reads the version
 headings, so keep their format.
 
+## 0.10.2 — Windows updates with the lock-screen service on
+
+- **Windows: updates no longer stop at "Failed to kill Tenkai".** If lock-screen control was turned
+  on, a LocalSystem service and helper also run as `tenkai.exe` from Program Files. The installer
+  matched those processes (names are case-insensitive) and gave up when it could not stop a SYSTEM
+  process, which broke the in-app update to 0.10.1 for those machines. The installer now ignores a
+  failed kill, waits briefly for the app's own `Tenkai.exe` to become writable, and installs; a
+  genuinely running app still fails safely.
+- **Windows: update attempts are written to the support log**, so a failed update can be diagnosed
+  from `%APPDATA%\id.haonlabs.tenkai\logs\tenkai.log` instead of only from the dialog.
+
 ## 0.10.1 — So early test builds can update
 
 - **No app changes.** This release is version 0.10.0's redesign, published under a new number. Early

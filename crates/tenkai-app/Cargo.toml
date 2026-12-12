@@ -50,6 +50,10 @@ infoPlistPath = "Info.plist"
 # The Tauri NSIS installer's defaults: install into %LOCALAPPDATA%\Tenkai and
 # register under Software\Microsoft\Windows\CurrentVersion\Uninstall\Tenkai.
 installMode = "currentUser"
+# The vendored 0.11.8 template exists to make updates survive the lock-screen
+# service (see the header of the file). cargo-packager reads config paths
+# relative to this crate's directory, so the name is bare.
+template = "installer.nsi"
 
 # Windows only: embed assets/icons/icon.ico into Tenkai.exe. `build.rs` compiles the resource
 # only when the host is Windows, and embed-resource is only in the graph for a Windows target,

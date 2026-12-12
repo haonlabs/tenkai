@@ -129,6 +129,11 @@ pub fn check() -> Result<Option<Available>, String> {
     let Some(platform) = manifest.platforms.get(target) else {
         return Ok(None);
     };
+    tenkai_core::journal!(
+        "update: {} is available (this build is {})",
+        manifest.version,
+        current
+    );
     Ok(Some(Available {
         version: manifest.version,
         notes: manifest.notes,
@@ -146,11 +151,21 @@ pub fn check() -> Result<Option<Available>, String> {
 pub fn check_and_install(
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<Option<String>, String> {
+    let result = install_update(&mut progress);
+    if let Err(e) = &result {
+        tenkai_core::journal!("update: failed: {e}");
+    }
+    result
+}
+
+fn install_update(progress: &mut impl FnMut(u64, Option<u64>)) -> Result<Option<String>, String> {
     let Some(update) = check()? else {
         return Ok(None);
     };
-    let bytes = download(&update, &mut progress)?;
+    tenkai_core::journal!("update: downloading {}", update.url);
+    let bytes = download(&update, progress)?;
     verify(&bytes, &update.signature)?;
+    tenkai_core::journal!("update: downloaded and verified {} bytes", bytes.len());
     install(&bytes)?;
     finish();
 }
@@ -302,6 +317,7 @@ fn install(bytes: &[u8]) -> Result<(), String> {
         std::env::temp_dir().join(format!("tenkai-{}-setup.exe", env!("CARGO_PKG_VERSION")));
     std::fs::write(&setup, bytes).map_err(|e| format!("could not save the installer: {e}"))?;
     // The NSIS setup is a GUI exe, so it shows no console of its own; no CREATE_NO_WINDOW needed.
+    tenkai_core::journal!("update: starting {} /P /R /NS", setup.display());
     std::process::Command::new(&setup)
         .args(NSIS_ARGS)
         .spawn()
@@ -335,6 +351,7 @@ fn finish() -> ! {
 
 #[cfg(target_os = "windows")]
 fn finish() -> ! {
+    tenkai_core::journal!("update: exiting so the installer can replace Tenkai.exe");
     std::process::exit(0);
 }
 
@@ -420,6 +437,26 @@ mod tests {
         // Without `/NS` the NSIS template calls CreateDesktopShortcut on every passive install.
         assert!(NSIS_ARGS.contains(&"/P") && NSIS_ARGS.contains(&"/R"));
         assert!(NSIS_ARGS.contains(&"/NS"));
+    }
+
+    #[test]
+    fn installer_survives_the_system_lock_screen_service() {
+        // The lock-screen service and helper are `tenkai.exe` running as SYSTEM under
+        // Program Files. The per-user installer cannot kill them, and cargo-packager's
+        // stock CheckIfAppIsRunning treated that as fatal ("Failed to kill Tenkai"),
+        // which is what stopped the 0.10.1 update for machines with the service on.
+        // The vendored template must try, then go on, and retry the real exe copy.
+        let template = include_str!("../installer.nsi");
+        let check = template
+            .split("!macro CheckIfAppIsRunning")
+            .nth(1)
+            .and_then(|rest| rest.split("!macroend").next())
+            .expect("installer template lost CheckIfAppIsRunning");
+        assert!(check.contains("KillProcess"), "{check}");
+        assert!(check.contains("Goto app_check_done"), "{check}");
+        assert!(!check.contains("failedToKillApp"), "{check}");
+        assert!(template.contains("File /nonfatal \"${MAINBINARYSRCPATH}\""));
+        assert!(template.contains("main_binary_locked:"));
     }
 
     #[test]
