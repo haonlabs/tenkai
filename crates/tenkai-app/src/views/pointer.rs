@@ -210,8 +210,10 @@ fn slider_row(label: &str, value: String, slider: Div, theme: &theme::Theme) -> 
         .child(div().flex_1().min_w_0().mt(px(-SLIDER_HEAD)).child(slider))
         .child(
             div()
-                .w(px(42.))
+                .w(px(48.))
                 .flex_none()
+                .text_right()
+                .truncate()
                 .text_size(px(12.5))
                 .text_color(theme.muted)
                 .child(value),

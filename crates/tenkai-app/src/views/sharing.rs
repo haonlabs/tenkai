@@ -55,11 +55,10 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
     let mut folder_row = div()
         .flex()
         .flex_row()
-        .flex_wrap()
         .items_start()
         .justify_between()
         .gap_3()
-        .child(folder_toggle);
+        .child(div().flex_1().min_w_0().child(folder_toggle));
     if sharing.folder.is_some() {
         let entity = state.clone();
         folder_row = folder_row.child(
@@ -147,26 +146,34 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
             .border_color(theme.line)
             .flex()
             .flex_row()
-            .flex_wrap()
             .items_center()
             .justify_between()
-            .gap_3()
+            .gap_2()
             .child(
                 div()
                     .flex()
                     .flex_row()
-                    .flex_wrap()
                     .items_center()
+                    .flex_1()
+                    .min_w_0()
                     .gap_1()
                     .text_sm()
                     .text_color(theme.muted)
                     .child("Received files go to")
-                    .child(div().text_color(theme.fg).child(folder_name_text)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme.fg)
+                            .child(folder_name_text),
+                    ),
             )
             .child(
                 div()
                     .flex()
                     .flex_row()
+                    .flex_none()
                     .gap_1()
                     .child(change_received)
                     .child(reset_received),
@@ -184,12 +191,18 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
             .text_xs()
             .text_color(theme.faint)
             .child(kbd(shortcut, &theme))
-            .child("pastes the files that arrived last into the app in front."),
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child("pastes the files that arrived last into the app in front."),
+            ),
     );
 
     section
         .render(&theme)
         .w(px(400.))
+        .flex_none()
         .into_any_element()
         .into_any_element()
 }

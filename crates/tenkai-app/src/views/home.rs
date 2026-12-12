@@ -106,12 +106,16 @@ fn header(
                 .flex()
                 .flex_row()
                 .items_center()
+                .flex_none()
+                .max_w(px(260.))
                 .gap_3()
                 .child(devices::self_mark(&snap.me.fingerprint, 34., theme))
                 .child(
                     div()
                         .flex()
                         .flex_col()
+                        .flex_1()
+                        .min_w_0()
                         .child(
                             div()
                                 .truncate()
@@ -255,12 +259,20 @@ pub fn kvm_strip(snap: &Snapshot, theme: &Theme) -> Option<Div> {
             .p_2()
             .pl_2()
             .pr_4()
+            .max_w_full()
             .rounded_full()
             .bg(theme.raised)
             .border_1()
             .border_color(theme.line)
             .shadow(theme.pop_shadow.clone())
             .child(mark)
-            .child(div().text_size(px(12.5)).text_color(tone).child(text)),
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.5))
+                    .text_color(tone)
+                    .child(text),
+            ),
     )
 }

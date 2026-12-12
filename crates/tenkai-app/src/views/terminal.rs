@@ -646,6 +646,7 @@ impl TerminalView {
                     .min_w_0()
                     .child(
                         div()
+                            .truncate()
                             .text_size(px(24.))
                             .font(fonts::display(FontWeight::BOLD))
                             .text_color(theme.fg)
@@ -700,6 +701,7 @@ impl TerminalView {
                             .min_w_0()
                             .child(
                                 div()
+                                    .truncate()
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.fg)
@@ -748,10 +750,13 @@ impl TerminalView {
         let go_pairing = self.state.clone();
         let go_home = self.state.clone();
         div()
+            .id("terminal-picker")
             .flex()
             .flex_col()
             .gap_4()
             .p_4()
+            .min_h_0()
+            .overflow_y_scroll()
             .rounded_xl()
             .bg(theme.ink)
             .border_1()

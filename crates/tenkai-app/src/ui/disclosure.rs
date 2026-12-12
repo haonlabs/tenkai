@@ -71,6 +71,8 @@ impl Disclosure {
             )
             .child(
                 gpui::div()
+                    .min_w_0()
+                    .truncate()
                     .font_family(fonts::BODY)
                     .text_size(px(12.5))
                     .text_color(theme.muted)

@@ -93,6 +93,7 @@ impl Toggle {
                 gpui::div()
                     .flex()
                     .flex_col()
+                    .min_w_0()
                     .child(
                         gpui::div()
                             .text_size(px(14.))

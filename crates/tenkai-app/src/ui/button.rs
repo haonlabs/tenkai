@@ -128,6 +128,7 @@ impl Button {
             .role(Role::Button)
             .aria_label(label.clone())
             .flex()
+            .flex_none()
             .items_center()
             .justify_center()
             .h(px(if self.small { 26. } else { 34. }))

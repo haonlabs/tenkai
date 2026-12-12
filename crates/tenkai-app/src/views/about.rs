@@ -274,6 +274,7 @@ fn update_card(theme: &tenkai_app::theme::Theme, ui: &Ui, state: &Entity<AppStat
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .text_size(px(14.))
                     .text_color(theme.fg)
                     .child(format!("Tenkai {} is available.", update.version)),
@@ -299,6 +300,7 @@ fn update_card(theme: &tenkai_app::theme::Theme, ui: &Ui, state: &Entity<AppStat
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .text_size(px(14.))
                     .text_color(theme.danger)
                     .child(format!("Couldn't check for updates. {error}")),
@@ -322,6 +324,7 @@ fn update_card(theme: &tenkai_app::theme::Theme, ui: &Ui, state: &Entity<AppStat
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .text_size(px(14.))
                         .text_color(theme.accent_text)
                         .child(format!("{} is available.", latest.name)),
@@ -394,6 +397,7 @@ fn up_to_date(theme: &tenkai_app::theme::Theme, state: &Entity<AppState>) -> Div
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 .text_size(px(14.))
                 .text_color(theme.muted)
                 .child("You have the latest version."),
@@ -500,6 +504,8 @@ fn fix_card(
                     .child(allow.render(theme))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_size(px(12.))
                             .text_color(status_color)
                             .child(status.to_string()),
@@ -556,11 +562,18 @@ fn lock_screen_card(
                     .items_center()
                     .gap_3()
                     .child(toggle.render(theme))
-                    .child(div().text_size(px(12.)).text_color(if on { theme.fg } else { theme.danger }).child(match error {
-                        Some(e) => e,
-                        None if on => "On".into(),
-                        None => "Off".into(),
-                    })),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(12.))
+                            .text_color(if on { theme.fg } else { theme.danger })
+                            .child(match error {
+                                Some(e) => e,
+                                None if on => "On".into(),
+                                None => "Off".into(),
+                            }),
+                    ),
             ),
     )
 }
@@ -612,7 +625,7 @@ fn diagnostics_card(theme: &tenkai_app::theme::Theme, ui: &Ui, state: &Entity<Ap
                 .items_center()
                 .gap_3()
                 .child(copy.render(theme))
-                .child(div().text_size(px(12.)).text_color(color).child(status)),
+                .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(color).child(status)),
         )
 }
 
@@ -656,6 +669,9 @@ fn notes_card(theme: &tenkai_app::theme::Theme, ui: &Ui) -> Option<Div> {
                         .gap_3()
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
                                 .font_family(DISPLAY)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_size(px(17.))
@@ -664,6 +680,7 @@ fn notes_card(theme: &tenkai_app::theme::Theme, ui: &Ui) -> Option<Div> {
                         )
                         .child(
                             div()
+                                .flex_none()
                                 .text_size(px(12.))
                                 .text_color(theme.faint)
                                 .child(release_date(&release.date)),
@@ -743,7 +760,7 @@ fn licences(
                 .py(px(2.))
                 .text_size(px(14.))
                 .text_color(theme.fg)
-                .child(name.clone())
+                .child(div().flex_1().min_w_0().truncate().child(name.clone()))
                 .child(
                     div()
                         .text_size(px(12.))
@@ -839,7 +856,7 @@ fn licences(
                                 }),
                         )
                         .when_some(ui.licence_error.clone(), |el, error| {
-                            el.child(div().text_size(px(12.)).text_color(theme.danger).child(error))
+                            el.child(div().w_full().text_size(px(12.)).text_color(theme.danger).child(error))
                         }),
                 ),
         )

@@ -75,8 +75,7 @@ pub fn render(
             }
         } else {
             div()
-                .max_h(px(44.))
-                .overflow_hidden()
+                .line_clamp(2)
                 .text_size(px(13.))
                 .line_height(px(19.))
                 .text_color(theme.fg)
@@ -169,6 +168,7 @@ pub fn render(
     }
 
     card.w(px(288.))
+        .flex_none()
         .p(px(20.))
         .rounded(theme.card_radius())
         .bg(theme.raised)

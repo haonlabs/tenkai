@@ -737,6 +737,7 @@ impl Render for TextInput {
             .h(px(34.))
             .px(px(12.))
             .rounded_full()
+            .overflow_hidden()
             .border_1()
             .border_color(outline)
             .bg(theme.wash(0.06))
