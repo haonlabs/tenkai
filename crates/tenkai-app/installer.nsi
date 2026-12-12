@@ -1,9 +1,11 @@
 ; Vendored from cargo-packager 0.11.8's src/package/nsis/installer.nsi (MIT OR Apache-2.0,
 ; https://github.com/crabnebula-dev/cargo-packager), the template this repo pins in CI.
-; One change, in CheckIfAppIsRunning: cargo-packager 0.11.8 downloads nsis-tauri-utils
-; 0.2.1, whose KillProcess reports failure when the app exits between its two process
-; scans (tauri#12309: the updater starts the setup and quits at once, so the setup
-; races the app's exit). The stock template then aborts with "Failed to kill Tenkai".
+; This copy changes process-kill handling, retries the main executable overwrite,
+; and stops uninstall if the executable remains. cargo-packager 0.11.8 downloads
+; nsis-tauri-utils 0.2.1, whose KillProcess reports failure when the app exits
+; between its two process scans (tauri#12309): the updater starts the setup and quits
+; at once, so the installer races the app's exit. The stock template then aborts with
+; "Failed to kill Tenkai".
 ; It also aborts when the optional lock-screen service's SYSTEM tenkai.exe cannot be
 ; killed. This copy ignores a failed kill and instead retries writing the app's own
 ; exe, aborting only if it stays locked. Keep it in sync with cargo-packager when the

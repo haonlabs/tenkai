@@ -3,7 +3,7 @@
 What changed in each released version of Tenkai, newest first. The release workflow reads the version
 headings, so keep their format.
 
-## 0.10.2 — Windows updates with the lock-screen service on
+## 0.10.2 — Windows in-app updates finish
 
 - **Windows: updates no longer stop at "Failed to kill Tenkai".** The installer's
   process check raced the app's own exit: the updater starts the setup and quits at once,
