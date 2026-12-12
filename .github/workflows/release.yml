@@ -165,12 +165,19 @@ jobs:
           grep -q '^untrusted comment:.*minisign public key' updater.pub \
             || { echo "Decoded PUBLIC_KEY is not a minisign key"; exit 1; }
           cargo install rsign2 --version 0.6.7 --locked
+          # Tauri/cargo-packager .sig files are base64 of a minisign signature, while rsign
+          # only reads the plain text. Decode into a scratch dir so the decoded files never
+          # land in artifacts/ and can never be picked up as release assets.
+          tmp=$(mktemp -d)
           count=0
           while IFS= read -r sig; do
             file="${sig%.sig}"
             [[ -s "$file" ]] || { echo "No updater artifact for $sig"; exit 1; }
             echo "Verifying $file"
-            rsign verify "$file" -p updater.pub -x "$sig"
+            base64 --decode < "$sig" > "$tmp/$(basename "$file").minisig"
+            grep -q '^untrusted comment:.*signature' "$tmp/$(basename "$file").minisig" \
+              || { echo "Decoded $sig is not a minisign signature"; exit 1; }
+            rsign verify "$file" -p updater.pub -x "$tmp/$(basename "$file").minisig"
             count=$((count + 1))
           done < <(find artifacts -name '*.sig' | sort)
           [[ "$count" -eq 2 ]] || { echo "Expected 2 updater signatures, found $count"; exit 1; }
