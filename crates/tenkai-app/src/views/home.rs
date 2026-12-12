@@ -8,13 +8,13 @@ use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, Context, Div, Entity, FontWeight, Window, div, px};
 
 use super::devices::{self, Snapshot, palette};
-use super::{Shell, add_host, clip_history, pointer, portal, sharing};
+use super::{Shell, clip_history, pointer, portal, sharing};
 use tenkai_app::fonts;
 use tenkai_app::theme::Theme;
 
 use crate::state::{AppState, Sheet, Tab};
 
-pub fn render(state: &Entity<AppState>, cx: &mut Context<Shell>) -> AnyElement {
+pub fn render(state: &Entity<AppState>, window: &Window, cx: &mut Context<Shell>) -> AnyElement {
     let theme = palette(cx);
     let snap = Snapshot::read(state, cx);
     let core = state.read(cx).core.clone();
@@ -26,9 +26,8 @@ pub fn render(state: &Entity<AppState>, cx: &mut Context<Shell>) -> AnyElement {
             .flex_col()
             .gap_4()
             .child(devices::devices_section(
-                &snap, state, &core, &theme, true,
+                &snap, state, &core, &theme, window, cx,
             ))
-            .child(add_host::disclosure(state, cx, &theme))
             .into_any_element(),
         Tab::Feel => div()
             .flex()

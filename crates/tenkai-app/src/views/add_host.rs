@@ -1,7 +1,7 @@
 //! Add by IP: reach a device when discovery multicast is blocked (guest Wi-Fi, client isolation).
 //!
-//! The same row appears as a disclosure under Home's device list and as its own page; both use the
-//! one field entity in this file, so a half-typed address survives switching between them.
+//! The disclosure sits under the Devices tab's tiles. With no device at all the form is already
+//! open under the empty card; with tiles present "Not showing up?" toggles it.
 
 use std::{
     cell::RefCell,
@@ -13,10 +13,9 @@ use gpui::{App, ClickEvent, Context, Div, Entity, Window, div, px};
 use tenkai_core::Core;
 
 use super::Shell;
-use super::devices::{Snapshot, heading, palette, section};
-use tenkai_app::fonts;
+use super::devices::Snapshot;
 use tenkai_app::theme::Theme;
-use tenkai_app::ui::{Button, Disclosure, TextInput};
+use tenkai_app::ui::{Button, TextInput};
 
 use crate::state::AppState;
 
@@ -31,61 +30,65 @@ thread_local! {
     static ADD: RefCell<AddState> = RefCell::new(AddState::default());
 }
 
-pub fn render(state: &Entity<AppState>, cx: &mut Context<Shell>) -> gpui::AnyElement {
-    let theme = palette(cx);
-    let snap = Snapshot::read(state, cx);
-    let input = input(state, cx);
-    let value = input.read(cx).value().to_string();
-    div()
-        .flex()
-        .flex_col()
-        .gap_5()
-        .child(heading(
-            "Add by IP",
-            "Tenkai by address, for networks that drop discovery multicast.",
-            &theme,
-        ))
-        .child(
-            section(
-                "Reach a device by address",
-                "Works when discovery is blocked, such as on guest Wi-Fi or a network that isolates clients.",
-                &theme,
-            )
-            .child(form(state, &input, &value, &snap, &theme))
-            .render(&theme),
-        )
-        .into_any_element()
+fn mono() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Menlo"
+    } else {
+        "Consolas"
+    }
 }
 
-/// Home's "Not showing up?" disclosure.
+/// The Devices tab's "Not showing up?" disclosure.
 pub fn disclosure(
     state: &Entity<AppState>,
     cx: &mut Context<Shell>,
     theme: &Theme,
 ) -> gpui::AnyElement {
     let snap = Snapshot::read(state, cx);
-    let open = ADD.with(|add| add.borrow().open);
-    let input = input(state, cx);
-    let value = input.read(cx).value().to_string();
+    let empty = snap.peers.is_empty() && snap.offline.is_empty();
+    let open = empty || ADD.with(|add| add.borrow().open);
     let toggle_state = state.clone();
 
-    Disclosure::new("add-host", "Not showing up?", open)
-        .on_toggle(move |open, _window, cx| {
-            ADD.with(|add| add.borrow_mut().open = open);
-            toggle_state.update(cx, |_, cx| cx.notify());
-        })
-        .child(
-            div()
-                .text_size(px(11.5))
-                .line_height(px(18.))
-                .text_color(theme.faint)
-                .child(
-                    "Reach a device by its address when discovery is blocked, such as on guest Wi-Fi or a network that isolates clients.",
-                ),
-        )
-        .child(form(state, &input, &value, &snap, theme))
-        .render(theme)
-        .into_any_element()
+    let header: gpui::AnyElement = if empty {
+        // Nothing to toggle: the form is the empty state's next step.
+        div()
+            .text_size(px(14.))
+            .text_color(theme.muted)
+            .child("Not showing up?")
+            .into_any_element()
+    } else {
+        let hover = theme.fg;
+        div()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .child(
+                div()
+                    .id("add-host-toggle")
+                    .text_size(px(14.))
+                    .text_color(theme.muted)
+                    .cursor_pointer()
+                    .hover(move |style| style.text_color(hover))
+                    .child("Not showing up?")
+                    .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        let next = !ADD.with(|add| add.borrow().open);
+                        ADD.with(|add| add.borrow_mut().open = next);
+                        toggle_state.update(cx, |_, cx| cx.notify());
+                    }),
+            )
+            .into_any_element()
+    };
+
+    let mut root = div().flex().flex_col().gap_3().w_full().child(header);
+    if empty {
+        root = root.mt_4();
+    }
+    if open {
+        let input = input(state, cx);
+        let value = input.read(cx).value().to_string();
+        root = root.child(form(state, &input, &value, &snap, theme));
+    }
+    root.into_any_element()
 }
 
 /// The field entity is created on first paint; clearing it (after a successful add) drops it so the
@@ -128,14 +131,24 @@ fn form(
         })
         .render(theme);
 
-    let mut root = div().flex().flex_col().gap_2();
+    let mut root = div().flex().flex_col().gap_3().max_w(px(520.));
+    root = root.child(
+        div()
+            .max_w(px(430.))
+            .text_size(px(12.))
+            .line_height(px(18.))
+            .text_color(theme.faint)
+            .child(
+                "Reach a device by its address when discovery is blocked, such as on guest Wi-Fi or a network that isolates clients.",
+            ),
+    );
     root = root.child(
         div()
             .flex()
             .flex_row()
             .items_center()
             .gap_2()
-            .child(div().w(px(172.)).child(input.clone()))
+            .child(div().w(px(176.)).child(input.clone()))
             .child(add),
     );
     if !snap.ips.is_empty() {
@@ -145,12 +158,12 @@ fn form(
                 .flex_row()
                 .items_center()
                 .gap_1()
-                .text_size(px(11.5))
+                .text_size(px(12.))
                 .text_color(theme.faint)
                 .child("This device's address: ")
                 .child(
                     div()
-                        .font_family(fonts::BODY)
+                        .font_family(mono())
                         .text_color(theme.fg)
                         .child(ips_text(&snap.ips)),
                 ),
@@ -159,7 +172,7 @@ fn form(
     if let Some(error) = error {
         root = root.child(
             div()
-                .text_size(px(11.5))
+                .text_size(px(12.))
                 .text_color(theme.danger)
                 .child(error),
         );

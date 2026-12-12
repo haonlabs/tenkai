@@ -185,7 +185,7 @@ impl Render for Shell {
                             .mx_auto()
                             .pt(px(24.))
                             .pb(px(32.))
-                            .child(home::render(&self.state, cx)),
+                            .child(home::render(&self.state, window, cx)),
                     ),
             );
 

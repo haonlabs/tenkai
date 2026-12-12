@@ -1,9 +1,10 @@
 //! Devices: every Tenkai this computer can hear, its state, and the actions on it.
 //!
-//! Home and the Devices page render the same list (`devices_section`). A right-click opens an
-//! in-window menu at the pointer; the selected device gets a panel with the long actions, so the
-//! same things are reachable without a mouse button two. Every action goes through `Core`; the
-//! list itself only reads [`Snapshot`], a copy of the state taken once per render.
+//! The Devices tab is one column: the hint line, the tiles (or the empty card), the add-by-IP
+//! disclosure, then the selected device's panel. A right-click opens an in-window menu at the
+//! pointer; the panel holds the long actions, so the same things are reachable without a mouse
+//! button two. Every action goes through `Core`; the list itself only reads [`Snapshot`], a copy of
+//! the state taken once per render.
 
 use std::{
     cell::RefCell,
@@ -22,16 +23,16 @@ use tenkai_core::{
     Core,
     kvm::PairAnswer,
     network::discovery::{DeviceInfo, Peer},
-    platform::Portal,
+    platform::{Edge, Portal},
     settings::PairedDevice,
 };
 
-use super::Shell;
+use super::{Shell, add_host, calibrate, checks, remote};
 use tenkai_app::fonts;
 use tenkai_app::theme::{self, Mode, Theme};
 use tenkai_app::ui::{Button, ButtonVariant};
 
-use crate::state::{AppState, Kvm, Tab};
+use crate::state::{AppState, Kvm, Sheet};
 
 /// What a device can do right now. `Setup` only matters once paired; `Update` wins over everything,
 /// because a device on another wire version cannot pair or cross.
@@ -468,33 +469,23 @@ fn who(state: &Entity<AppState>, cx: &App) -> Arc<Core> {
     state.read(cx).core.clone()
 }
 
-pub fn render(state: &Entity<AppState>, cx: &mut Context<Shell>) -> AnyElement {
-    let theme = palette(cx);
-    let snap = Snapshot::read(state, cx);
-    let core = who(state, cx);
-    div()
-        .flex()
-        .flex_col()
-        .gap_5()
-        .child(heading("Devices", "Every Tenkai nearby, its state, and the actions on it. Right-click a device for its menu.", &theme))
-        .child(section("Devices", "Pair a computer, then place it around your screens.", &theme).child(devices_section(&snap, state, &core, &theme, true)).render(&theme))
-        .into_any_element()
-}
-
-/// The list itself, without a card around it: Home and the Devices page both host this.
+/// The Devices tab body: hint line, tiles (or the empty card), the add-by-IP disclosure and the
+/// selected device's panel.
 pub fn devices_section(
     snap: &Snapshot,
     state: &Entity<AppState>,
     core: &Arc<Core>,
     theme: &Theme,
-    with_intro: bool,
+    window: &Window,
+    cx: &mut Context<Shell>,
 ) -> Div {
     let mut root = div().flex().flex_col().gap_4();
-    if with_intro {
+    if show_hint(snap) {
         root = root.child(
             div()
-                .text_size(px(14.))
-                .line_height(px(21.))
+                .max_w(px(460.))
+                .text_size(px(15.))
+                .line_height(px(22.))
                 .text_color(theme.muted)
                 .child(intro_text(snap)),
         );
@@ -503,17 +494,20 @@ pub fn devices_section(
     if snap.peers.is_empty() && snap.offline.is_empty() {
         root = root.child(empty_state(snap, theme));
     } else {
-        let mut grid = div().flex().flex_row().flex_wrap().gap_x_4().gap_y_5();
+        let mut grid = div().flex().flex_row().flex_wrap().gap_4();
         for peer in &snap.peers {
             grid = grid.child(peer_tile(snap, peer, state, core, theme));
         }
         for paired in &snap.offline {
-            grid = grid.child(offline_tile(snap, paired, state, core, theme));
+            grid = grid.child(offline_tile(snap, paired, state, theme));
         }
         root = root.child(grid);
     }
 
-    if let Some(panel) = selected_panel(snap, state, core, theme) {
+    // The disclosure sits between the tiles and the panel, right-aligned when there are tiles.
+    root = root.child(add_host::disclosure(state, cx, theme));
+
+    if let Some(panel) = selected_panel(snap, state, core, theme, window, cx) {
         root = root.child(panel);
     }
     if let Some(menu) = context_menu(snap, state, core, theme) {
@@ -522,10 +516,23 @@ pub fn devices_section(
     root
 }
 
+/// The hint is for something happening (a pair request out, a device that cannot be reached) or
+/// for picking among several devices. With a device selected and nothing happening it is noise.
+fn show_hint(snap: &Snapshot) -> bool {
+    if snap.has_waiting().is_some() || snap.has_unreachable().is_some() {
+        return true;
+    }
+    let has_devices = !(snap.peers.is_empty() && snap.offline.is_empty());
+    has_devices && selected().is_none()
+}
+
 fn intro_text(snap: &Snapshot) -> String {
     if let Some(fingerprint) = snap.has_waiting() {
         return match snap.pair_codes.get(&fingerprint) {
-            Some(code) => format!("Check that the other device shows {code}, then accept there."),
+            Some(code) => format!(
+                "Check that the other device shows {}, then accept there.",
+                spaced_code(code)
+            ),
             None => "Asking the other device…".into(),
         };
     }
@@ -535,17 +542,16 @@ fn intro_text(snap: &Snapshot) -> String {
             peer.info.alias
         );
     }
-    if let Some(fingerprint) = selected()
-        && snap.is_paired(&fingerprint)
-        && let Some(peer) = snap.peer(&fingerprint)
-        && device_state(Some(peer), true, &snap.me) == DeviceState::Ready
-    {
-        return format!(
-            "Move the pointer past this screen's edge to use {}. Move it back out the far side to return, or the other device can reach this one the same way.",
-            peer.info.alias
-        );
-    }
     "Every computer running Tenkai shows up here. Pick one to pair, then place it where it sits on your desk.".into()
+}
+
+/// `482913` reads as `482 913` on both screens.
+fn spaced_code(code: &str) -> String {
+    if code.len() > 3 && code.is_ascii() {
+        format!("{} {}", &code[..3], &code[3..])
+    } else {
+        code.to_string()
+    }
 }
 
 fn empty_state(snap: &Snapshot, theme: &Theme) -> Div {
@@ -554,11 +560,12 @@ fn empty_state(snap: &Snapshot, theme: &Theme) -> Div {
         .flex_row()
         .items_center()
         .gap_5()
-        .p_5()
+        .p_6()
         .rounded(theme.card_radius())
-        .bg(theme.wash(0.04))
+        .bg(theme.raised)
         .border_1()
         .border_color(theme.line)
+        .shadow(theme.card_shadow.clone())
         .child(mark(
             &snap.me.fingerprint,
             Mood::Searching,
@@ -575,16 +582,13 @@ fn empty_state(snap: &Snapshot, theme: &Theme) -> Div {
                     div()
                         .font_family(fonts::DISPLAY)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(16.))
+                        .text_size(px(17.))
                         .text_color(theme.fg)
                         .child("Looking for other computers…"),
                 )
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(theme.muted)
-                        .child("Open Tenkai on the other computer."),
-                ),
+                .child(div().text_size(px(14.)).text_color(theme.muted).child(
+                    "Open Tenkai on the other computer. Every computer running it shows up here.",
+                )),
         )
 }
 
@@ -600,7 +604,8 @@ fn peer_tile(
     let waiting = matches!(pair_phase(&fingerprint), Some(PairPhase::Waiting));
     let outdated = device_state(Some(peer), paired, &snap.me) == DeviceState::Update;
     let disabled = waiting || outdated;
-    let active = selected().as_deref() == Some(fingerprint.as_str()) && paired;
+    let selected = selected().as_deref() == Some(fingerprint.as_str());
+    let active = selected || waiting;
     let status = status_of(snap, Some(peer), &fingerprint);
     let mood = mood_of(snap, Some(peer), &fingerprint);
 
@@ -610,7 +615,7 @@ fn peer_tile(
     let menu_state = state.clone();
     let menu_fp = fingerprint.clone();
 
-    let ring = if active {
+    let ring = if selected {
         theme.accent
     } else {
         theme.line.alpha(0.)
@@ -621,12 +626,11 @@ fn peer_tile(
         .flex()
         .flex_col()
         .items_center()
-        .w(px(128.))
-        .px_2()
-        .pt_3()
-        .pb_2()
+        .w(px(120.))
+        .py(px(12.))
         .rounded(theme.node_radius())
-        .when(!disabled, |d| {
+        .when(active, |d| d.bg(theme.raised))
+        .when(!disabled && !active, |d| {
             d.cursor_pointer().hover(|hover| hover.bg(theme.wash(0.05)))
         })
         .when(disabled, |d| d.opacity(0.85))
@@ -644,7 +648,7 @@ fn peer_tile(
                 .w_full()
                 .text_align(gpui::TextAlign::Center)
                 .truncate()
-                .text_size(px(13.))
+                .text_size(px(14.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.fg)
                 .child(peer.info.alias.clone()),
@@ -680,36 +684,43 @@ fn offline_tile(
     snap: &Snapshot,
     paired: &PairedDevice,
     state: &Entity<AppState>,
-    core: &Arc<Core>,
     theme: &Theme,
 ) -> AnyElement {
     let fingerprint = paired.fingerprint.clone();
     let status = status_of(snap, None, &fingerprint);
-    let wakeable = snap.wakeable(&fingerprint);
-    let wake_state = state.clone();
-    let wake_core = core.clone();
-    let wake_fp = fingerprint.clone();
-    let forget_state = state.clone();
-    let forget_core = core.clone();
-    let forget_fp = fingerprint.clone();
+    let selected = selected().as_deref() == Some(fingerprint.as_str());
+    let click_state = state.clone();
+    let click_fp = fingerprint.clone();
     let menu_state = state.clone();
     let menu_fp = fingerprint.clone();
 
-    let mut tile = div()
+    let tile = div()
         .id(ElementId::Name(format!("offline-{fingerprint}").into()))
         .flex()
         .flex_col()
         .items_center()
-        .w(px(128.))
-        .px_2()
-        .pt_3()
-        .pb_2()
+        .w(px(120.))
+        .py(px(12.))
         .rounded(theme.node_radius())
+        .when(selected, |d| d.bg(theme.raised))
+        .when(!selected, |d| {
+            d.cursor_pointer().hover(|hover| hover.bg(theme.wash(0.05)))
+        })
         .child(
             div()
                 .p_1()
-                .opacity(0.72)
-                .child(mark(&fingerprint, Mood::Sad, false, 68., theme)),
+                .rounded(px(14.))
+                .border_2()
+                .border_color(if selected {
+                    theme.accent
+                } else {
+                    theme.line.alpha(0.)
+                })
+                .child(
+                    div()
+                        .opacity(0.72)
+                        .child(mark(&fingerprint, Mood::Sad, false, 68., theme)),
+                ),
         )
         .child(
             div()
@@ -717,54 +728,15 @@ fn offline_tile(
                 .w_full()
                 .text_align(gpui::TextAlign::Center)
                 .truncate()
-                .text_size(px(13.))
+                .text_size(px(14.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.fg)
                 .child(paired.alias.clone()),
         )
-        .child(status_chip(&status, theme));
-
-    if wakeable {
-        tile = tile.child(
-            div()
-                .id(ElementId::Name(format!("wake-{fingerprint}").into()))
-                .mt_1()
-                .text_size(px(11.))
-                .text_color(theme.accent_text)
-                .cursor_pointer()
-                .hover(|hover| hover.underline())
-                .child("Wake up")
-                .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                    perform(
-                        Action::Wake,
-                        wake_fp.clone(),
-                        wake_state.clone(),
-                        wake_core.clone(),
-                        cx,
-                    );
-                }),
-        );
-    }
-    tile = tile
-        .child(
-            div()
-                .id(ElementId::Name(format!("forget-{fingerprint}").into()))
-                .mt_1()
-                .text_size(px(11.))
-                .text_color(theme.faint)
-                .cursor_pointer()
-                .hover(|hover| hover.text_color(theme.danger))
-                .child("Forget")
-                .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                    perform(
-                        Action::Unpair,
-                        forget_fp.clone(),
-                        forget_state.clone(),
-                        forget_core.clone(),
-                        cx,
-                    );
-                }),
-        )
+        .child(status_chip(&status, theme))
+        .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            select(&click_state, Some(click_fp.clone()), cx);
+        })
         .on_mouse_down(
             MouseButton::Right,
             move |event: &MouseDownEvent, _: &mut Window, cx: &mut App| {
@@ -780,6 +752,8 @@ fn selected_panel(
     state: &Entity<AppState>,
     core: &Arc<Core>,
     theme: &Theme,
+    window: &Window,
+    cx: &mut Context<Shell>,
 ) -> Option<AnyElement> {
     let fingerprint = selected()?;
     let peer = snap.peer(&fingerprint).cloned();
@@ -801,14 +775,13 @@ fn selected_panel(
     let state_now = device_state(peer.as_ref(), paired, &snap.me);
     let can_control = paired && placed && state_now == DeviceState::Ready;
     let status = status_of(snap, peer.as_ref(), &fingerprint);
-    let in_flow = state_now == DeviceState::Ready && paired;
     let mood = if peer.is_none() {
         Mood::Sad
     } else {
         mood_of(snap, peer.as_ref(), &fingerprint)
     };
 
-    let mut actions = div().flex().flex_row().flex_wrap().items_center().gap_2();
+    let mut actions = div().flex().flex_row().items_center().gap_2();
     if paired {
         let control_state = state.clone();
         let control_core = core.clone();
@@ -816,19 +789,13 @@ fn selected_panel(
         let send_state = state.clone();
         let send_core = core.clone();
         let send_fp = fingerprint.clone();
-        let off_state = state.clone();
-        let off_core = core.clone();
-        let off_fp = fingerprint.clone();
-        let wake_state = state.clone();
-        let wake_core = core.clone();
-        let wake_fp = fingerprint.clone();
-        let unpair_state = state.clone();
-        let unpair_core = core.clone();
-        let unpair_fp = fingerprint.clone();
+        let terminal_state = state.clone();
+        let terminal_fp = fingerprint.clone();
+        let more_state = state.clone();
+        let more_fp = fingerprint.clone();
 
         actions = actions.child(
             Button::new("device-control", "Control")
-                .variant(ButtonVariant::Accent)
                 .disabled(!can_control)
                 .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                     perform(
@@ -855,56 +822,35 @@ fn selected_panel(
                 })
                 .render(theme),
         );
-        if placed {
-            actions = actions.child(
-                Button::new("device-off", "Take off screens")
-                    .quiet()
-                    .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                        perform(
-                            Action::TakeOff,
-                            off_fp.clone(),
-                            off_state.clone(),
-                            off_core.clone(),
-                            cx,
-                        );
-                    })
-                    .render(theme),
-            );
-        }
-        if state_now == DeviceState::Offline && snap.wakeable(&fingerprint) {
-            actions = actions.child(
-                Button::new("device-wake", "Wake up")
-                    .quiet()
-                    .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                        perform(
-                            Action::Wake,
-                            wake_fp.clone(),
-                            wake_state.clone(),
-                            wake_core.clone(),
-                            cx,
-                        );
-                    })
-                    .render(theme),
-            );
-        }
+        actions = actions.child(
+            Button::new("device-terminal", "Terminal")
+                .quiet()
+                .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    terminal_state.update(cx, |state, cx| {
+                        state.remote.select(&terminal_fp);
+                        state.open(Sheet::Terminal);
+                        cx.notify();
+                    });
+                })
+                .render(theme),
+        );
         actions = actions.child(
             div()
-                .id("device-unpair")
+                .id("device-more")
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(34.))
+                .rounded_full()
+                .border_1()
+                .border_color(theme.line)
+                .text_size(px(13.))
+                .text_color(theme.fg)
                 .cursor_pointer()
-                .px_2()
-                .py_1()
-                .text_size(px(12.))
-                .text_color(theme.faint)
-                .hover(|hover| hover.text_color(theme.danger))
-                .child("Unpair")
-                .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                    perform(
-                        Action::Unpair,
-                        unpair_fp.clone(),
-                        unpair_state.clone(),
-                        unpair_core.clone(),
-                        cx,
-                    );
+                .hover(move |style| style.bg(theme.wash(0.06)))
+                .child("⋯")
+                .on_click(move |event: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    open_menu(&more_state, more_fp.clone(), event.position(), cx);
                 }),
         );
     } else if peer.is_some() {
@@ -930,15 +876,21 @@ fn selected_panel(
         );
     }
 
+    let status_dot = match status.tone {
+        Tone::Accent => theme.accent,
+        Tone::Danger => theme.danger,
+        Tone::Muted => theme.muted,
+    };
+
     let mut panel = div()
         .flex()
         .flex_col()
-        .gap_3()
-        .p_4()
+        .p_5()
         .rounded(theme.card_radius())
-        .bg(theme.wash(0.04))
+        .bg(theme.raised)
         .border_1()
         .border_color(theme.line)
+        .shadow(theme.card_shadow.clone())
         .child(
             div()
                 .flex()
@@ -950,7 +902,7 @@ fn selected_panel(
                     div()
                         .flex()
                         .flex_col()
-                        .gap_0p5()
+                        .gap_1()
                         .flex_1()
                         .min_w_0()
                         .child(
@@ -958,7 +910,7 @@ fn selected_panel(
                                 .truncate()
                                 .font_family(fonts::DISPLAY)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(16.))
+                                .text_size(px(17.))
                                 .text_color(theme.fg)
                                 .child(name.clone()),
                         )
@@ -967,22 +919,72 @@ fn selected_panel(
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap_2()
+                                .gap_1p5()
                                 .when(!os.is_empty(), |d| {
                                     d.child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(px(12.))
                                             .text_color(theme.muted)
                                             .child(os_label(&os)),
                                     )
+                                    .child(
+                                        div().text_size(px(12.)).text_color(theme.faint).child("·"),
+                                    )
                                 })
-                                .child(status_chip(&status, theme)),
+                                .child(div().size(px(5.)).rounded_full().bg(status_dot))
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(theme.muted)
+                                        .child(status.label.clone()),
+                                ),
                         ),
                 )
                 .child(actions),
         );
 
     if paired {
+        panel = panel.child(div().mt_3().h(px(1.)).bg(theme.line)).child(
+            div()
+                .flex()
+                .flex_row()
+                .items_stretch()
+                .py_6()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .flex_1()
+                        .min_w_0()
+                        .pr_6()
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(theme.faint)
+                                .child("Where it sits"),
+                        )
+                        .child(calibrate::placement(state, &fingerprint, window, cx)),
+                )
+                .child(div().w(px(1.)).bg(theme.line))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .flex_1()
+                        .min_w_0()
+                        .pl_6()
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(theme.faint)
+                                .child(format!("From {name}")),
+                        )
+                        .child(remote::controls(state, &fingerprint, cx)),
+                ),
+        );
+
         if let Some(reason) = state_reason(state_now, &name, &os) {
             let wake_state = state.clone();
             let wake_core = core.clone();
@@ -994,6 +996,7 @@ fn selected_panel(
                     .flex_row()
                     .items_center()
                     .gap_3()
+                    .mb_4()
                     .p_3()
                     .rounded(px(12.))
                     .bg(theme.wash(0.03))
@@ -1024,31 +1027,44 @@ fn selected_panel(
                     }),
             );
         }
-        let mut foot = div().flex().flex_row().items_center().gap_3();
-        let checks_state = state.clone();
-        foot = foot.child(
-            Button::new("device-checks", "Check connection")
-                .quiet()
-                .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                    checks_state.update(cx, |state, cx| {
-                        state.show(Tab::Devices);
-                        cx.notify();
-                    });
-                })
-                .render(theme),
+
+        panel = panel.child(div().h(px(1.)).bg(theme.line)).child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_4()
+                .pt_5()
+                .child(checks::connection(state, &fingerprint, cx))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.faint)
+                        .child(edge_hint(snap, &fingerprint, &name)),
+                ),
         );
-        if in_flow {
-            foot = foot.child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(theme.faint)
-                    .child("Move the pointer past the screen edge, or press Control above."),
-            );
-        }
-        panel = panel.child(foot);
     }
 
     Some(panel.into_any_element())
+}
+
+/// The footer hint: which edge the pointer crosses, and the key that brings it back.
+fn edge_hint(snap: &Snapshot, fingerprint: &str, name: &str) -> String {
+    let edge = snap
+        .portals
+        .get(fingerprint)
+        .map_or("right", |portal| match portal.edge {
+            Edge::Left => "left",
+            Edge::Right => "right",
+            Edge::Top => "top",
+            Edge::Bottom => "bottom",
+        });
+    let release = if cfg!(target_os = "macos") {
+        "⌃⌥Esc"
+    } else {
+        "Ctrl Alt Esc"
+    };
+    format!("Move the pointer past the {edge} edge to use {name}. {release} brings it back.")
 }
 
 fn context_menu(
@@ -1256,7 +1272,7 @@ fn status_chip(status: &Status, theme: &Theme) -> Div {
         .flex_row()
         .items_center()
         .gap_1()
-        .text_size(px(11.5))
+        .text_size(px(12.))
         .text_color(text)
         .child(div().size(px(6.)).rounded_full().bg(dot).flex_none())
         .child(status.label.clone())
@@ -1367,36 +1383,6 @@ pub fn mark(seed: &str, mood: Mood, is_self: bool, size: f32, theme: &Theme) -> 
 
 pub fn self_mark(seed: &str, size: f32, theme: &Theme) -> Div {
     mark(seed, Mood::Idle, true, size, theme)
-}
-
-/// Page heading used by Home, Devices and Add by IP, so all three share one typographic scale.
-pub fn heading(title: &str, note: &str, theme: &Theme) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .font_family(fonts::DISPLAY)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(22.))
-                        .text_color(theme.fg)
-                        .child(title.to_string()),
-                ),
-        )
-        .child(
-            div()
-                .text_size(px(13.))
-                .line_height(px(19.))
-                .text_color(theme.muted)
-                .child(note.to_string()),
-        )
 }
 
 /// A themed card with a labelled rule, matching Home's Areas in the React app.
