@@ -8,8 +8,14 @@
 //! The tracker and the KVM receiver both ask [`input_allowed`] before portals or input; there is
 //! no other way into a session.
 
-use crate::{event::Event, kvm, Core};
-use std::sync::atomic::{AtomicU8, Ordering};
+use crate::{event::Event, kvm, platform, Core};
+use std::{
+    sync::{
+        atomic::{AtomicU8, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
 
 /// Why Tenkai is paused. `Manual` is the user; `Auto` is the full-screen-game watcher (part 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +102,77 @@ impl Core {
     pub fn paused(&self) -> bool {
         paused()
     }
+
+    /// Watch for a full-screen game while `auto_pause_for_games` is on: pause Tenkai (`Auto`) about
+    /// two seconds after one takes the screen, and resume when it is gone. A manual pause is never
+    /// cleared; turning the setting off lifts an Auto pause on the next sample.
+    pub fn start_auto_pause(self: &Arc<Self>) {
+        let core = self.clone();
+        self.spawn(async move {
+            let mut watch = GameWatch::default();
+            let mut tick = tokio::time::interval(GAME_POLL);
+            loop {
+                tick.tick().await;
+                let enabled = core.state.lock().unwrap().settings.auto_pause_for_games;
+                let game = enabled && platform::fullscreen_game_active();
+                if let Some(on) = watch.poll(enabled, game, Instant::now(), GAME_DEBOUNCE) {
+                    core.set_paused(on, PauseReason::Auto);
+                }
+            }
+        });
+    }
+}
+
+/// How often the watcher samples the OS, and how long the answer must hold before Tenkai follows:
+/// long enough that alt-tabbing out for a moment does not flap the pause, short enough to feel
+/// automatic.
+const GAME_POLL: Duration = Duration::from_secs(1);
+const GAME_DEBOUNCE: Duration = Duration::from_secs(2);
+
+/// The full-screen-game watcher's state machine, with no timer of its own so tests can feed it
+/// observations and timestamps. It reports a change only once the observation has held for `hold`.
+#[derive(Default)]
+struct GameWatch {
+    /// what the watcher has settled on
+    game: bool,
+    /// a different observation being timed: `(what, since when)`
+    pending: Option<(bool, Instant)>,
+    /// whether the watcher has set an Auto pause
+    paused: bool,
+}
+
+impl GameWatch {
+    /// One observation. Returns the auto-pause state to apply when it changed; turning the setting
+    /// off reports a resume at once.
+    fn poll(&mut self, enabled: bool, game: bool, now: Instant, hold: Duration) -> Option<bool> {
+        if !enabled {
+            self.game = false;
+            self.pending = None;
+            return self.paused.then(|| {
+                self.paused = false;
+                false
+            });
+        }
+        if game == self.game {
+            self.pending = None;
+            return None;
+        }
+        match self.pending {
+            Some((pending, since)) if pending == game => {
+                if now.duration_since(since) < hold {
+                    return None;
+                }
+            }
+            _ => {
+                self.pending = Some((game, now));
+                return None;
+            }
+        }
+        self.pending = None;
+        self.game = game;
+        self.paused = game;
+        Some(game)
+    }
 }
 
 #[cfg(test)]
@@ -153,5 +230,106 @@ mod tests {
         resume(PauseReason::Auto);
         assert!(!paused());
         assert_eq!(reason(), None);
+    }
+
+    /// Feed one observation through the watcher and apply its answer, as the real loop does.
+    fn observe(watch: &mut GameWatch, enabled: bool, game: bool, at: Instant) {
+        if let Some(on) = watch.poll(enabled, game, at, GAME_DEBOUNCE) {
+            if on {
+                pause(PauseReason::Auto);
+            } else {
+                resume(PauseReason::Auto);
+            }
+        }
+    }
+
+    #[test]
+    fn a_game_pauses_after_the_debounce_and_resumes_when_it_goes() {
+        let _g = clean();
+        let (t, second) = (Instant::now(), Duration::from_secs(1));
+        let mut watch = GameWatch::default();
+
+        observe(&mut watch, true, true, t);
+        observe(&mut watch, true, true, t + second * 1);
+        assert!(!paused(), "a brief full-screen blip (alt-tab) does not pause");
+
+        observe(&mut watch, true, true, t + second * 2);
+        assert!(paused(), "a held full-screen game pauses Tenkai");
+        assert_eq!(reason(), Some(PauseReason::Auto));
+
+        observe(&mut watch, true, false, t + second * 3);
+        observe(&mut watch, true, false, t + second * 4);
+        assert!(paused(), "leaving the game is debounced too");
+        observe(&mut watch, true, false, t + second * 5);
+        assert!(!paused(), "the game ending resumes Tenkai");
+        assert_eq!(reason(), None);
+    }
+
+    #[test]
+    fn a_short_alt_tab_does_not_flap_the_pause() {
+        let _g = clean();
+        let (t, second) = (Instant::now(), Duration::from_secs(1));
+        let mut watch = GameWatch::default();
+        observe(&mut watch, true, true, t);
+        observe(&mut watch, true, true, t + second);
+        observe(&mut watch, true, true, t + second * 2);
+        assert!(paused());
+
+        // out for one sample and back: neither direction should have been applied
+        observe(&mut watch, true, false, t + second * 3);
+        observe(&mut watch, true, true, t + second * 4);
+        observe(&mut watch, true, true, t + second * 5);
+        assert!(paused(), "one sample out never resumed");
+        observe(&mut watch, true, true, t + second * 6);
+        assert!(paused());
+    }
+
+    #[test]
+    fn an_auto_resume_leaves_a_manual_pause_alone() {
+        let _g = clean();
+        let (t, second) = (Instant::now(), Duration::from_secs(1));
+        let mut watch = GameWatch::default();
+
+        pause(PauseReason::Manual);
+        observe(&mut watch, true, true, t);
+        observe(&mut watch, true, true, t + second * 2);
+        assert_eq!(reason(), Some(PauseReason::Manual), "the manual reason wins");
+
+        observe(&mut watch, true, false, t + second * 3);
+        observe(&mut watch, true, false, t + second * 5);
+        assert!(paused(), "the game ending does not lift the user's pause");
+        assert_eq!(reason(), Some(PauseReason::Manual));
+    }
+
+    #[test]
+    fn turning_the_setting_off_clears_an_auto_pause_at_once() {
+        let _g = clean();
+        let (t, second) = (Instant::now(), Duration::from_secs(1));
+        let mut watch = GameWatch::default();
+        observe(&mut watch, true, true, t);
+        observe(&mut watch, true, true, t + second * 2);
+        assert_eq!(reason(), Some(PauseReason::Auto));
+
+        // no debounce on disable: the very next sample resumes
+        observe(&mut watch, false, true, t + second * 3);
+        assert!(!paused(), "turning auto-pause off clears its pause");
+        assert_eq!(reason(), None);
+    }
+
+    #[test]
+    fn the_setting_off_keeps_a_manual_pause_and_does_not_start_a_new_auto_one() {
+        let _g = clean();
+        let (t, second) = (Instant::now(), Duration::from_secs(1));
+        let mut watch = GameWatch::default();
+
+        pause(PauseReason::Manual);
+        observe(&mut watch, false, true, t);
+        observe(&mut watch, false, true, t + second * 4);
+        assert!(paused());
+        assert_eq!(reason(), Some(PauseReason::Manual));
+
+        resume(PauseReason::Manual);
+        observe(&mut watch, false, true, t + second * 5);
+        assert!(!paused(), "with the setting off a game never pauses Tenkai");
     }
 }
