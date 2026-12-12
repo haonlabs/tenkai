@@ -12,6 +12,7 @@ pub mod host;
 pub mod kvm;
 pub mod network;
 pub mod notify;
+pub mod pause;
 pub mod platform;
 pub mod settings;
 pub mod share;
@@ -22,6 +23,7 @@ pub use api::device::alias;
 pub use api::session::{last_crossing, PROBE};
 pub use event::Event;
 pub use host::Host;
+pub use pause::PauseReason;
 pub use state::{portal_label, SharedState, State, BAND, DRIVER_UPS, DRIVING, MAIN_WINDOW, PORTS};
 
 use crate::{

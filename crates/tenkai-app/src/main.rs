@@ -38,7 +38,7 @@ use gpui::prelude::*;
 use gpui::*;
 use gpui_platform::application;
 use tenkai_core::{
-    Core, SharedState, State,
+    Core, PauseReason, SharedState, State,
     api::device::alias,
     kvm,
     network::{
@@ -130,6 +130,7 @@ fn main() {
             settings.save();
         }
         let manual_start = settings.manual_start;
+        let manual_pause = settings.paused;
         let tls = Arc::new(Tls::new(&Identity::load_or_create(&data)));
         let screens = native::screens();
         let aspect_ratio = screens
@@ -169,6 +170,10 @@ fn main() {
 
         let (gpui_host, link) = host::new(cache_dir(), download_dir());
         let core = Arc::new(Core::new(Arc::new(gpui_host), shared, me_tx, tls));
+        // A manual pause survives restarts; restore it before the tracker and receiver start.
+        if manual_pause {
+            core.set_paused(true, PauseReason::Manual);
+        }
 
         // The host answers monitors and window geometry from these caches, because Core asks on
         // background threads. The first fill happens here, on the main thread.
@@ -313,6 +318,7 @@ fn main() {
                 let mut about = false;
                 let mut quit = false;
                 let mut disconnect = false;
+                let mut toggle_pause = false;
                 let mut control = None;
                 let mut paste = false;
                 while let Ok(event) = muda::MenuEvent::receiver().try_recv() {
@@ -320,6 +326,7 @@ fn main() {
                         Some(tray::Action::Open) => open = true,
                         Some(tray::Action::About) => about = true,
                         Some(tray::Action::Disconnect) => disconnect = true,
+                        Some(tray::Action::Pause) => toggle_pause = true,
                         Some(tray::Action::Quit) => quit = true,
                         Some(tray::Action::Control(fingerprint)) => control = Some(fingerprint),
                         None => {}
@@ -360,6 +367,9 @@ fn main() {
 
                 if disconnect {
                     loop_core.disconnect();
+                }
+                if toggle_pause {
+                    loop_core.set_paused(!loop_core.paused(), PauseReason::Manual);
                 }
                 if let Some(fingerprint) = control {
                     let (core, state) = (loop_core.clone(), loop_state.clone());

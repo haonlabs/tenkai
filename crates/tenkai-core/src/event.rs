@@ -65,4 +65,6 @@ pub enum Event {
     PairRequestClosed(u64),
     /// the code both screens show while pairing with `fingerprint` (React's `pair-code`)
     PairCode { fingerprint: String, code: String },
+    /// Tenkai was paused or resumed (the header switch, the tray, or the game watcher)
+    Pause { paused: bool },
 }

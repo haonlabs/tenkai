@@ -231,6 +231,10 @@ pub struct AppState {
     pub outbox: Vec<PathBuf>,
     pub look: Look,
     pub sound: bool,
+    /// Tenkai is paused for any reason (manual switch, tray, or the full-screen-game watcher)
+    pub paused: bool,
+    /// Pause automatically while a full-screen game runs (part 2 uses it)
+    pub auto_pause_for_games: bool,
     /// the Remote panel's target and switches (S10)
     pub remote: RemotePanel,
 }
@@ -238,9 +242,14 @@ pub struct AppState {
 impl AppState {
     pub fn new(core: Arc<Core>, downloads: PathBuf, screens: Vec<Rect>) -> Self {
         let device = core.device(downloads.clone());
-        let (look, sound, outbox) = {
+        let (look, sound, outbox, auto_pause_for_games) = {
             let s = core.state.lock().unwrap();
-            (s.settings.look, s.settings.sound, s.outbox.clone())
+            (
+                s.settings.look,
+                s.settings.sound,
+                s.outbox.clone(),
+                s.settings.auto_pause_for_games,
+            )
         };
         // a launch that was handed files (`--send`) opens the Outbox sheet, like the Tauri build
         let (tab, sheet) = match demo_route() {
@@ -269,6 +278,8 @@ impl AppState {
             outbox,
             look,
             sound,
+            paused: tenkai_core::pause::paused(),
+            auto_pause_for_games,
             remote: RemotePanel::default(),
         }
     }
@@ -305,6 +316,7 @@ impl AppState {
             }
             Event::Transfer(event) => self.transfer(event),
             Event::Update { done, total } => self.update = Some((done, total)),
+            Event::Pause { paused } => self.paused = paused,
             Event::Outbox => {
                 self.sync();
                 self.open(Sheet::Outbox);
@@ -362,6 +374,8 @@ impl AppState {
         let s = self.core.state.lock().unwrap();
         self.look = s.settings.look;
         self.sound = s.settings.sound;
+        self.auto_pause_for_games = s.settings.auto_pause_for_games;
+        self.paused = tenkai_core::pause::paused();
         self.outbox = s.outbox.clone();
     }
 
@@ -412,6 +426,21 @@ impl AppState {
         self.sound = on;
         let mut s = self.core.state.lock().unwrap();
         s.settings.sound = on;
+        s.settings.save();
+    }
+
+    /// The header switch and the tray's Pause/Resume: a manual pause, saved across restarts.
+    /// Core ends any running input session and tells every window through `Event::Pause`.
+    pub fn set_paused(&mut self, on: bool) {
+        self.paused = on;
+        self.core.set_paused(on, tenkai_core::PauseReason::Manual);
+    }
+
+    /// Whether the full-screen-game watcher may pause Tenkai (part 2 reads this setting).
+    pub fn set_auto_pause_for_games(&mut self, on: bool) {
+        self.auto_pause_for_games = on;
+        let mut s = self.core.state.lock().unwrap();
+        s.settings.auto_pause_for_games = on;
         s.settings.save();
     }
 
@@ -660,6 +689,16 @@ mod tests {
         assert_eq!(app.prompts[0].code, "123456");
         app.apply(Event::PairRequestClosed(7));
         assert!(app.prompts.is_empty());
+    }
+
+    #[test]
+    fn pause_events_update_the_switch() {
+        let mut app = harness();
+        assert!(!app.paused);
+        app.apply(Event::Pause { paused: true });
+        assert!(app.paused);
+        app.apply(Event::Pause { paused: false });
+        assert!(!app.paused);
     }
 
     #[test]

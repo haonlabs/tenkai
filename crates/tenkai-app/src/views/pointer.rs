@@ -24,6 +24,7 @@ const SLIDER_HEAD: f32 = 19.;
 pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
     let theme = theme::current_for_app(cx);
     let prefs = state.read(cx).device.cursor;
+    let auto_pause_for_games = state.read(cx).auto_pause_for_games;
     let mac = cfg!(target_os = "macos");
 
     let speed = {
@@ -99,6 +100,23 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
     let home = if mac { "⌃⌥Esc" } else { "Ctrl Alt Esc" };
     let tap = if mac { "⌃" } else { "Ctrl" };
 
+    let auto_pause = {
+        let entity = state.clone();
+        Toggle::new(
+            "pointer-auto-pause",
+            "Pause automatically during full-screen games",
+            auto_pause_for_games,
+        )
+        .hint("Tenkai steps aside while a game is in full screen.")
+        .on_change(move |on, _window, cx| {
+            entity.update(cx, |state, cx| {
+                state.set_auto_pause_for_games(on);
+                cx.notify();
+            });
+        })
+        .render(&theme)
+    };
+
     let delay_value = if prefs.edge_delay_ms == 0 {
         "Off".to_string()
     } else {
@@ -154,7 +172,9 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
                 .child(note("Trackpad swipes between desktops,", &theme))
                 .child(note("Mission Control and pinch-to-zoom work", &theme))
                 .child(note("over there too.", &theme)),
-        );
+        )
+        .child(div().h(px(1.)).bg(theme.line))
+        .child(auto_pause);
 
     div()
         .flex_none()

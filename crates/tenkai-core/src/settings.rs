@@ -138,6 +138,11 @@ pub struct Settings {
     pub macs: HashMap<String, String>,
     /// The user turned "Start with computer" off (desktop; on by default).
     pub manual_start: bool,
+    /// The user paused Tenkai with the header switch or tray; kept across restarts. The automatic
+    /// game pause is session-only and never touches this.
+    pub paused: bool,
+    /// Pause Tenkai while a full-screen game runs (part 2 watches for one); on by default.
+    pub auto_pause_for_games: bool,
     /// Portal glow and accent (was the WebView UI's `localStorage`).
     pub look: Look,
     /// the UI click tick; on by default (was the WebView UI's `localStorage`)
@@ -159,6 +164,8 @@ impl Default for Settings {
             received: None,
             macs: HashMap::new(),
             manual_start: false,
+            paused: false,
+            auto_pause_for_games: true,
             look: Look::default(),
             sound: true,
             webview_cleanup_done: false,
@@ -488,6 +495,26 @@ mod tests {
 
         std::fs::write(dir.join("settings.json"), b"{broken").unwrap();
         assert!(Settings::load(&dir).paired.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pause_defaults_and_persists() {
+        let dir = std::env::temp_dir().join(format!("tenkai-settings-{}", uuid::Uuid::new_v4()));
+        let mut s = Settings::load(&dir);
+        assert!(!s.paused, "a fresh install starts unpaused");
+        assert!(
+            s.auto_pause_for_games,
+            "pausing during full-screen games is on until turned off"
+        );
+
+        s.paused = true;
+        s.auto_pause_for_games = false;
+        s.save();
+        let r = Settings::load(&dir);
+        assert!(r.paused, "a manual pause survives a restart");
+        assert!(!r.auto_pause_for_games);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 
