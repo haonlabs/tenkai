@@ -626,8 +626,10 @@ mod tests {
         let new = root
             .join("Library/Application Support")
             .join("id.haonlabs.tenkai");
+        // Windows keeps the data folder under %APPDATA%\Roaming, with the WebView2 leftovers in
+        // a sibling Local folder; the sandbox has to mirror that or the cleanup finds nothing.
         #[cfg(not(target_os = "macos"))]
-        let new = root.join("id.haonlabs.tenkai");
+        let new = root.join("Roaming").join("id.haonlabs.tenkai");
         (root, new)
     }
 
