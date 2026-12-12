@@ -9,12 +9,12 @@ use std::{collections::HashMap, future::Future, sync::Arc, time::Duration};
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, BorrowAppContext, ClickEvent, Context, Div, ElementId, Entity, FontWeight,
-    Global, Hsla, Role, div, px, rgba,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Global, Hsla, Role,
+    div, px, rgba,
 };
 use tenkai_core::{
     Core,
-    api::checks::{Check, Probe},
+    api::checks::Check,
     network::discovery::{DeviceInfo, Peer, STALE},
 };
 
@@ -23,7 +23,7 @@ use crate::state::{AppState, PairPrompt};
 use tenkai_app::{
     fonts,
     theme::Theme,
-    ui::{Badge, Button, Section, Tone},
+    ui::{Badge, Button, Tone},
 };
 
 /// How a device can be driven right now: the one answer behind every badge and note.
@@ -225,8 +225,8 @@ pub fn prompt_modal(
         .flex()
         .flex_col()
         .items_center()
-        .w(px(376.))
-        .p(px(26.))
+        .w(px(384.))
+        .p(px(28.))
         .rounded(theme.card_radius())
         .bg(theme.raised)
         .border_1()
@@ -248,8 +248,8 @@ pub fn prompt_modal(
                 .text_center()
                 .font_family(fonts::DISPLAY)
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(24.))
-                .line_height(px(30.))
+                .text_size(px(26.))
+                .line_height(px(32.))
                 .text_color(theme.fg)
                 .child(format!("Pair with {}?", prompt.alias)),
         )
@@ -258,8 +258,8 @@ pub fn prompt_modal(
                 .mt(px(6.))
                 .max_w(px(308.))
                 .text_center()
-                .text_size(px(12.5))
-                .line_height(px(19.))
+                .text_size(px(14.))
+                .line_height(px(21.))
                 .text_color(theme.muted)
                 .child(format!(
                     "{} ({}, {}) will be able to use this device's mouse and keyboard and send it files. Pair only if it shows the same code:",
@@ -275,7 +275,7 @@ pub fn prompt_modal(
                 .font_weight(FontWeight::BOLD)
                 .text_size(px(34.))
                 .text_color(theme.accent_text)
-                .child(prompt.code.clone()),
+                .child(format_pair_code(&prompt.code)),
         )
         .child(
             div()
@@ -308,7 +308,7 @@ pub fn prompt_modal(
             .flex()
             .items_center()
             .justify_center()
-            .bg(Hsla::from(theme.ink.alpha(0.72)))
+            .bg(Hsla::from(theme.ink.alpha(0.70)))
             .occlude()
             .child(card)
             .into_any_element(),
@@ -324,13 +324,21 @@ fn demo_prompt() -> Option<PairPrompt> {
         alias: "HAONBOOK".into(),
         os: "windows".into(),
         addr: "192.168.1.24".into(),
-        code: "481203".into(),
+        code: "482913".into(),
     })
 }
 
 #[cfg(not(debug_assertions))]
 fn demo_prompt() -> Option<PairPrompt> {
     None
+}
+
+fn format_pair_code(code: &str) -> String {
+    if code.len() == 6 {
+        format!("{} {}", &code[..3], &code[3..])
+    } else {
+        code.to_string()
+    }
 }
 
 fn initial(alias: &str) -> String {
@@ -344,7 +352,7 @@ fn initial(alias: &str) -> String {
 fn device_tile(initial: &str, text: gpui::Rgba, ring: gpui::Rgba) -> Div {
     div()
         .flex_none()
-        .size(px(52.))
+        .size(px(44.))
         .rounded_full()
         .border_2()
         .border_color(ring)
@@ -357,408 +365,6 @@ fn device_tile(initial: &str, text: gpui::Rgba, ring: gpui::Rgba) -> Div {
         .text_size(px(20.))
         .text_color(text)
         .child(initial.to_string())
-}
-
-/// The Pairing page: incoming requests, requests this computer sent, and each paired device's
-/// connection check.
-pub fn render(state: &Entity<AppState>, theme: &Theme, cx: &Context<Shell>) -> AnyElement {
-    let s = state.read(cx);
-    let ui = cx.try_global::<DiagnoseUi>();
-
-    let mut waiting = div().flex().flex_col().gap(px(10.));
-    if s.prompts.is_empty() {
-        waiting = waiting.child(
-            div()
-                .text_size(px(12.5))
-                .text_color(theme.muted)
-                .child("No pairing request is waiting."),
-        );
-    }
-    for prompt in &s.prompts {
-        let id = prompt.id;
-        let core = s.core.clone();
-        waiting = waiting.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(16.))
-                .rounded(theme.node_radius())
-                .bg(theme.wash(0.04))
-                .border_1()
-                .border_color(theme.line)
-                .p(px(14.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.))
-                        .min_w_0()
-                        .child(
-                            div()
-                                .font_family(fonts::DISPLAY)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(15.))
-                                .text_color(theme.fg)
-                                .child(format!("{} wants to pair", prompt.alias)),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(theme.muted)
-                                .child(format!("{} · {}", os_label(&prompt.os), prompt.addr)),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(
-                            div()
-                                .font_family(fonts::DISPLAY)
-                                .font_weight(FontWeight::BOLD)
-                                .text_size(px(22.))
-                                .text_color(theme.accent_text)
-                                .child(prompt.code.clone()),
-                        )
-                        .child(
-                            Button::new(
-                                ElementId::Name(format!("pair-list-accept-{id}").into()),
-                                "Pair",
-                            )
-                            .small()
-                            .on_click(move |_event: &ClickEvent, _window, _cx| {
-                                core.answer_pair(id, true)
-                            })
-                            .render(theme),
-                        )
-                        .child(
-                            Button::new(
-                                ElementId::Name(format!("pair-list-decline-{id}").into()),
-                                "Not now",
-                            )
-                            .small()
-                            .quiet()
-                            .on_click({
-                                let core = s.core.clone();
-                                move |_event: &ClickEvent, _window, _cx| core.answer_pair(id, false)
-                            })
-                            .render(theme),
-                        ),
-                ),
-        );
-    }
-
-    // Requests started from this side: Core knows the code both screens show.
-    let mut asking = div().flex().flex_col().gap(px(10.));
-    let mut sent = 0;
-    let mut codes: Vec<(&String, &String)> = s
-        .pair_codes
-        .iter()
-        .filter(|(fp, _)| !s.is_paired(fp) && live_peer(s, fp).is_some())
-        .collect();
-    codes.sort_by_key(|(fp, _)| fp.to_string());
-    for (fp, code) in codes {
-        sent += 1;
-        let alias = live_peer(s, fp).map_or(fp.as_str(), |p| p.info.alias.as_str());
-        asking =
-            asking.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(16.))
-                    .rounded(theme.node_radius())
-                    .bg(theme.wash(0.04))
-                    .border_1()
-                    .border_color(theme.line)
-                    .p(px(14.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.))
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .font_family(fonts::DISPLAY)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(px(15.))
-                                    .text_color(theme.fg)
-                                    .child(format!("Asking {alias}")),
-                            )
-                            .child(div().text_size(px(11.5)).text_color(theme.muted).child(
-                                format!("Check that {alias} shows this code, then accept there."),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .font_family(fonts::DISPLAY)
-                            .font_weight(FontWeight::BOLD)
-                            .text_size(px(22.))
-                            .text_color(theme.accent_text)
-                            .child(code.clone()),
-                    ),
-            );
-    }
-    if sent == 0 {
-        asking = asking.child(
-            div()
-                .text_size(px(12.5))
-                .text_color(theme.muted)
-                .child("Nothing is waiting for another device's answer."),
-        );
-    }
-
-    let mut paired = div().flex().flex_col().gap(px(14.));
-    if s.device.paired.is_empty() {
-        paired = paired.child(
-            div()
-                .text_size(px(12.5))
-                .text_color(theme.muted)
-                .child("No device is paired yet. Pair one from Home, then it appears here and on the layout map."),
-        );
-    }
-    for (index, device) in s.device.paired.iter().enumerate() {
-        let peer = live_peer(s, &device.fingerprint);
-        let state_now = device_state(peer, true, &s.device.info);
-        let os = peer.map_or("", |p| p.info.os.as_str());
-        let wakeable = s.device.wakeable.iter().any(|fp| fp == &device.fingerprint);
-        paired = paired.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .rounded(theme.node_radius())
-                .bg(theme.wash(0.04))
-                .border_1()
-                .border_color(theme.line)
-                .p(px(14.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(12.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .font_family(fonts::DISPLAY)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_size(px(15.))
-                                        .text_color(theme.fg)
-                                        .child(device.alias.clone()),
-                                )
-                                .children(state_badge(state_now, theme))
-                                .child(div().text_size(px(11.5)).text_color(theme.muted).child(
-                                    if os.is_empty() {
-                                        "not heard".into()
-                                    } else {
-                                        os_label(os).to_string()
-                                    },
-                                )),
-                        )
-                        .child(check_block(
-                            state,
-                            &device.fingerprint,
-                            index,
-                            theme,
-                            cx,
-                            ui,
-                        )),
-                )
-                .when_some(
-                    device_note(
-                        state,
-                        &device.fingerprint,
-                        &device.alias,
-                        os,
-                        state_now,
-                        wakeable,
-                        theme,
-                        cx,
-                    ),
-                    |el, note| el.child(note),
-                ),
-        );
-    }
-
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(18.))
-        .min_h_full()
-        .bg(theme.ink)
-        .text_color(theme.fg)
-        .child(page_heading(theme))
-        .child(
-            Section::new("Waiting for this user")
-                .subtitle("Answer from the sheet; it closes itself when the other side gives up.")
-                .child(waiting)
-                .render(theme),
-        )
-        .child(
-            Section::new("Asking someone else")
-                .subtitle("Both screens must show the same six digits before either side accepts.")
-                .child(asking)
-                .render(theme),
-        )
-        .child(
-            Section::new("Paired devices")
-                .subtitle("Test whether mouse, keyboard and files get through to a device.")
-                .child(paired)
-                .render(theme),
-        )
-        .into_any_element()
-}
-
-fn page_heading(theme: &Theme) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(
-            div()
-                .font_family(fonts::DISPLAY)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(24.))
-                .text_color(theme.fg)
-                .child("Pairing"),
-        )
-        .child(
-            div()
-                .text_size(px(12.5))
-                .line_height(px(19.))
-                .text_color(theme.muted)
-                .child("Pair two computers only when both show the same code; then test the link they made."),
-        )
-}
-
-/// "Test connection" for one paired device, with the last result underneath.
-fn check_block(
-    state: &Entity<AppState>,
-    fingerprint: &str,
-    index: usize,
-    theme: &Theme,
-    cx: &Context<Shell>,
-    ui: Option<&DiagnoseUi>,
-) -> Div {
-    let running = matches!(
-        ui.and_then(|ui| ui.checks.get(fingerprint)),
-        Some(CheckState::Running)
-    );
-    let label = if running {
-        "Testing…"
-    } else {
-        "Test connection"
-    };
-
-    let entity = state.clone();
-    let core = state.read(cx).core.clone();
-    let fp = fingerprint.to_string();
-
-    let mut result = div().flex().flex_col().gap(px(2.));
-    match ui.and_then(|ui| ui.checks.get(fingerprint)) {
-        Some(CheckState::Running) => {
-            result = result.child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(theme.muted)
-                    .child("Reaching it on the input link and the file link…"),
-            );
-        }
-        Some(CheckState::Done(check)) => {
-            result = result
-                .child(probe_line("Mouse and keyboard", &check.kvm, theme))
-                .child(probe_line("Files", &check.transfer, theme));
-            if let Some(hint) = &check.hint {
-                result = result.child(
-                    div()
-                        .text_size(px(11.))
-                        .line_height(px(16.))
-                        .text_color(theme.fg)
-                        .child(hint.clone()),
-                );
-            }
-        }
-        Some(CheckState::Failed(error)) => {
-            result = result.child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(theme.danger)
-                    .child(error.clone()),
-            );
-        }
-        None => {}
-    }
-
-    div()
-        .flex()
-        .flex_col()
-        .items_end()
-        .gap(px(4.))
-        .max_w(px(260.))
-        .child(
-            Button::new(
-                ElementId::NamedInteger("check-device".into(), index as u64),
-                label,
-            )
-            .small()
-            .quiet()
-            .disabled(running)
-            .on_click(move |_event: &ClickEvent, _window, cx| {
-                cx.update_default_global::<DiagnoseUi, _>(|ui, _| {
-                    ui.checks.insert(fp.clone(), CheckState::Running);
-                });
-                let call = core.clone();
-                let target = fp.clone();
-                let key = fp.clone();
-                run_core(
-                    cx,
-                    core.clone(),
-                    entity.clone(),
-                    async move { call.check_device(target).await },
-                    move |_app, cx, outcome| {
-                        cx.update_default_global::<DiagnoseUi, _>(|ui, _| {
-                            ui.checks.insert(
-                                key,
-                                match outcome {
-                                    Ok(check) => CheckState::Done(check),
-                                    Err(error) => CheckState::Failed(error),
-                                },
-                            );
-                        });
-                    },
-                );
-            })
-            .render(theme),
-        )
-        .child(result)
-}
-
-fn probe_line(name: &str, probe: &Probe, theme: &Theme) -> Div {
-    let text = if probe.ok {
-        match probe.ms {
-            Some(ms) => format!("{name}: reached in {ms} ms"),
-            None => format!("{name}: reached"),
-        }
-    } else {
-        match &probe.error {
-            Some(error) => format!("{name}: not reached ({error})"),
-            None => format!("{name}: not reached"),
-        }
-    };
-    div()
-        .text_size(px(11.))
-        .line_height(px(16.))
-        .text_color(if probe.ok { theme.muted } else { theme.danger })
-        .child(text)
 }
 
 /// The selected device's state spelled out, plus Wake up when it is offline and wakeable.
