@@ -3,6 +3,20 @@
 What changed in each released version of Tenkai, newest first. The release workflow reads the version
 headings, so keep their format.
 
+## 0.10.4 — Edge clicks, cleaner glow, Accessibility check
+
+- **The solid line at the portal edge is gone.** Only the edge light remains, so a portal glows
+  softly instead of drawing a hard line next to it.
+- **The edge light rests while you're on the other computer.** It no longer glows at the edge of a
+  desktop you are not looking at, and comes back when you return.
+- **Buttons and apps near a portal edge can be clicked again after dragging a file across.** The
+  portal no longer keeps catching clicks once the drag ends.
+- **macOS checks Accessibility on every launch.** After an update, Tenkai clears the stale entry and
+  asks again, and a card links straight to System Settings if access is still missing.
+- **A newly paired device is placed on the right edge with a full-height portal**, so it is ready to
+  use without resizing.
+- **About links to the full changelog** instead of showing a What's new list.
+
 ## 0.10.3 — Pairing works again, and text fits
 
 - **Pairing, remote control, Send files, Add by IP and Wake work again.** In 0.10.0–0.10.2 these
