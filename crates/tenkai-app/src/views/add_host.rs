@@ -234,21 +234,25 @@ fn submit(state: Entity<AppState>, ip: String, cx: &mut App) {
     let core: std::sync::Arc<Core> = state.read(cx).core.clone();
     ADD.with(|add| add.borrow_mut().error = None);
     state.update(cx, |_, cx| cx.notify());
-    cx.spawn(async move |cx| match core.add_host(ip).await {
-        Ok(()) => {
-            ADD.with(|add| {
-                let mut add = add.borrow_mut();
-                add.input = None;
-                add.error = None;
-            });
-            state.update(cx, |state, cx| {
-                state.sync();
-                cx.notify();
-            });
-        }
-        Err(error) => {
-            ADD.with(|add| add.borrow_mut().error = Some(error));
-            state.update(cx, |_, cx| cx.notify());
+    cx.spawn(async move |cx| {
+        let call = core.clone();
+        let address = ip.clone();
+        match super::pairing::on_core(&core, async move { call.add_host(address).await }).await {
+            Ok(()) => {
+                ADD.with(|add| {
+                    let mut add = add.borrow_mut();
+                    add.input = None;
+                    add.error = None;
+                });
+                state.update(cx, |state, cx| {
+                    state.sync();
+                    cx.notify();
+                });
+            }
+            Err(error) => {
+                ADD.with(|add| add.borrow_mut().error = Some(error));
+                state.update(cx, |_, cx| cx.notify());
+            }
         }
     })
     .detach();

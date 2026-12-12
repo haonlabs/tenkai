@@ -48,6 +48,20 @@ pub(crate) enum CheckState {
     Failed(String),
 }
 
+/// Await a Core call that needs tokio (sockets, timers, blocking work) from GPUI's executor, which is
+/// not a tokio runtime. Without this the call fails at once ("no async runtime found"); with it, the
+/// work runs on Core's runtime and only the result crosses back.
+pub(crate) async fn on_core<T: Send + 'static>(
+    core: &Arc<Core>,
+    work: impl Future<Output = T> + Send + 'static,
+) -> T {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    core.handle().spawn(async move {
+        let _ = tx.send(work.await);
+    });
+    rx.await.expect("Tenkai's runtime outlives every window")
+}
+
 /// Run one Core call on Core's own tokio runtime, then apply the result on the GPUI thread.
 ///
 /// The call cannot run on GPUI's executor (it creates tokio sockets), and the UI cannot be touched

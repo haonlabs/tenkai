@@ -234,6 +234,51 @@ pub fn explain(e: &io::Error, alias: &str, os: &str, hint: &str) -> String {
     }
 }
 
+/// The message the peer sends when its pair code check fails (kept as a constant so `explain_pair` can
+/// name it without matching on prose).
+pub const PAIR_NONCE_MISMATCH: &str = "pairing nonce doesn't match its commitment";
+/// A pairing stream carried a frame in the wrong place (a different protocol, or something else talking).
+pub const PAIR_UNEXPECTED_FRAME: &str = "unexpected pairing frame";
+/// The peer answered a pair request with a frame that isn't an answer.
+pub const PAIR_UNEXPECTED_REPLY: &str = "unexpected reply to pair request";
+/// The peer's first frame wasn't a frame this build understands.
+pub const PAIR_BAD_FRAME: &str = "bad kvm frame";
+
+/// What went wrong pairing with `alias` (OS `os`), in words the user can act on; `hint` (from `hint`)
+/// = what to do when it was never reached. Pairing has its own cases: the other user may not answer,
+/// and the code check can fail.
+pub fn explain_pair(e: &io::Error, alias: &str, os: &str, hint: &str) -> String {
+    if e.get_ref()
+        .and_then(|i| i.downcast_ref::<Refusal>())
+        .is_some()
+    {
+        return explain(e, alias, os, hint);
+    }
+    match e.kind() {
+        io::ErrorKind::HostUnreachable => format!("Can't reach {alias}: {hint}"),
+        io::ErrorKind::ConnectionRefused => format!(
+            "{alias} refused the pairing connection: its firewall or a security app is blocking Tenkai"
+        ),
+        io::ErrorKind::TimedOut => format!(
+            "{alias} stopped answering while pairing: Tenkai may have closed there, Wi-Fi dropped, or a firewall blocked it after the first packets"
+        ),
+        _ if e.to_string() == secure::WRONG_DEVICE => format!(
+            "The device at {alias}'s address isn't the one Tenkai found there: another computer may have taken its address. Check that {alias} is on this network and pair again."
+        ),
+        _ if e.to_string() == PAIR_NONCE_MISMATCH => format!(
+            "Pairing with {alias} failed its security check: the code the two devices computed didn't match. Try again; if it keeps happening, check that nothing on the network is impersonating {alias}."
+        ),
+        _ if matches!(
+            e.to_string().as_str(),
+            PAIR_UNEXPECTED_FRAME | PAIR_UNEXPECTED_REPLY | PAIR_BAD_FRAME
+        ) =>
+        {
+            format!("{alias} answered with something this Tenkai doesn't understand: install the same Tenkai version on both computers.")
+        }
+        _ => format!("Pairing with {alias} failed: {e}"),
+    }
+}
+
 /// Why device `alias` (OS `os`) can't be driven yet, and what to do there.
 pub fn not_controllable(alias: &str, os: &str) -> String {
     match os {
@@ -408,7 +453,7 @@ impl Msg {
 async fn read_msg(r: &mut (impl AsyncRead + Unpin)) -> io::Result<Msg> {
     let mut b = [0u8; FRAME];
     r.read_exact(&mut b).await?;
-    Msg::decode(&b).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad kvm frame"))
+    Msg::decode(&b).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, PAIR_BAD_FRAME))
 }
 
 /// Frame reader that can sit in a `select!`: a frame half-read when another branch wins stays buffered
@@ -1326,7 +1371,7 @@ async fn read_pairing(r: &mut (impl AsyncRead + Unpin), want: Msg) -> io::Result
     if read_msg(r).await? != want {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "unexpected pairing frame",
+            PAIR_UNEXPECTED_FRAME,
         ));
     }
     let mut b = [0; 32];
@@ -1353,7 +1398,7 @@ pub async fn request_pair(
         Ok(Msg::PairResponse(answer)) => Ok(answer),
         Ok(_) => Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "unexpected reply to pair request",
+            PAIR_UNEXPECTED_REPLY,
         )),
         Err(e) => Err(e),
     }
@@ -1370,7 +1415,7 @@ async fn answer_pair(s: &mut Stream, asker: &str, me: &str) -> io::Result<String
     if secure::commit(&theirs) != committed {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "pairing nonce doesn't match its commitment",
+            PAIR_NONCE_MISMATCH,
         ));
     }
     Ok(secure::pairing_code(asker, me, &theirs, &mine))
@@ -2024,6 +2069,46 @@ mod tests {
                 .expect("whole characters");
         }
         assert_eq!(back, text);
+    }
+
+    #[test]
+    fn pairing_errors_name_the_cause_and_the_next_step() {
+        let said = |e: io::Error| explain_pair(&e, "HAONBOOK", "windows", "HINT");
+        assert_eq!(
+            said(io::Error::new(io::ErrorKind::HostUnreachable, "x")),
+            "Can't reach HAONBOOK: HINT"
+        );
+        assert!(said(io::Error::new(io::ErrorKind::ConnectionRefused, "x"))
+            .contains("firewall or a security app"));
+        assert!(said(io::Error::new(io::ErrorKind::TimedOut, "x"))
+            .starts_with("HAONBOOK stopped answering while pairing"));
+        assert!(said(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            secure::WRONG_DEVICE
+        ))
+        .contains("isn't the one Tenkai found"));
+        assert!(said(io::Error::new(
+            io::ErrorKind::InvalidData,
+            PAIR_NONCE_MISMATCH
+        ))
+        .contains("failed its security check"));
+        assert!(said(io::Error::new(
+            io::ErrorKind::InvalidData,
+            PAIR_UNEXPECTED_REPLY
+        ))
+        .contains("same Tenkai version"));
+        assert!(
+            said(io::Error::new(io::ErrorKind::InvalidData, PAIR_BAD_FRAME))
+                .contains("same Tenkai version")
+        );
+        // an error with no special meaning still names the device and keeps the raw cause
+        assert_eq!(
+            said(io::Error::new(
+                io::ErrorKind::Other,
+                "no async runtime found"
+            )),
+            "Pairing with HAONBOOK failed: no async runtime found"
+        );
     }
 
     #[test]

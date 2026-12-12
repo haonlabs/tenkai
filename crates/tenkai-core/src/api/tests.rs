@@ -194,3 +194,64 @@ fn answer_pair_releases_the_prompt_the_receiver_awaits() {
         "and the prompt is gone"
     );
 }
+
+#[test]
+fn an_accepted_pairing_replaces_the_same_computers_old_identity() {
+    let (core, host, mut events) = harness();
+    pair(&core, "old");
+    {
+        let mut s = core.state.lock().unwrap();
+        s.settings.macs.insert("old".into(), "aa:bb:cc".into());
+        s.settings.portals.insert(
+            "old".into(),
+            Portal {
+                edge: Edge::Left,
+                monitor: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 1920.0,
+                    h: 1080.0,
+                },
+                start: 0.0,
+                end: 1.0,
+                reach: 120.0,
+            },
+        );
+    }
+
+    // the other computer was reinstalled: a new certificate, the same hardware, an explicit accept
+    core.paired("new", "MacBook", Some("aa:bb:cc"));
+
+    let s = core.state.lock().unwrap();
+    assert!(!s.settings.is_paired("old"), "the stale record is gone");
+    assert!(s.settings.is_paired("new"), "the new identity is paired");
+    assert!(
+        !s.settings.portals.contains_key("old"),
+        "its portal went with it"
+    );
+    assert_eq!(
+        s.settings.macs.get("new").map(String::as_str),
+        Some("aa:bb:cc")
+    );
+    drop(s);
+    assert_eq!(*host.closed.lock().unwrap(), vec![portal_label("old")]);
+    assert!(matches!(events.try_recv(), Ok(Event::Paired)));
+}
+
+#[test]
+fn a_pairing_with_another_computers_address_keeps_that_computer_paired() {
+    let (core, _, _) = harness();
+    pair(&core, "desk");
+    core.state
+        .lock()
+        .unwrap()
+        .settings
+        .macs
+        .insert("desk".into(), "11:22:33".into());
+
+    core.paired("laptop", "Laptop", Some("aa:bb:cc"));
+
+    let s = core.state.lock().unwrap();
+    assert!(s.settings.is_paired("desk"), "no silent unpaired computer");
+    assert!(s.settings.is_paired("laptop"));
+}

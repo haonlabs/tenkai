@@ -225,6 +225,9 @@ fn main() {
                     cx.notify();
                 });
             }
+            if std::env::var_os("TENKAI_S4_FAIL").is_some() {
+                views::devices::demo_failure(&app_state, cx);
+            }
         }
 
         spawn_event_drain(cx, app_state.clone(), &core);
@@ -374,7 +377,12 @@ fn main() {
                 if let Some(fingerprint) = control {
                     let (core, state) = (loop_core.clone(), loop_state.clone());
                     cx.spawn(async move |cx| {
-                        if let Err(error) = core.control(fingerprint).await {
+                        let call = core.clone();
+                        let fp = fingerprint.clone();
+                        if let Err(error) =
+                            views::pairing::on_core(&core, async move { call.control(fp).await })
+                                .await
+                        {
                             state.update(cx, |state, cx| {
                                 state.notices.push(format!("Control: {error}"));
                                 cx.notify();

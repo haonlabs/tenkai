@@ -218,10 +218,29 @@ impl Settings {
         self.save();
     }
 
+    /// After an explicit pairing, forget a record for the same computer under an older identity: the
+    /// hardware address (learned from discovery) is the same, so this is the device that was wiped or
+    /// reinstalled. Only the pairing path calls this, after its user accepted the code; a link that
+    /// quietly changes identity is refused elsewhere. Returns the forgotten fingerprint.
+    pub fn replace_old_identity(&mut self, fingerprint: &str, mac: Option<&str>) -> Option<String> {
+        let mac = mac?;
+        let old = self
+            .paired
+            .iter()
+            .find(|d| {
+                d.fingerprint != fingerprint
+                    && self.macs.get(&d.fingerprint).is_some_and(|m| m == mac)
+            })
+            .map(|d| d.fingerprint.clone())?;
+        self.unpair(&old);
+        Some(old)
+    }
+
     /// Forgets the device and its portal.
     pub fn unpair(&mut self, fingerprint: &str) {
         self.paired.retain(|p| p.fingerprint != fingerprint);
         self.portals.remove(fingerprint);
+        self.macs.remove(fingerprint);
         self.save();
     }
 }
@@ -495,6 +514,40 @@ mod tests {
 
         std::fs::write(dir.join("settings.json"), b"{broken").unwrap();
         assert!(Settings::load(&dir).paired.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_identity_replaces_the_old_record_only_when_the_hardware_matches() {
+        let dir = std::env::temp_dir().join(format!("tenkai-settings-{}", uuid::Uuid::new_v4()));
+        let mut s = Settings::load(&dir);
+        s.pair(PairedDevice {
+            fingerprint: "old".into(),
+            alias: "MacBook".into(),
+        });
+        s.macs.insert("old".into(), "aa:bb:cc:dd:ee:ff".into());
+        s.pair(PairedDevice {
+            fingerprint: "other".into(),
+            alias: "Other".into(),
+        });
+        s.macs.insert("other".into(), "11:22:33:44:55:66".into());
+
+        // the same hardware under a new certificate: the stale record goes
+        assert_eq!(
+            s.replace_old_identity("new", Some("aa:bb:cc:dd:ee:ff")),
+            Some("old".into())
+        );
+        assert!(!s.is_paired("old"));
+        assert!(s.is_paired("other"), "a different computer stays paired");
+        assert_eq!(s.macs.get("old"), None, "its wake address goes too");
+
+        // an unknown or absent hardware address never drops a record
+        assert_eq!(
+            s.replace_old_identity("new", Some("ff:ee:dd:cc:bb:aa")),
+            None
+        );
+        assert_eq!(s.replace_old_identity("new", None), None);
+        assert!(s.is_paired("other"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
