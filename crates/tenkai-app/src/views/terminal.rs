@@ -729,12 +729,10 @@ impl TerminalView {
         }
 
         if paired.is_empty() {
-            list = list.child(
-                div()
-                    .text_sm()
-                    .text_color(theme.muted)
-                    .child("No paired device yet. Pair one on the Devices tab, then come back here."),
-            );
+            list =
+                list.child(div().text_sm().text_color(theme.muted).child(
+                    "No paired device yet. Pair one on the Devices tab, then come back here.",
+                ));
         }
 
         #[cfg(debug_assertions)]

@@ -13,6 +13,12 @@ use gpui::{App, Font, FontWeight, font};
 pub const DISPLAY: &str = "Outfit";
 /// Body copy: SF Pro on macOS, Segoe UI on Windows (GPUI maps the name).
 pub const BODY: &str = ".SystemUIFont";
+/// Addresses and the terminal.
+pub const MONO: &str = if cfg!(target_os = "macos") {
+    "Menlo"
+} else {
+    "Consolas"
+};
 
 const REGULAR: &[u8] = include_bytes!("../assets/fonts/Outfit-Regular.ttf");
 const MEDIUM: &[u8] = include_bytes!("../assets/fonts/Outfit-Medium.ttf");

@@ -565,12 +565,12 @@ fn open_main_window(cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
             point(px(72.), px(96.)),
-            size(px(1000.), px(780.)),
+            size(px(1100.), px(720.)),
         ))),
         titlebar: Some(TitlebarOptions {
             title: Some("Tenkai".into()),
             appears_transparent: true,
-            traffic_light_position: Some(point(px(16.), px(18.))),
+            traffic_light_position: Some(point(px(16.), px(7.))),
         }),
         window_background: WindowBackgroundAppearance::Transparent,
         window_min_size: Some(size(px(820.), px(560.))),

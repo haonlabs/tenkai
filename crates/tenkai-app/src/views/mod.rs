@@ -4,14 +4,10 @@
 //! Every view renders from [`AppState`] (`read(cx)`) and changes it through the entity, so the
 //! window re-renders from Core events alone. No view holds its own copy of Core data.
 //!
-//! P1 keeps the old page renders (and their helpers) until P2–P9 replace them, so the module
-//! allows the temporary dead code P10 removes.
-#![allow(dead_code)]
-
 use gpui::prelude::*;
 use gpui::*;
 
-use crate::state::{AppState, Sheet, Tab};
+use crate::state::{AppState, Sheet};
 
 pub mod about;
 pub mod add_host;
@@ -31,11 +27,6 @@ pub mod terminal;
 pub mod title_bar;
 pub mod transfers;
 pub mod update_prompt;
-
-/// The accent comes from the theme global, which the app seeds from `settings.look`.
-pub fn accent(cx: &App) -> Rgba {
-    tenkai_app::theme::accent(cx)
-}
 
 /// `#rrggbb` → `0xrrggbb`.
 pub fn hex_color(hex: &str) -> u32 {
@@ -251,90 +242,4 @@ impl Render for Shell {
                 |shell, prompt| shell.child(prompt),
             )
     }
-}
-
-/// A page heading kept for the old page renders the later pieces still delete.
-pub fn page_heading(
-    title: &str,
-    piece: &str,
-    note: &str,
-    theme: &tenkai_app::theme::Theme,
-) -> Div {
-    let fg = theme.fg;
-    let muted = theme.muted;
-    let wash = theme.wash(0.06);
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .text_xl()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(fg)
-                        .child(title.to_string()),
-                )
-                .child(
-                    div()
-                        .px_2()
-                        .py_0p5()
-                        .rounded_full()
-                        .bg(wash)
-                        .text_xs()
-                        .text_color(muted)
-                        .child(piece.to_string()),
-                ),
-        )
-        .child(div().text_sm().text_color(muted).child(note.to_string()))
-}
-
-/// A plain card shell. Callers set the surface and border from the theme.
-pub fn card() -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .p_4()
-        .rounded_xl()
-        .border_1()
-}
-
-/// A button that switches to `tab`. Shared by the old page renders the later pieces replace.
-pub fn link(
-    state: &Entity<AppState>,
-    tab: Tab,
-    label: impl Into<String>,
-    theme: &tenkai_app::theme::Theme,
-    cx: &Context<Shell>,
-) -> Stateful<Div> {
-    let entity = state.clone();
-    let label = label.into();
-    let text = theme.fg;
-    let wash = theme.wash(0.06);
-    let hover = theme.wash(0.12);
-    div()
-        .id(ElementId::Name(
-            format!("link-{}-{label}", tab as usize).into(),
-        ))
-        .px_3()
-        .py_1p5()
-        .rounded_md()
-        .bg(wash)
-        .text_sm()
-        .text_color(text)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .child(label)
-        .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
-            entity.update(cx, |state, cx| {
-                state.show(tab);
-                cx.notify();
-            });
-        }))
 }

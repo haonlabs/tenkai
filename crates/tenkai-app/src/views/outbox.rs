@@ -155,16 +155,12 @@ pub fn render(
             )
         })
         .child(
-            div()
-                .flex()
-                .justify_center()
-                .mt(px(16.))
-                .child(
-                    Button::new("outbox-cancel", "Cancel")
-                        .quiet()
-                        .on_click(cancel)
-                        .render(theme),
-                ),
+            div().flex().justify_center().mt(px(16.)).child(
+                Button::new("outbox-cancel", "Cancel")
+                    .quiet()
+                    .on_click(cancel)
+                    .render(theme),
+            ),
         )
         .into_any_element()
 }

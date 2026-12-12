@@ -187,7 +187,10 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
             .child("pastes the files that arrived last into the app in front."),
     );
 
-    section.render(&theme).w(px(400.)).into_any_element()
+    section
+        .render(&theme)
+        .w(px(400.))
+        .into_any_element()
         .into_any_element()
 }
 

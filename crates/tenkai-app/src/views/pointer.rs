@@ -56,20 +56,16 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
 
     let delay = {
         let entity = state.clone();
-        Slider::new(
-            "pointer-delay",
-            "",
-            prefs.edge_delay_ms as f32 / 600.0,
-        )
-        .value_text("")
-        .on_change(move |value, _window, cx| {
-            change(
-                &entity,
-                |prefs| prefs.edge_delay_ms = ((value * 600.0 / 25.0).round() * 25.0) as u32,
-                cx,
-            );
-        })
-        .render(&theme)
+        Slider::new("pointer-delay", "", prefs.edge_delay_ms as f32 / 600.0)
+            .value_text("")
+            .on_change(move |value, _window, cx| {
+                change(
+                    &entity,
+                    |prefs| prefs.edge_delay_ms = ((value * 600.0 / 25.0).round() * 25.0) as u32,
+                    cx,
+                );
+            })
+            .render(&theme)
     };
 
     let smooth = {
@@ -184,12 +180,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn slider_row(
-    label: &str,
-    value: String,
-    slider: Div,
-    theme: &theme::Theme,
-) -> Div {
+fn slider_row(label: &str, value: String, slider: Div, theme: &theme::Theme) -> Div {
     div()
         .flex()
         .flex_row()

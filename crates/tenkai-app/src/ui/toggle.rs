@@ -95,7 +95,7 @@ impl Toggle {
                     .flex_col()
                     .child(
                         gpui::div()
-                            .text_size(px(13.))
+                            .text_size(px(14.))
                             .text_color(theme.fg)
                             .font_family(fonts::BODY)
                             .child(label),
@@ -104,7 +104,7 @@ impl Toggle {
                         el.child(
                             gpui::div()
                                 .mt(px(2.))
-                                .text_size(px(11.))
+                                .text_size(px(12.))
                                 .text_color(theme.faint)
                                 .font_family(fonts::BODY)
                                 .child(hint),

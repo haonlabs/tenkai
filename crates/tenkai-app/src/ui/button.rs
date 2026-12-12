@@ -16,7 +16,9 @@ pub enum ButtonVariant {
     Primary,
     /// Accent-filled (the amber glow): pairing, crossing, starting something.
     Accent,
-    /// Outlined: secondary actions.
+    /// 1 px ring, foreground text: the second action in a row.
+    Secondary,
+    /// Text only, muted: a link-like action.
     Quiet,
     /// Destructive actions, e.g. forgetting a device.
     Danger,
@@ -48,6 +50,10 @@ impl Button {
     pub fn variant(mut self, variant: ButtonVariant) -> Self {
         self.variant = variant;
         self
+    }
+
+    pub fn secondary(self) -> Self {
+        self.variant(ButtonVariant::Secondary)
     }
 
     pub fn quiet(self) -> Self {
@@ -97,6 +103,12 @@ impl Button {
         ) = match self.variant {
             ButtonVariant::Primary => (theme.ink, theme.fg, None, None),
             ButtonVariant::Accent => (theme.ink, theme.accent, None, None),
+            ButtonVariant::Secondary => (
+                theme.fg,
+                gpui::rgba(0x00000000),
+                Some(theme.line),
+                Some(theme.wash(0.06)),
+            ),
             ButtonVariant::Quiet => (
                 theme.muted,
                 gpui::rgba(0x00000000),

@@ -443,11 +443,10 @@ fn fix_card(
         theme.danger
     };
 
-    let mut allow = secondary_button("about-fix", button, allowed || busy, theme);
+    let mut allow = secondary_button("about-fix", button, allowed || busy);
     if !(allowed || busy) {
         let entity = state.clone();
         allow = allow.on_click(move |_, _, cx| {
-            tenkai_app::sound::tick();
             UI.with(|ui| ui.borrow_mut().fix = Fix::Busy);
             entity.update(cx, |_, cx| cx.notify());
             let core = entity.read(cx).core.clone();
@@ -499,7 +498,7 @@ fn fix_card(
                     .flex_row()
                     .items_center()
                     .gap_3()
-                    .child(allow)
+                    .child(allow.render(theme))
                     .child(
                         div()
                             .text_size(px(12.))
@@ -579,9 +578,8 @@ fn diagnostics_card(theme: &tenkai_app::theme::Theme, ui: &Ui, state: &Entity<Ap
     };
 
     let entity = state.clone();
-    let mut copy = secondary_button("about-diagnostics", "Copy diagnostics", busy, theme);
+    let mut copy = secondary_button("about-diagnostics", "Copy diagnostics", busy);
     copy = copy.on_click(move |_, _, cx| {
-        tenkai_app::sound::tick();
         let entity = entity.clone();
         let core = entity.read(cx).core.clone();
         UI.with(|ui| ui.borrow_mut().diagnostics = Diag::Busy);
@@ -614,7 +612,7 @@ fn diagnostics_card(theme: &tenkai_app::theme::Theme, ui: &Ui, state: &Entity<Ap
                 .flex_row()
                 .items_center()
                 .gap_3()
-                .child(copy)
+                .child(copy.render(theme))
                 .child(div().text_size(px(12.)).text_color(color).child(status)),
         )
 }
@@ -889,35 +887,13 @@ pub(super) fn text_button(
         .child(label.into())
 }
 
-/// A ringed secondary button: 1 px `line` ring and `fg` text. A disabled one keeps its ring and
-/// drops the text to `muted`, as "Allow Accessibility" reads once allowed in the About sheet.
+/// The ringed secondary button the About sheet uses.
 fn secondary_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     disabled: bool,
-    theme: &tenkai_app::theme::Theme,
-) -> Stateful<Div> {
-    let wash = theme.wash(0.06);
-    let mut button = div()
-        .id(id)
-        .role(Role::Button)
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(34.))
-        .px(px(16.))
-        .rounded_full()
-        .border_1()
-        .border_color(theme.line)
-        .font_family(tenkai_app::fonts::BODY)
-        .font_weight(FontWeight::MEDIUM)
-        .text_size(px(14.))
-        .text_color(if disabled { theme.muted } else { theme.fg })
-        .child(label.into());
-    if !disabled {
-        button = button.cursor_pointer().hover(move |s| s.bg(wash));
-    }
-    button
+) -> Button {
+    Button::new(id, label).secondary().disabled(disabled)
 }
 
 fn section_heading(theme: &tenkai_app::theme::Theme, text: &str) -> Div {

@@ -134,12 +134,7 @@ fn header(
         .child(about)
 }
 
-fn tabs(
-    state: &Entity<AppState>,
-    current: Tab,
-    theme: &Theme,
-    cx: &mut Context<Shell>,
-) -> Div {
+fn tabs(state: &Entity<AppState>, current: Tab, theme: &Theme, cx: &mut Context<Shell>) -> Div {
     let mut row = div().flex().flex_row().items_center().gap_2();
     for (index, tab) in Tab::ALL.into_iter().enumerate() {
         let selected = tab == current;

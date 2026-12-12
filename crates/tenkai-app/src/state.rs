@@ -15,7 +15,7 @@ use tenkai_core::{
         transfer::TransferEvent,
     },
     platform::{Edge, Rect},
-    settings::{Look, Motion},
+    settings::Look,
 };
 
 /// The three tabs in the header. Every old sidebar page now lives in one of these.
@@ -148,6 +148,8 @@ pub struct TransferRow {
     pub state: TransferState,
     /// when the row first appeared, for the speed and time-left estimate
     pub start: Instant,
+    /// when it finished; the card fades it out.
+    pub ended: Option<Instant>,
 }
 
 /// A crossing in progress, for the title bar and Home.
@@ -168,14 +170,12 @@ pub struct RemotePanel {
     pub mic: bool,
     pub mirror: bool,
     /// a Core call for this panel is still running
-    #[allow(dead_code)] // used by the Remote panel P4 fills in
     pub busy: bool,
     pub error: Option<String>,
 }
 
 impl RemotePanel {
     /// Point the panel at `device`. A different device starts with everything off and no error.
-    #[allow(dead_code)] // the tile and Terminal button call this once the panel has a slot
     pub fn select(&mut self, device: &str) {
         if self.device.as_deref() != Some(device) {
             *self = Self::default();
@@ -385,7 +385,6 @@ impl AppState {
         peers
     }
 
-    #[allow(dead_code)] // device rows and pairing prompts still use this
     pub fn is_paired(&self, fingerprint: &str) -> bool {
         self.device
             .paired
@@ -417,7 +416,6 @@ impl AppState {
     }
 
     /// Accent, motion and glow strength (Calibrate's controls).
-    #[allow(dead_code)] // the Feel and panel look controls use this
     pub fn set_look(&mut self, look: Look) {
         self.look = look;
         let mut s = self.core.state.lock().unwrap();
@@ -455,16 +453,19 @@ impl AppState {
                     total,
                     state: TransferState::Active,
                     start,
+                    ended: None,
                 };
             }
             TransferEvent::Sent { id } => {
                 if let Some(row) = self.transfers.iter_mut().find(|r| r.id == id) {
                     row.state = TransferState::Sent;
+                    row.ended = Some(Instant::now());
                 }
             }
             TransferEvent::File { id, path } => {
                 if let Some(row) = self.transfers.iter_mut().find(|r| r.id == id) {
                     row.state = TransferState::Saved(path);
+                    row.ended = Some(Instant::now());
                 }
             }
             TransferEvent::Failed {
@@ -483,6 +484,7 @@ impl AppState {
                     total,
                     state: TransferState::Failed(error),
                     start,
+                    ended: Some(Instant::now()),
                 };
             }
             // clipboard payloads and drag manifests are for other pieces
@@ -505,6 +507,7 @@ impl AppState {
                     total: 0,
                     state: TransferState::Active,
                     start: Instant::now(),
+                    ended: None,
                 });
                 // the Transfers screen is a short stack, as the React panel was
                 if self.transfers.len() > 4 {
@@ -519,27 +522,6 @@ impl AppState {
     /// Drop a finished (or cancelled) row: the ✕ on the Transfers screen.
     pub fn dismiss_transfer(&mut self, id: u64) {
         self.transfers.retain(|row| row.id != id);
-    }
-
-    /// The whole look in one line, for the stub pages that only report it.
-    #[allow(dead_code)] // P6: the old Portal page was the last caller; P10 removes this.
-    pub fn look_line(&self) -> String {
-        format!(
-            "{} · {} · opacity {:.2} · width {:.1} · {}",
-            self.look.color.hex(),
-            match self.look.motion {
-                Motion::Ripple => "ripple",
-                Motion::Pulse => "pulse",
-                Motion::Calm => "calm",
-            },
-            self.look.opacity,
-            self.look.width,
-            if self.look.auto_hide {
-                "auto-hide"
-            } else {
-                "always visible"
-            },
-        )
     }
 }
 
@@ -722,6 +704,10 @@ mod tests {
         assert_eq!(app.transfers[0].done, 60);
         app.apply(Event::Transfer(TransferEvent::Sent { id: 1 }));
         assert_eq!(app.transfers[0].state, TransferState::Sent);
+        assert!(
+            app.transfers[0].ended.is_some(),
+            "a finished row starts its fade clock"
+        );
         app.apply(Event::Transfer(TransferEvent::Failed {
             id: 2,
             outgoing: false,
@@ -826,12 +812,7 @@ mod tests {
             assert_eq!(Place::parse(tab.label()), Some(Place::Tab(tab)));
             assert!(!tab.label().is_empty());
         }
-        for sheet in [
-            Sheet::About,
-            Sheet::Update,
-            Sheet::Outbox,
-            Sheet::Terminal,
-        ] {
+        for sheet in [Sheet::About, Sheet::Update, Sheet::Outbox, Sheet::Terminal] {
             assert_eq!(
                 Place::parse(sheet.label()),
                 Some(Place::Sheet(sheet)),

@@ -18,10 +18,10 @@ use super::Shell;
 use crate::state::AppState;
 use tenkai_app::theme::Theme;
 
-/// Height on macOS leaves room for the traffic lights at their current position;
+/// The design's 28 px strip, which still fits the traffic lights;
 /// Windows uses the compact strip from the React app.
 #[cfg(target_os = "macos")]
-const HEIGHT: f32 = 52.0;
+const HEIGHT: f32 = 28.0;
 #[cfg(not(target_os = "macos"))]
 const HEIGHT: f32 = 32.0;
 

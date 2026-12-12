@@ -14,6 +14,7 @@ use tenkai_core::Core;
 
 use super::Shell;
 use super::devices::Snapshot;
+use tenkai_app::fonts;
 use tenkai_app::theme::Theme;
 use tenkai_app::ui::{Button, TextInput};
 
@@ -28,14 +29,6 @@ struct AddState {
 
 thread_local! {
     static ADD: RefCell<AddState> = RefCell::new(AddState::default());
-}
-
-fn mono() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "Menlo"
-    } else {
-        "Consolas"
-    }
 }
 
 /// The Devices tab's "Not showing up?" disclosure.
@@ -79,9 +72,9 @@ pub fn disclosure(
             .into_any_element()
     };
 
-    let mut root = div().flex().flex_col().gap_3().w_full().child(header);
+    let mut root = div().flex().flex_col().gap_3().child(header);
     if empty {
-        root = root.mt_4();
+        root = root.mt_4().w_full();
     }
     if open {
         let input = input(state, cx);
@@ -100,9 +93,11 @@ fn input(state: &Entity<AppState>, cx: &mut Context<Shell>) -> Entity<TextInput>
     }
     let notify = state.clone();
     let input = cx.new(|cx| {
-        TextInput::new("192.168.1.20", cx).on_change(move |_value, _window, cx| {
-            notify.update(cx, |_, cx| cx.notify());
-        })
+        TextInput::new("192.168.1.20", cx)
+            .mono()
+            .on_change(move |_value, _window, cx| {
+                notify.update(cx, |_, cx| cx.notify());
+            })
     });
     ADD.with(|add| add.borrow_mut().input = Some(input.clone()));
     input
@@ -121,7 +116,7 @@ fn form(
     let field = input.clone();
     let add_state = state.clone();
     let add = Button::new("add-host-add", "Add")
-        .quiet()
+        .secondary()
         .disabled(!can_add)
         .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
             let ip = field.read(cx).value().trim().to_string();
@@ -163,7 +158,7 @@ fn form(
                 .child("This device's address: ")
                 .child(
                     div()
-                        .font_family(mono())
+                        .font_family(fonts::MONO)
                         .text_color(theme.fg)
                         .child(ips_text(&snap.ips)),
                 ),

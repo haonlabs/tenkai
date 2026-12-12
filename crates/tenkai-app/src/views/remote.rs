@@ -111,7 +111,7 @@ pub fn controls(state: &Entity<AppState>, fingerprint: &str, cx: &Context<Shell>
 
     column = column.child(
         Button::new("remote-share", "Open its shared folder")
-            .quiet()
+            .secondary()
             .disabled(busy)
             .on_click({
                 let entity = state.clone();

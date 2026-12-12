@@ -300,6 +300,7 @@ pub fn demo(cx: &mut App, state: Entity<AppState>) {
                 total: 100,
                 state: crate::state::TransferState::Active,
                 start: std::time::Instant::now(),
+                ended: None,
             });
         });
     }

@@ -465,10 +465,6 @@ fn perform(
     }
 }
 
-fn who(state: &Entity<AppState>, cx: &App) -> Arc<Core> {
-    state.read(cx).core.clone()
-}
-
 /// The Devices tab body: hint line, tiles (or the empty card), the add-by-IP disclosure and the
 /// selected device's panel.
 pub fn devices_section(
@@ -492,7 +488,9 @@ pub fn devices_section(
     }
 
     if snap.peers.is_empty() && snap.offline.is_empty() {
-        root = root.child(empty_state(snap, theme));
+        root = root
+            .child(empty_state(snap, theme))
+            .child(add_host::disclosure(state, cx, theme));
     } else {
         let mut grid = div().flex().flex_row().flex_wrap().gap_4();
         for peer in &snap.peers {
@@ -501,11 +499,22 @@ pub fn devices_section(
         for paired in &snap.offline {
             grid = grid.child(offline_tile(snap, paired, state, theme));
         }
-        root = root.child(grid);
+        // The "Not showing up?" link shares the tile row's trailing space, as in the design,
+        // instead of adding a row between the tiles and the panel.
+        root = root.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_end()
+                .gap_4()
+                .child(grid.flex_1().min_w_0())
+                .child(
+                    div()
+                        .flex_none()
+                        .child(add_host::disclosure(state, cx, theme)),
+                ),
+        );
     }
-
-    // The disclosure sits between the tiles and the panel, right-aligned when there are tiles.
-    root = root.child(add_host::disclosure(state, cx, theme));
 
     if let Some(panel) = selected_panel(snap, state, core, theme, window, cx) {
         root = root.child(panel);
@@ -810,7 +819,7 @@ fn selected_panel(
         );
         actions = actions.child(
             Button::new("device-send", "Send files…")
-                .quiet()
+                .secondary()
                 .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                     perform(
                         Action::SendFiles,
@@ -824,7 +833,7 @@ fn selected_panel(
         );
         actions = actions.child(
             Button::new("device-terminal", "Terminal")
-                .quiet()
+                .secondary()
                 .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                     terminal_state.update(cx, |state, cx| {
                         state.remote.select(&terminal_fp);
@@ -1383,11 +1392,6 @@ pub fn mark(seed: &str, mood: Mood, is_self: bool, size: f32, theme: &Theme) -> 
 
 pub fn self_mark(seed: &str, size: f32, theme: &Theme) -> Div {
     mark(seed, Mood::Idle, true, size, theme)
-}
-
-/// A themed card with a labelled rule, matching Home's Areas in the React app.
-pub fn section(title: &str, note: &str, _theme: &Theme) -> tenkai_app::ui::Section {
-    tenkai_app::ui::Section::new(title.to_string()).subtitle(note.to_string())
 }
 
 #[cfg(test)]

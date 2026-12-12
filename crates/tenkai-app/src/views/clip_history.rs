@@ -146,9 +146,19 @@ pub fn render(
         );
     }
 
-    let mut card = div().flex().flex_col().gap_3().child(
-        div().font_family(tenkai_app::fonts::DISPLAY).text_size(px(19.)).font_weight(FontWeight::BOLD).text_color(theme.fg).child("Recent clipboard")
-    ).child(list);
+    let mut card = div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            div()
+                .font_family(tenkai_app::fonts::DISPLAY)
+                .text_size(px(19.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(theme.fg)
+                .child("Recent clipboard"),
+        )
+        .child(list);
     if let Some(error) = &ui.error {
         card = card.child(
             div()
@@ -158,7 +168,14 @@ pub fn render(
         );
     }
 
-    card.w(px(288.)).p(px(20.)).rounded(theme.card_radius()).bg(theme.raised).border_1().border_color(theme.line).shadow(theme.card_shadow.clone()).into_any_element()
+    card.w(px(288.))
+        .p(px(20.))
+        .rounded(theme.card_radius())
+        .bg(theme.raised)
+        .border_1()
+        .border_color(theme.line)
+        .shadow(theme.card_shadow.clone())
+        .into_any_element()
 }
 
 fn thumbnail(id: u64, preview: &str) -> Option<Arc<RenderImage>> {

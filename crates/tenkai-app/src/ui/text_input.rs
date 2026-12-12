@@ -89,6 +89,7 @@ pub struct TextInput {
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
     on_change: Option<Change>,
+    mono: bool,
 }
 
 impl TextInput {
@@ -104,7 +105,14 @@ impl TextInput {
             last_bounds: None,
             is_selecting: false,
             on_change: None,
+            mono: false,
         }
+    }
+
+    /// Draw the field in the monospace face (addresses, ports).
+    pub fn mono(mut self) -> Self {
+        self.mono = true;
+        self
     }
 
     pub fn value(&self) -> &str {
@@ -735,7 +743,7 @@ impl Render for TextInput {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .cursor(CursorStyle::IBeam)
-            .font_family(fonts::BODY)
+            .font_family(if self.mono { fonts::MONO } else { fonts::BODY })
             .font_weight(FontWeight::NORMAL)
             .text_size(px(13.))
             .line_height(px(20.))

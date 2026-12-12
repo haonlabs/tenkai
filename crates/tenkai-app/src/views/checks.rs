@@ -2,11 +2,10 @@
 
 use gpui::prelude::*;
 use gpui::{AnyElement, BorrowAppContext, ClickEvent, Context, ElementId, Entity, div, px};
-use tenkai_core::api::checks::Step;
 
 use super::{
     Shell,
-    pairing::{CheckState, DiagnoseUi, StepState, run_core},
+    pairing::{CheckState, DiagnoseUi, run_core},
 };
 use crate::state::AppState;
 use tenkai_app::ui::Button;
@@ -54,14 +53,6 @@ pub fn connection(state: &Entity<AppState>, fingerprint: &str, cx: &Context<Shel
         Some(CheckState::Failed(error)) => failures.push(error.clone()),
         None => {}
     }
-    if let Some(StepState::Done(steps)) = ui.and_then(|ui| ui.steps.get(fingerprint)) {
-        failures.extend(
-            steps
-                .iter()
-                .filter(|step| step.result == "failed")
-                .map(step_failure),
-        );
-    }
     let mut result = div().flex().flex_col().gap(px(3.));
     if failures.is_empty() && checked {
         result = result.child(line(
@@ -93,7 +84,7 @@ pub fn connection(state: &Entity<AppState>, fingerprint: &str, cx: &Context<Shel
                         },
                     )
                     .small()
-                    .quiet()
+                    .secondary()
                     .disabled(running)
                     .on_click(move |_event: &ClickEvent, _window, cx| {
                         cx.update_default_global::<DiagnoseUi, _>(|ui, _| {
@@ -141,8 +132,4 @@ fn line(text: impl Into<gpui::SharedString>, color: gpui::Rgba) -> gpui::Div {
         .line_height(px(17.))
         .text_color(color)
         .child(text.into())
-}
-
-fn step_failure(step: &Step) -> String {
-    format!("{}: {}", step.title, step.detail)
 }

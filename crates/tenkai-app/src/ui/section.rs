@@ -1,5 +1,5 @@
-//! `Section`: a labelled card. The heading is set in Outfit, a rule separates
-//! it from the body, and the card itself carries the raised surface and shadow.
+//! `Section`: a labelled card. The heading is set in Outfit, and the card itself
+//! carries the raised surface and shadow.
 
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, IntoElement, SharedString, px};
@@ -42,7 +42,7 @@ impl Section {
         gpui::div()
             .flex()
             .flex_col()
-            .p(px(20.))
+            .p(px(24.))
             .rounded(theme.card_radius())
             .bg(theme.raised)
             .border_1()
@@ -52,16 +52,13 @@ impl Section {
                 gpui::div()
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
-                    .pb(px(12.))
-                    .mb(px(14.))
-                    .border_b_1()
-                    .border_color(theme.line)
+                    .gap(px(4.))
+                    .mb(px(20.))
                     .child(
                         gpui::div()
                             .font_family(fonts::DISPLAY)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(16.))
+                            .text_size(px(24.))
                             .text_color(theme.fg)
                             .child(self.title),
                     )
@@ -69,7 +66,7 @@ impl Section {
                         el.child(
                             gpui::div()
                                 .font_family(fonts::BODY)
-                                .text_size(px(11.5))
+                                .text_size(px(14.))
                                 .text_color(theme.muted)
                                 .child(subtitle),
                         )

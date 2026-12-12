@@ -19,21 +19,43 @@ use tenkai_core::api::transfers::cancel;
 use super::Shell;
 use crate::state::{AppState, TransferRow, TransferState};
 
+/// How long a finished row stays before it fades away.
+const FADE: Duration = Duration::from_secs(3);
+
 pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
     let theme = theme::current_for_app(cx);
     let now = Instant::now();
     keep_clock(cx);
 
     let s = state.read(cx);
-    if s.transfers.is_empty() { return div().into_any_element(); }
+    // newest first, at most three; a finished row fades out over three seconds
+    let rows: Vec<_> = s
+        .transfers
+        .iter()
+        .rev()
+        .filter(|row| {
+            row.ended
+                .is_none_or(|ended| now.saturating_duration_since(ended) < FADE)
+        })
+        .take(3)
+        .collect();
+    if rows.is_empty() {
+        return div().into_any_element();
+    }
     let mut stack = div().flex().flex_col().gap_2().w(px(320.));
 
-    // newest first, as the React stack showed them
-    for row in s.transfers.iter().rev() {
+    for row in rows {
         stack = stack.child(transfer_row(row, now, &theme, state, cx));
     }
 
-    stack.p(px(14.)).rounded(px(16.)).bg(theme.raised).border_1().border_color(theme.line).shadow(theme.pop_shadow.clone()).into_any_element()
+    stack
+        .p(px(14.))
+        .rounded(px(16.))
+        .bg(theme.raised)
+        .border_1()
+        .border_color(theme.line)
+        .shadow(theme.pop_shadow.clone())
+        .into_any_element()
 }
 
 fn transfer_row(
@@ -105,11 +127,17 @@ fn transfer_row(
         );
     }
 
+    let opacity = row.ended.map_or(1.0, |ended| {
+        1.0 - (now.saturating_duration_since(ended).as_secs_f32() / FADE.as_secs_f32())
+            .clamp(0.0, 1.0)
+    });
+
     div()
         .flex()
         .flex_col()
         .gap_2()
         .p_3p5()
+        .opacity(opacity)
         .rounded(theme.node_radius())
         .bg(theme.raised)
         .border_1()
@@ -136,11 +164,11 @@ fn transfer_row(
         )
         .child(
             div()
-        .h(px(4.))
+                .h(px(4.))
                 .w_full()
                 .rounded_full()
                 .overflow_hidden()
-        .bg(theme.wash(0.08))
+                .bg(theme.wash(0.08))
                 .child(div().h_full().rounded_full().bg(bar).w(relative(pct))),
         )
         .child(footer)
@@ -219,7 +247,6 @@ fn duration(secs: f64) -> String {
         format!("{:.0} min", (secs / 60.0).ceil())
     }
 }
-
 
 /// One repaint a second while this screen is open, so "time left" follows the clock between
 /// progress events. Started once per shell; a new window gets its own clock.

@@ -28,7 +28,7 @@ use tenkai_core::{
 
 use tenkai_app::{fonts, theme, theme::Theme, ui::Slider};
 
-use super::{rgba_from_hex, Shell};
+use super::{Shell, rgba_from_hex};
 use crate::{
     state::{AppState, TransferState},
     windows::overlay::{PILL_DEPTH, PILL_REACH},
@@ -325,7 +325,6 @@ enum HealthState {
 
 struct Health {
     state: HealthState,
-    label: &'static str,
     reason: Option<String>,
 }
 
@@ -336,7 +335,6 @@ fn doorway_health(state: &AppState, fp: Option<&str>) -> Health {
         // the band is the way back to whoever drives this computer: always open
         return Health {
             state: HealthState::Ready,
-            label: "Open",
             reason: None,
         };
     };
@@ -356,25 +354,21 @@ fn doorway_health(state: &AppState, fp: Option<&str>) -> Health {
     match peer {
         None => Health {
             state: HealthState::Offline,
-            label: "Offline",
             // an offline doorway keeps its faint glow, like React: there is no reason to explain
             reason: None,
         },
         Some(peer) if peer.info.proto != me.proto => Health {
             state: HealthState::Update,
-            label: "Needs update",
             reason: Some(format!(
                 "{alias} needs a Tenkai update: install the newest Tenkai on both devices."
             )),
         },
         Some(peer) if !peer.info.controllable => Health {
             state: HealthState::Setup,
-            label: "Needs setup",
             reason: Some(format!("{alias} isn't ready. {}", setup_how(&peer.info.os))),
         },
         Some(_) => Health {
             state: HealthState::Ready,
-            label: "Ready",
             reason: None,
         },
     }
