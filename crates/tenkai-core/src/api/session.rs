@@ -436,6 +436,8 @@ impl kvm::Sink for EngineSink {
             }
         ) {
             DRIVER_UPS.fetch_add(1, Ordering::SeqCst);
+            // the band only caught input for a carried drag: the driver letting go gives it back
+            self.host.set_click_through(BAND, true);
         }
         self.engine.inject(e);
     }
@@ -479,6 +481,30 @@ struct Door {
     band: bool,
 }
 
+/// A carried drag caught its synthetic press on `press`'s overlay. Once that button is up, the
+/// overlay must go back to click-through, or it keeps swallowing clicks at the edge for good. A
+/// press the OS has not reported down yet gets a grace (`expired`) so handing the overlay back
+/// cannot make the synthetic press fall through to the app beneath it. Returns the overlay to give
+/// back, unless the tracker still owns it for a drag of its own.
+fn carried_press_done(
+    press: &mut Option<String>,
+    button_down: bool,
+    seen_down: &mut bool,
+    expired: bool,
+    interactive: Option<&str>,
+) -> Option<String> {
+    press.as_ref()?;
+    if button_down {
+        *seen_down = true;
+        return None;
+    }
+    if !*seen_down && !expired {
+        return None;
+    }
+    let label = press.take().expect("checked above");
+    (interactive != Some(label.as_str())).then_some(label)
+}
+
 /// 60 Hz loop: cursor → portal samples → click-through toggle, local glow event, UDP telemetry, crossings.
 async fn track(core: Arc<Core>) {
     let Ok(sock) = telemetry::sender().await else {
@@ -488,6 +514,10 @@ async fn track(core: Arc<Core>) {
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // overlay currently catching input; overlay + device whose glow is lit
     let (mut interactive, mut streaming) = (None::<String>, None::<(String, String)>);
+    // overlay held open by a drag that came back with the cursor, whether its button was seen
+    // down, and when that press was made
+    let (mut carrying, mut carry_down, mut carry_since) =
+        (None::<String>, false, std::time::Instant::now());
     let remote = &DRIVING;
     // cursor lock key edge, last lock state shown, since when the cursor rests on a portal edge
     let (mut lock_key, mut shown_lock, mut resting) = (false, false, None::<std::time::Instant>);
@@ -514,6 +544,10 @@ async fn track(core: Arc<Core>) {
                 core.free_driven();
             }
             if let Some(label) = interactive.take() {
+                core.host.set_click_through(&label, true);
+            }
+            let carried = core.state.lock().unwrap().carry_press.take();
+            if let Some(label) = carried {
                 core.host.set_click_through(&label, true);
             }
             if let Some((label, _)) = streaming.take() {
@@ -565,6 +599,14 @@ async fn track(core: Arc<Core>) {
             (doors, s.settings.cursor)
         };
         if doors.is_empty() {
+            // no doorway left to own an overlay: nothing may keep catching input
+            if let Some(label) = interactive.take() {
+                core.host.set_click_through(&label, true);
+            }
+            let carried = core.state.lock().unwrap().carry_press.take();
+            if let Some(label) = carried {
+                core.host.set_click_through(&label, true);
+            }
             continue;
         }
         let driving = remote.load(Ordering::SeqCst);
@@ -613,6 +655,11 @@ async fn track(core: Arc<Core>) {
             core.emit(Event::Lock(locked));
         }
         if driving {
+            // Input is on the other computer: no overlay here may keep catching clicks while away,
+            // and the drag that carried the cursor over is over the moment the session starts.
+            if let Some(label) = interactive.take() {
+                core.host.set_click_through(&label, true);
+            }
             // The pointer is on the other computer: the last `Hover`/`Proximity` before the
             // crossing must not keep this screen (or the device behind the portal) glowing for
             // the whole session. Settle both; this screen shows its own pointer again on return.
@@ -649,6 +696,26 @@ async fn track(core: Arc<Core>) {
         let Some(c) = probe.or_else(|| core.engine.cursor()) else {
             continue;
         };
+        // A drag that came back with the cursor caught its synthetic press on an overlay. The tracker
+        // never saw that press begin, so it gives the overlay back itself once the button is up.
+        let announced = core.state.lock().unwrap().carry_press.clone();
+        if announced != carrying {
+            carrying = announced;
+            carry_down = false;
+            carry_since = std::time::Instant::now();
+        }
+        if let Some(label) = carried_press_done(
+            &mut carrying,
+            c.button_down,
+            &mut carry_down,
+            // ponytail: a fixed grace instead of hearing the OS deliver the press; a host slower than
+            // this could still leak the click, but the overlay can never stay hot forever.
+            carry_since.elapsed() >= Duration::from_millis(250),
+            interactive.as_deref(),
+        ) {
+            core.state.lock().unwrap().carry_press = None;
+            core.host.set_click_through(&label, true);
+        }
         // A driven session parks the cursor at its entry edge when it ends, and a game can hold or warp the
         // pointer where it likes: neither is this user pushing a portal. `left_behind` clears on the first
         // real move of the local mouse; `cursor_is_free` is false while an app hides or confines the pointer.
@@ -842,5 +909,50 @@ async fn track(core: Arc<Core>) {
         if let Some(to) = to {
             telemetry::send(&sock, to, &packet).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::carried_press_done;
+
+    #[test]
+    fn a_carried_drag_gives_its_overlay_back_once_the_button_is_up() {
+        let mut press = Some("portal-a".to_string());
+        let mut seen = false;
+        // not delivered yet: the overlay must keep the synthetic press
+        assert_eq!(
+            carried_press_done(&mut press, false, &mut seen, false, None),
+            None
+        );
+        // held: the carried drag still owns the overlay
+        assert_eq!(
+            carried_press_done(&mut press, true, &mut seen, false, None),
+            None
+        );
+        assert!(seen);
+        // released: back to click-through, so clicks near the edge work again
+        assert_eq!(
+            carried_press_done(&mut press, false, &mut seen, false, None),
+            Some("portal-a".into())
+        );
+        assert!(press.is_none());
+
+        // a release that beat the press is still handed back once the grace expired
+        let mut press = Some("portal-b".to_string());
+        let mut seen = false;
+        assert_eq!(
+            carried_press_done(&mut press, false, &mut seen, true, None),
+            Some("portal-b".into())
+        );
+
+        // the tracker's own drag owns the same overlay: it restores it, not this path
+        let mut press = Some("portal-a".to_string());
+        let mut seen = true;
+        assert_eq!(
+            carried_press_done(&mut press, false, &mut seen, false, Some("portal-a")),
+            None
+        );
+        assert!(press.is_none());
     }
 }

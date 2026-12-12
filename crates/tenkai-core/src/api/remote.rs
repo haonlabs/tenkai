@@ -115,6 +115,7 @@ mod tests {
             handoff: false,
             carry: Default::default(),
             carry_window: crate::state::BAND.into(),
+            carry_press: None,
             pending: HashMap::new(),
             next_request: 0,
             recent: Vec::new(),

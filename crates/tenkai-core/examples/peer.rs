@@ -128,6 +128,7 @@ fn main() {
         handoff: false,
         carry: Default::default(),
         carry_window: tenkai_core::BAND.into(),
+        carry_press: None,
         pending: HashMap::new(),
         next_request: 0,
         recent: Vec::new(),
