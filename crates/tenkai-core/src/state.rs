@@ -57,6 +57,9 @@ pub struct State {
     pub carry: Carry,
     /// overlay the carried drag starts from (the one under the cursor)
     pub carry_window: String,
+    /// overlay that caught the synthetic press of a drag coming back with the cursor. The tracker
+    /// gives it back to click-through once that button is up; the app sets it, the tracker clears it.
+    pub carry_press: Option<String>,
     /// pairing prompts waiting for the user's answer
     pub pending: HashMap<u64, oneshot::Sender<bool>>,
     pub next_request: u64,

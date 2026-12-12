@@ -350,7 +350,7 @@ impl AppState {
             }
             Event::HoldDrag { window, step } => {
                 self.overlay(&window);
-                crate::windows::overlay::hold_drag(&window, step);
+                crate::windows::overlay::hold_drag(&self.core, &window, step);
             }
             Event::PairRequest { id, peer, code } => {
                 self.prompts.retain(|p| p.id != id);
@@ -637,6 +637,7 @@ mod tests {
             handoff: false,
             carry: Default::default(),
             carry_window: String::new(),
+            carry_press: None,
             pending: HashMap::new(),
             next_request: 0,
             recent: Vec::new(),

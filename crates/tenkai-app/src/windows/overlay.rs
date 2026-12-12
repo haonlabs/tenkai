@@ -170,12 +170,16 @@ pub fn native(label: &str) -> Option<NativeWindow> {
 
 /// The cursor came back carrying a drag: catch input on overlay `window`, press there, then start
 /// what `step` carries. The driver's button-up ends it; if that already arrived, lift it again.
-pub fn hold_drag(window: &str, step: tenkai_core::carry::Step) {
+/// `carry_press` tells the session tracker that this press is holding the overlay open, so it can
+/// hand the overlay back to click-through once the button is up (nothing else restores this).
+pub fn hold_drag(core: &tenkai_core::Core, window: &str, step: tenkai_core::carry::Step) {
     use std::sync::atomic::Ordering;
     let Some(native) = native(window) else {
         tenkai_core::journal!("drag: no overlay {window}");
         return;
     };
+    // before the overlay goes hot: the tracker must never see it catching input with no way back
+    core.state.lock().unwrap().carry_press = Some(window.to_string());
     let engine = tenkai_core::platform::engine();
     let pressed_at = tenkai_core::DRIVER_UPS.load(Ordering::SeqCst);
     if let Err(e) = engine.set_click_through(&native, false) {
