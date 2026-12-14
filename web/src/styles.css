@@ -838,6 +838,7 @@ svg text {
 .rust-sec {
   background: var(--amber);
   color: var(--ink);
+  --focus-color: var(--ink);
 }
 
 .rust-sec .container {
@@ -1404,6 +1405,10 @@ svg text {
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+
+.install-video:focus-visible {
+  outline-offset: -4px;
 }
 
 .install-play {

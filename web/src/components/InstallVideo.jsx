@@ -23,6 +23,7 @@ export default function InstallVideo() {
               preload="none"
               controls
               playsInline
+              aria-label="Tenkai install walkthrough"
               onPlay={() => setPlaying(true)}
               onPause={() => setPlaying(false)}
               onEnded={() => setPlaying(false)}
@@ -32,7 +33,12 @@ export default function InstallVideo() {
                 className="install-play"
                 type="button"
                 aria-label="Play the Tenkai install walkthrough"
-                onClick={() => videoRef.current?.play()}
+                onClick={() => {
+                  const video = videoRef.current
+                  if (!video) return
+                  video.focus()
+                  video.play()
+                }}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M8 5.8v12.4L18 12 8 5.8Z" />

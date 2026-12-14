@@ -1,8 +1,8 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-// base './' keeps every asset relative so the build works on a project Pages URL.
+// Project Pages site is published at https://haonlabs.github.io/tenkai/.
 export default defineConfig({
   plugins: [react()],
-  base: './',
+  base: '/tenkai/',
 })
