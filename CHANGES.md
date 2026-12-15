@@ -3,6 +3,26 @@
 What changed in each released version of Tenkai, newest first. The release workflow reads the version
 headings, so keep their format.
 
+## 0.11.0 — Away from home, updates, and history gestures
+
+- **Tenkai pauses by itself when no paired device is nearby.** Turn it on under Feel; when your
+  paired computer goes away Tenkai pauses, and it resumes automatically when the device returns.
+  A manual Resume while away stays put until the device comes back.
+- **Tenkai checks for updates at launch and every 6 hours.** When a new version is out, a prompt
+  appears without opening About. Choosing Later keeps that version quiet until a newer release.
+- **Microphone sharing can install its virtual cable for you.** On macOS it offers BlackHole, on
+  Windows VB-CABLE, with download progress, checksum verification and the normal admin or UAC
+  prompt, then the mic starts.
+- **A permission checklist shows what Tenkai needs before sharing.** Home and About show each OS
+  permission and link to the right settings; the same checklist appears before enabling sound, mic
+  or notification sharing.
+- **Three-finger swipe left or right on a Mac trackpad goes back or forward in the browser on the
+  Windows client.** Both computers need this version: the network protocol adds gesture values 8
+  and 9, so mixed versions do not exchange these gestures.
+- **Download buttons on the website get the latest stable release directly.** The macOS and
+  Windows buttons now download `Tenkai_aarch64.dmg` and `Tenkai_x64-setup.exe` from the latest
+  release instead of opening a release page.
+
 ## 0.10.6 — Clicks pass through on Windows
 
 - **On Windows, apps under a portal's edge strip can be clicked again.** A sidebar or anything else
