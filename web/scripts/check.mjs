@@ -1,6 +1,7 @@
 // Small runnable check for the storyboard math the page depends on.
 // Run: npm run check  (from web/)
 import assert from 'node:assert/strict'
+import { MACOS_DOWNLOAD_URL, WINDOWS_DOWNLOAD_URL } from '../src/lib/downloads.js'
 import {
   DUR,
   EASE,
@@ -151,4 +152,8 @@ const h = (t, p) => heroState(t, p)
   assert.equal(mEnd.done, 1)
 }
 
-console.log('ok: easing, stagger, pairing reels, hero loop (desktop + phone), file drag')
+// Download buttons point at stable unversioned latest-release assets.
+assert.equal(MACOS_DOWNLOAD_URL, 'https://github.com/haonlabs/tenkai/releases/latest/download/Tenkai_aarch64.dmg')
+assert.equal(WINDOWS_DOWNLOAD_URL, 'https://github.com/haonlabs/tenkai/releases/latest/download/Tenkai_x64-setup.exe')
+
+console.log('ok: easing, stagger, pairing reels, hero loop (desktop + phone), file drag, download URLs')

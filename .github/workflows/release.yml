@@ -221,11 +221,19 @@ jobs:
 
           APP=$(find artifacts -name 'Tenkai.app.tar.gz' | head -1)
           APP_SIG=$(find artifacts -name 'Tenkai.app.tar.gz.sig' | head -1)
+          DMG=$(find artifacts -name '*.dmg' | head -1)
           EXE=$(find artifacts -name '*-setup.exe' | head -1)
           EXE_SIG=$(find artifacts -name '*-setup.exe.sig' | head -1)
-          for f in "$APP" "$APP_SIG" "$EXE" "$EXE_SIG"; do
-            [[ -s "$f" ]] || { echo "Missing updater artifact (app=$APP sig=$APP_SIG exe=$EXE exesig=$EXE_SIG)"; exit 1; }
+          for f in "$APP" "$APP_SIG" "$DMG" "$EXE" "$EXE_SIG"; do
+            [[ -s "$f" ]] || { echo "Missing updater artifact (app=$APP sig=$APP_SIG dmg=$DMG exe=$EXE exesig=$EXE_SIG)"; exit 1; }
           done
+
+          # Stable unversioned aliases for the landing page's latest/download links.
+          ALIASES=$(mktemp -d)
+          cp "$DMG" "$ALIASES/Tenkai_aarch64.dmg"
+          cp "$EXE" "$ALIASES/Tenkai_x64-setup.exe"
+          ALIAS_DMG="$ALIASES/Tenkai_aarch64.dmg"
+          ALIAS_EXE="$ALIASES/Tenkai_x64-setup.exe"
 
           # Release notes: the version's section in CHANGES.md, heading removed.
           awk -v ver="$VERSION" 'index($0, "## " ver " ") == 1 { f=1; next } f && /^## / { exit } f' CHANGES.md > notes.md
@@ -246,9 +254,8 @@ jobs:
                 "windows-x86_64": {signature: $exe_sig, url: $exe_url}
               }}' > latest.json
 
-          # Checksums of everything about to be published.
-          sha256sum "$APP" "$APP_SIG" "$EXE" "$EXE_SIG" \
-            $(find artifacts -name '*.dmg') latest.json \
+          # Checksums of everything about to be published, including the aliases.
+          sha256sum "$APP" "$APP_SIG" "$EXE" "$EXE_SIG" "$DMG" "$ALIAS_DMG" "$ALIAS_EXE" latest.json \
             | sed 's#  .*/#  #' > SHA256SUMS.txt
 
           # Draft first: nothing is public until every asset is uploaded.
@@ -261,7 +268,7 @@ jobs:
           gh release upload "$TAG" --repo haonlabs/tenkai \
             "$APP" "$APP_SIG" \
             "$EXE" "$EXE_SIG" \
-            $(find artifacts -name '*.dmg') \
+            "$DMG" "$ALIAS_DMG" "$ALIAS_EXE" \
             latest.json SHA256SUMS.txt
 
           # Publish last.

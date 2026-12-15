@@ -3,6 +3,7 @@ import { Icon, PauseIcon, WindowChrome, CursorShape } from './icons.jsx'
 import { useMediaQuery, useReducedMotion } from '../lib/hooks.js'
 import { observeVisibility, visibleFraction } from '../lib/observe.js'
 import { HERO_END, HERO_POINTS, MOBILE_HERO_POINTS, heroState } from '../lib/motion.js'
+import { MACOS_DOWNLOAD_URL, WINDOWS_DOWNLOAD_URL } from '../lib/downloads.js'
 
 const PORTAL_CENTERS = { desktop: 185, compactLeft: 187.5, compactRight: 222.5 }
 const CURSOR_SCALE = { desktop: 2.0, compact: 1.8 }
@@ -478,20 +479,20 @@ export function Hero() {
         </div>
         <div className="hero-actions">
           <div className="cta-row">
-            <button type="button" className="btn btn-primary btn-download">
+            <a href={MACOS_DOWNLOAD_URL} className="btn btn-primary btn-download" rel="noopener noreferrer" download>
               <Icon name="download" color="#1B2236" size={20} sw={2.2} />
               <span className="btn-label">
                 <span>Download for macOS</span>
                 <span className="btn-sub">Apple Silicon</span>
               </span>
-            </button>
-            <button type="button" className="btn btn-secondary btn-download">
+            </a>
+            <a href={WINDOWS_DOWNLOAD_URL} className="btn btn-secondary btn-download" rel="noopener noreferrer" download>
               <Icon name="download" color="#ECEFF7" size={20} sw={2.2} />
               <span className="btn-label">
                 <span>Download for Windows</span>
                 <span className="btn-sub">x64</span>
               </span>
-            </button>
+            </a>
           </div>
           <p className="hero-note">
             {phone ? 'Tenkai runs on your computer. Open this page there to install it.' : 'No account. No cloud.'}
