@@ -15,6 +15,7 @@
 //! Quit in the menu-bar menu is the one exit, and logout/restart/shutdown are never intercepted.
 
 mod autostart;
+mod cable;
 mod host;
 mod hotkey;
 mod instance;
@@ -239,18 +240,12 @@ fn main() {
             if std::env::var_os("TENKAI_S4_FAIL").is_some() {
                 views::devices::demo_failure(&app_state, cx);
             }
-            // TENKAI_ACCESS_DEMO=denied keeps the Accessibility card up for screenshots even when
-            // the developer's terminal already has Accessibility (the usual case on a Mac).
-            if std::env::var("TENKAI_ACCESS_DEMO").ok().as_deref() == Some("denied") {
-                app_state.update(cx, |state, cx| {
-                    state.input_access = false;
-                    cx.notify();
-                });
-            }
         }
 
         spawn_event_drain(cx, app_state.clone(), &core);
         spawn_host_loop(cx, link, app_state.clone(), core.clone());
+        spawn_update_watch(cx, app_state.clone());
+        spawn_permission_watch(cx, app_state.clone());
 
         // Discovery and the watchdog run beside the session receiver and the screen tracker. Core
         // opens the band and one overlay per saved portal; `windows::overlay` builds their windows
@@ -506,27 +501,9 @@ fn main() {
 fn spawn_host_loop(cx: &mut App, link: HostLink, state: Entity<AppState>, core: Arc<Core>) {
     cx.spawn(async move |cx| {
         let mut last_refresh = Instant::now() - Duration::from_secs(5);
-        let mut last_access_check = Instant::now() - Duration::from_secs(2);
-        #[cfg(debug_assertions)]
-        let freeze_access = std::env::var_os("TENKAI_ACCESS_DEMO").is_some();
-        #[cfg(not(debug_assertions))]
-        let freeze_access = false;
         loop {
             while let Ok(request) = link.requests.try_recv() {
                 handle_host_request(cx, &link.geometry, request, state.clone()).await;
-            }
-
-            // The access card disappears (and input starts working) the moment the user flips the
-            // switch in System Settings, so check often; no restart of Tenkai is needed.
-            if !freeze_access && last_access_check.elapsed() >= Duration::from_secs(1) {
-                last_access_check = Instant::now();
-                let granted = tenkai_core::platform::input_access_granted();
-                state.update(cx, |state, cx| {
-                    if state.input_access != granted {
-                        state.input_access = granted;
-                        cx.notify();
-                    }
-                });
             }
 
             if last_refresh.elapsed() >= Duration::from_secs(2) {
@@ -557,6 +534,76 @@ fn spawn_host_loop(cx: &mut App, link: HostLink, state: Entity<AppState>, core: 
             cx.background_executor()
                 .timer(Duration::from_millis(100))
                 .await;
+        }
+    })
+    .detach();
+}
+
+/// Keep the OS permission checklist current at launch and while the app runs. macOS checks are
+/// cheap and run every second so the Home card clears as soon as a switch is turned on; Windows
+/// firewall checks spawn PowerShell, so they run in the background every 15 s.
+fn spawn_permission_watch(cx: &mut App, state: Entity<AppState>) {
+    let every = if cfg!(target_os = "windows") {
+        Duration::from_secs(15)
+    } else {
+        Duration::from_secs(1)
+    };
+    cx.spawn(async move |cx| {
+        loop {
+            let mut list = cx
+                .background_spawn(async { tenkai_core::platform::permissions() })
+                .await;
+            // TENKAI_ACCESS_DEMO=denied keeps the Accessibility card up for screenshots even when
+            // the developer's terminal already has Accessibility (the usual case on a Mac).
+            #[cfg(debug_assertions)]
+            if std::env::var("TENKAI_ACCESS_DEMO").ok().as_deref() == Some("denied")
+                && let Some(p) = list
+                    .iter_mut()
+                    .find(|p| p.id == tenkai_core::platform::PermissionId::Accessibility)
+            {
+                p.status = tenkai_core::platform::PermissionStatus::Missing;
+            }
+            state.update(cx, |state, cx| {
+                if state.permissions != list {
+                    state.permissions = list;
+                    cx.notify();
+                }
+            });
+            cx.background_executor().timer(every).await;
+        }
+    })
+    .detach();
+}
+
+/// Check for updates in the background at launch and then every six hours. A newer release opens
+/// the same Update sheet About opens, and brings the window back from the tray; a failed check or
+/// "up to date" stays quiet, an open sheet or live input session is never taken over, and "Later"
+/// keeps that version quiet for the rest of the run.
+fn spawn_update_watch(cx: &mut App, state: Entity<AppState>) {
+    /// Long enough that the first window is painted and a login is not competing with the network.
+    const FIRST_CHECK: Duration = Duration::from_secs(6);
+    /// A tray install can stay open for days; this is often enough to notice a release.
+    const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(FIRST_CHECK).await;
+        loop {
+            let found = cx
+                .background_spawn(async { updater::available_version(updater::check()) })
+                .await;
+            let mut prompt = false;
+            state.update(cx, |state, cx| {
+                let busy = state.busy_for_update();
+                if state.auto_update.should_prompt(found.as_deref(), busy) {
+                    state.open(Sheet::Update);
+                    cx.notify();
+                    prompt = true;
+                }
+            });
+            if prompt {
+                cx.update(open_main_window);
+            }
+            cx.background_executor().timer(EVERY).await;
         }
     })
     .detach();

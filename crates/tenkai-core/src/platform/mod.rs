@@ -14,6 +14,7 @@ mod growing;
 pub mod lockscreen;
 #[cfg(target_os = "macos")]
 mod macos;
+mod permissions;
 #[cfg(target_os = "macos")]
 mod vdrag_macos;
 #[cfg(target_os = "windows")]
@@ -113,10 +114,50 @@ pub use macos::{
 };
 #[cfg(target_os = "macos")]
 pub use macos::{cursor_hidden, cursor_visible, ensure_cursor_visible};
+pub use permissions::{
+    attention, feature_permission, find, missing_count, open_settings as open_permission_settings,
+    request as request_permission, required_missing_count, Feature, Permission, PermissionId,
+    PermissionStatus, Scope,
+};
+#[cfg(target_os = "windows")]
+pub(crate) use windows::firewall_status as windows_firewall_status;
 #[cfg(target_os = "windows")]
 pub use windows::{
     drag_finished, drag_started, emergency_restore, end_session_drag_cleanup, main_thread,
 };
+
+/// The permissions this OS needs, with the status each one offers.
+pub fn permissions() -> Vec<Permission> {
+    permissions::current()
+}
+
+/// Open a `x-apple.systempreferences:` or `ms-settings:` deep link with the OS handler.
+fn open_settings_url(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(url)
+            .status()
+            .map(drop)
+            .map_err(|e| format!("Couldn't open System Settings: {e}"))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("cmd")
+            .args(["/c", "start", "", url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map(drop)
+            .map_err(|e| format!("Couldn't open Settings: {e}"))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = url;
+        Err("Opening system settings is not supported here".into())
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CursorSample {
@@ -164,6 +205,10 @@ pub enum Gesture {
     ShowDesktop = 5,
     ZoomIn = 6,
     ZoomOut = 7,
+    /// the previous page in browser history (trackpad swipe with the fingers moving right)
+    HistoryBack = 8,
+    /// the next page in browser history (trackpad swipe with the fingers moving left)
+    HistoryForward = 9,
 }
 
 impl Gesture {
@@ -177,6 +222,8 @@ impl Gesture {
             ShowDesktop,
             ZoomIn,
             ZoomOut,
+            HistoryBack,
+            HistoryForward,
         ]
         .into_iter()
         .find(|g| *g as u8 == b)

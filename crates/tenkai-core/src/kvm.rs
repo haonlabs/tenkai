@@ -824,12 +824,35 @@ pub fn gesture_keys(g: Gesture, mac: bool) -> Vec<Injected> {
         (Gesture::ShowDesktop, true) => chord(&[], 0x57), // F11
         (Gesture::ZoomIn, true) => chord(&[WIN], 0x0D),   // ⌘=
         (Gesture::ZoomOut, true) => chord(&[WIN], 0x0C),  // ⌘-
+        (Gesture::HistoryBack, true) => chord(&[WIN], 0x1A), // ⌘[
+        (Gesture::HistoryForward, true) => chord(&[WIN], 0x1B), // ⌘]
         (Gesture::SpaceLeft, false) => chord(&[WIN, CTRL], 0xE04B),
         (Gesture::SpaceRight, false) => chord(&[WIN, CTRL], 0xE04D),
         (Gesture::Overview | Gesture::AppWindows, false) => chord(&[WIN], 0x0F), // Task View
         (Gesture::ShowDesktop, false) => chord(&[WIN], 0x20),                    // Win+D
         (Gesture::ZoomIn, false) => ctrl_wheel(120),
         (Gesture::ZoomOut, false) => ctrl_wheel(-120),
+        // XBUTTON1 / XBUTTON2: browsers map mouse back/forward buttons to history navigation.
+        (Gesture::HistoryBack, false) => vec![
+            Injected::Button {
+                button: 4,
+                down: true,
+            },
+            Injected::Button {
+                button: 4,
+                down: false,
+            },
+        ],
+        (Gesture::HistoryForward, false) => vec![
+            Injected::Button {
+                button: 5,
+                down: true,
+            },
+            Injected::Button {
+                button: 5,
+                down: false,
+            },
+        ],
     }
 }
 
@@ -3497,6 +3520,85 @@ mod tests {
                 else => {}
             }
         }
+    }
+
+    #[test]
+    fn history_gestures_round_trip_and_map_to_browser_navigation() {
+        use crate::platform::Gesture::*;
+        for g in [HistoryBack, HistoryForward] {
+            let msg = Msg::Input(InputEvent::Gesture { gesture: g });
+            assert_eq!(Msg::decode(&msg.encode()), Some(msg));
+            assert_eq!(Gesture::from_u8(g as u8), Some(g));
+        }
+        // Windows: mouse XBUTTON1 / XBUTTON2 (buttons 4 / 5), which browsers use for back/forward.
+        assert_eq!(
+            gesture_keys(HistoryBack, false),
+            vec![
+                Injected::Button {
+                    button: 4,
+                    down: true
+                },
+                Injected::Button {
+                    button: 4,
+                    down: false
+                },
+            ]
+        );
+        assert_eq!(
+            gesture_keys(HistoryForward, false),
+            vec![
+                Injected::Button {
+                    button: 5,
+                    down: true
+                },
+                Injected::Button {
+                    button: 5,
+                    down: false
+                },
+            ]
+        );
+        // macOS: ⌘[ / ⌘] (with ⌘ = extended Win scan 0xE05B).
+        let cmd_down = Injected::Key {
+            scan: 0xE05B,
+            down: true,
+        };
+        let cmd_up = Injected::Key {
+            scan: 0xE05B,
+            down: false,
+        };
+        assert_eq!(
+            gesture_keys(HistoryBack, true),
+            vec![
+                cmd_down.clone(),
+                Injected::Key {
+                    scan: 0x1A,
+                    down: true
+                },
+                Injected::Key {
+                    scan: 0x1A,
+                    down: false
+                },
+                cmd_up.clone(),
+            ]
+        );
+        assert_eq!(
+            gesture_keys(HistoryForward, true),
+            vec![
+                cmd_down,
+                Injected::Key {
+                    scan: 0x1B,
+                    down: true
+                },
+                Injected::Key {
+                    scan: 0x1B,
+                    down: false
+                },
+                cmd_up,
+            ]
+        );
+        // existing desktop-switch mapping stays untouched (Win+Ctrl+Left/Right)
+        assert_eq!(gesture_keys(SpaceLeft, false).len(), 6);
+        assert_eq!(gesture_keys(SpaceRight, false).len(), 6);
     }
 
     #[tokio::test]

@@ -175,6 +175,21 @@ pub fn render(
     } else if matches!(ui.phase, Phase::Downloading { .. } | Phase::Installing) {
         busy(theme, &ui.phase)
     } else if ui.version.is_some() {
+        // "Later" is the one way out of an available-update prompt; remember it so the periodic
+        // check does not bring this same version back while Tenkai stays open.
+        let later = {
+            let entity = state.clone();
+            let version = ui.version.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                entity.update(cx, |state, cx| {
+                    if let Some(version) = &version {
+                        state.auto_update.dismiss(version);
+                    }
+                    state.close_sheet();
+                    cx.notify();
+                });
+            }
+        };
         let mut column = div().flex().flex_col().items_center().gap_4().w_full();
         if !ui.notes.trim().is_empty() {
             column = column.child(notes_card(theme, &ui.notes));
@@ -187,7 +202,7 @@ pub fn render(
                     .items_center()
                     .justify_center()
                     .gap_2()
-                    .child(text_button("update-later", "Later", theme).on_click(close))
+                    .child(text_button("update-later", "Later", theme).on_click(later))
                     .child(
                         Button::new("update-install", "Update now")
                             .on_click({

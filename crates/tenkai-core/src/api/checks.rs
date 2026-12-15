@@ -531,15 +531,11 @@ impl Core {
     pub async fn firewall_status(&self) -> Result<String, String> {
         #[cfg(target_os = "windows")]
         {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            // the firewall COM API: Get-NetFirewall* takes ~8 s
-            let script = format!(
-                "$r = @((New-Object -ComObject HNetCfg.FwPolicy2).Rules | ? {{ $_.ApplicationName -eq '{}' -and $_.Direction -eq 1 -and $_.Enabled }}); \
-                 if ($r | ? Action -eq 0) {{ 'blocked' }} elseif ($r | ? {{ $_.Action -eq 1 -and ($_.Profiles -band 7) -eq 7 }}) {{ 'allowed' }} else {{ 'none' }}",
-                exe.display().to_string().replace('\'', "''")
-            );
-            let out = self.powershell(script).await?;
-            return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
+            return self
+                .handle()
+                .spawn_blocking(crate::platform::windows_firewall_status)
+                .await
+                .map_err(|e| e.to_string())?;
         }
         #[allow(unreachable_code)]
         Err("Only needed on Windows".into())

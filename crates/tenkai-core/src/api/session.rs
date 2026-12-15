@@ -116,6 +116,7 @@ impl Core {
         self.show_portal_windows(!pause::paused());
         self.spawn_kvm_receiver();
         self.start_auto_pause();
+        self.start_pause_without_peer();
         let core = self.clone();
         self.spawn(async move { track(core).await });
     }

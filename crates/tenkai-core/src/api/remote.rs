@@ -74,6 +74,13 @@ impl Core {
         audio::set_mic(self, fingerprint, on).await
     }
 
+    /// Whether the virtual cable that call apps see as a microphone is installed. The microphone
+    /// switch asks this first, so a missing cable is a dialog (offer to install it) rather than a
+    /// failed connection.
+    pub async fn mic_cable_installed(self: &Arc<Self>) -> Result<bool, String> {
+        audio::cable_present().await
+    }
+
     /// Show `fingerprint`'s notifications here (`on`) or stop.
     pub async fn set_mirroring(
         self: &Arc<Self>,

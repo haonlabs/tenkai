@@ -8,6 +8,8 @@
 
 use std::collections::HashMap;
 use std::io::Read;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 #[cfg(target_os = "macos")]
 use std::path::PathBuf;
@@ -95,8 +97,29 @@ fn public_key_text(env: impl Fn(&str) -> Option<String>, enabled: bool) -> Resul
     String::from_utf8(decoded).map_err(|e| format!("bundled update key is not text: {e}"))
 }
 
+/// Concurrent callers (About, the prompt and the automatic watcher) would otherwise hit GitHub
+/// at the same moment, e.g. at launch. One result this fresh is handed to all of them; a manual
+/// "Check again" after it still reaches the network.
+const CHECK_TTL: Duration = Duration::from_secs(5);
+
+type Check = Result<Option<Available>, String>;
+
+static LAST_CHECK: Mutex<Option<(Instant, Check)>> = Mutex::new(None);
+
 /// Fetch the feed and return the release when it is newer than this build.
-pub fn check() -> Result<Option<Available>, String> {
+pub fn check() -> Check {
+    let mut last = LAST_CHECK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, result)) = last.as_ref()
+        && at.elapsed() < CHECK_TTL
+    {
+        return result.clone();
+    }
+    let result = fetch();
+    *last = Some((Instant::now(), result.clone()));
+    result
+}
+
+fn fetch() -> Result<Option<Available>, String> {
     let Some(target) = target_key() else {
         return Err(format!(
             "updates are not published for {}-{}",
@@ -140,6 +163,39 @@ pub fn check() -> Result<Option<Available>, String> {
         url: platform.url.clone(),
         signature: platform.signature.clone(),
     }))
+}
+
+/// What an automatic check has to say to the user: a version when one is available, nothing for
+/// "up to date" and nothing for an error (an auto check must never pop an error by itself).
+pub fn available_version(result: Check) -> Option<String> {
+    match result {
+        Ok(Some(update)) => Some(update.version),
+        Ok(None) | Err(_) => None,
+    }
+}
+
+/// The automatic check's memory for this run. Clicking "Later" on a version keeps that version
+/// quiet while Tenkai stays open; a newer release may ask again.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AutoUpdate {
+    /// the version the user answered "Later" on
+    dismissed: Option<String>,
+}
+
+impl AutoUpdate {
+    /// The user clicked "Later" on `version`.
+    pub fn dismiss(&mut self, version: &str) {
+        self.dismissed = Some(version.to_string());
+    }
+
+    /// Whether a check that found `found` may open the prompt by itself. `busy` is an open sheet,
+    /// a pairing prompt or an input session: the check skips rather than take the window over.
+    pub fn should_prompt(&self, found: Option<&str>, busy: bool) -> bool {
+        let Some(version) = found else {
+            return false;
+        };
+        !busy && self.dismissed.as_deref() != Some(version)
+    }
 }
 
 /// Check, download, verify, install and relaunch. Returns `Ok(None)` when this
@@ -473,5 +529,49 @@ mod tests {
             target_key(),
             Some("darwin-aarch64") | Some("windows-x86_64")
         ));
+    }
+
+    fn available(version: &str) -> Available {
+        Available {
+            version: version.into(),
+            notes: None,
+            url: String::new(),
+            signature: String::new(),
+        }
+    }
+
+    #[test]
+    fn an_automatic_check_stays_silent_without_a_newer_release() {
+        // No update and a failed check must both leave the user alone; only a release is news.
+        let none: Result<Option<Available>, String> = Ok(None);
+        assert_eq!(available_version(none), None);
+        let error: Result<Option<Available>, String> = Err("offline".into());
+        assert_eq!(available_version(error), None);
+        assert_eq!(
+            available_version(Ok(Some(available("0.11.0")))),
+            Some("0.11.0".into())
+        );
+    }
+
+    #[test]
+    fn later_keeps_this_version_quiet_but_a_newer_release_asks_again() {
+        let mut auto = AutoUpdate::default();
+        assert!(auto.should_prompt(Some("0.11.0"), false));
+        auto.dismiss("0.11.0");
+        assert!(
+            !auto.should_prompt(Some("0.11.0"), false),
+            "Later must not bring the same prompt back"
+        );
+        assert!(
+            auto.should_prompt(Some("0.12.0"), false),
+            "a newer release is a new question"
+        );
+    }
+
+    #[test]
+    fn an_open_sheet_or_live_session_is_not_interrupted() {
+        let auto = AutoUpdate::default();
+        assert!(!auto.should_prompt(Some("0.11.0"), true));
+        assert!(!auto.should_prompt(None, false));
     }
 }

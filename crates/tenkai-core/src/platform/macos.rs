@@ -8,7 +8,7 @@ use std::{
     ffi::c_void,
     ptr::{null, null_mut},
     sync::{
-        atomic::{AtomicPtr, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
         Mutex,
     },
     time::{Duration, Instant},
@@ -55,9 +55,10 @@ const SCROLL: u32 = 22;
 const OTHER_DOWN: u32 = 25;
 const OTHER_UP: u32 = 26;
 const OTHER_DRAGGED: u32 = 27;
-// undocumented: trackpad gestures and the Dock's Spaces/Mission Control swipes
+// undocumented: trackpad gestures, the Dock's Spaces/Mission Control swipes, and fluid swipes (NSEventTypeSwipe)
 const GESTURE: u32 = 29;
 const DOCK_CONTROL: u32 = 30;
+const FLUID_TOUCH_GESTURE: u32 = 31;
 const TAP_DISABLED_TIMEOUT: u32 = 0xFFFF_FFFE;
 const TAP_DISABLED_USER: u32 = 0xFFFF_FFFF;
 
@@ -77,9 +78,19 @@ const SWIPE_MOTION: u32 = 123;
 const SWIPE_PROGRESS: u32 = 124;
 const GESTURE_PHASE: u32 = 132;
 const HID_ZOOM: i64 = 8;
+const HID_NAVIGATION_SWIPE: i64 = 16;
 const HID_DOCK_SWIPE: i64 = 23;
+const HID_FLUID_TOUCH_GESTURE: i64 = 27;
+const MOTION_HORIZONTAL: i64 = 1;
 const PHASE_BEGAN: i64 = 1;
 const PHASE_ENDED: i64 = 4;
+const PHASE_CANCELLED: i64 = 8;
+/// A horizontal 3-finger swipe must travel this fraction of the trackpad (normalized x is 0..1).
+const MT_SWIPE_TRAVEL: f64 = 0.08;
+/// Horizontal travel must dominate vertical travel, so diagonal/vertical swipes stay system gestures.
+const MT_HORIZONTAL_RATIO: f64 = 1.5;
+/// One gesture can arrive both as a CGEvent and from raw trackpad contacts; ignore the duplicate.
+const HISTORY_COOLDOWN: Duration = Duration::from_millis(350);
 
 // CGEventFlags
 const FLAG_CAPS: u64 = 0x1_0000;
@@ -154,6 +165,9 @@ extern "C" {
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
     fn CFRelease(cf: *const c_void);
+    fn CFRetain(cf: *const c_void) -> *const c_void;
+    fn CFArrayGetCount(arr: *const c_void) -> isize;
+    fn CFArrayGetValueAtIndex(arr: *const c_void, idx: isize) -> *const c_void;
     fn CFStringCreateWithCString(
         alloc: *const c_void,
         s: *const std::ffi::c_char,
@@ -184,6 +198,11 @@ extern "C" {
     fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
     fn AXIsProcessTrusted() -> bool;
 }
+#[link(name = "AVFoundation", kind = "framework")]
+extern "C" {
+    /// `AVMediaTypeAudio` (an `NSString * const`).
+    static AVMediaTypeAudio: *const objc2::runtime::AnyObject;
+}
 #[link(name = "Carbon", kind = "framework")]
 extern "C" {
     fn TISCopyCurrentKeyboardLayoutInputSource() -> Ref;
@@ -211,6 +230,13 @@ extern "C" {
         context: *mut c_void,
         work: extern "C" fn(*mut c_void),
     );
+}
+// MultitouchSupport is a private framework, loaded with dlopen so a missing or changed symbol only disables
+// its extra finger-count signal rather than failing launch.
+extern "C" {
+    fn dlopen(path: *const std::ffi::c_char, mode: i32) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
+    fn dlclose(handle: *mut c_void) -> i32;
 }
 
 /// Main (event tap) and Client (CGEventPost, silently dropped otherwise) both need Accessibility.
@@ -503,8 +529,10 @@ pub fn ensure_cursor_visible() -> bool {
 /// Everything `stop_capture` undoes except the warp; idempotent, any thread.
 fn release() {
     *CAPTURE.lock().unwrap() = None;
+    stop_multitouch();
     *MOTION.lock().unwrap() = (0.0, 0.0);
     *SCROLL_REST.lock().unwrap() = (0.0, 0.0);
+    reset_swipe();
     TAP.store(null_mut(), Ordering::SeqCst);
     let rl = RUN_LOOP.swap(null_mut(), Ordering::SeqCst);
     unsafe {
@@ -570,13 +598,59 @@ pub fn ask_input_access() {
     ask_accessibility();
 }
 
+pub const SETTINGS_ACCESSIBILITY: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+pub const SETTINGS_LOCAL_NETWORK: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
+pub const SETTINGS_MICROPHONE: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
+/// Verified against the SecurityPrivacyExtension anchors: this pane is "Screen & System Audio
+/// Recording" and has the "System Audio Recording Only" list where Tenkai appears.
+pub const SETTINGS_SYSTEM_AUDIO: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture";
+
 /// Opens System Settings → Privacy & Security → Accessibility, where the switch is.
 pub fn open_input_access_settings() -> Result<(), String> {
-    std::process::Command::new("open")
-        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-        .status()
-        .map(drop)
-        .map_err(|e| format!("Couldn't open System Settings: {e}"))
+    super::open_settings_url(SETTINGS_ACCESSIBILITY)
+}
+
+/// AVFoundation's `authorizationStatusForMediaType:` for audio:
+/// 3 = authorized, 2 = denied, 1 = restricted, 0 = not determined (macOS will ask on first use).
+pub fn microphone_status() -> super::permissions::PermissionStatus {
+    use super::permissions::PermissionStatus;
+    let Some(cls) = objc2::runtime::AnyClass::get(c"AVCaptureDevice") else {
+        return PermissionStatus::Unknown;
+    };
+    // SAFETY: AVMediaTypeAudio is an NSString constant exported by the linked framework.
+    let Some(media) = (unsafe { AVMediaTypeAudio.as_ref() }) else {
+        return PermissionStatus::Unknown;
+    };
+    // SAFETY: class method `+authorizationStatusForMediaType:` returns an NSInteger enum.
+    let raw: isize = unsafe { objc2::msg_send![cls, authorizationStatusForMediaType: media] };
+    match raw {
+        3 => PermissionStatus::Granted,
+        1 | 2 => PermissionStatus::Missing,
+        _ => PermissionStatus::Unknown,
+    }
+}
+
+/// Ask macOS for microphone access (`requestAccessForMediaType:`), which shows the system prompt
+/// the first time. Does nothing if the status is not `notDetermined`.
+pub fn request_microphone() {
+    use block2::RcBlock;
+    let Some(cls) = objc2::runtime::AnyClass::get(c"AVCaptureDevice") else {
+        return;
+    };
+    // SAFETY: AVMediaTypeAudio is an NSString constant exported by the linked framework.
+    let Some(media) = (unsafe { AVMediaTypeAudio.as_ref() }) else {
+        return;
+    };
+    let done: RcBlock<dyn Fn(objc2::runtime::Bool)> =
+        RcBlock::new(|_granted: objc2::runtime::Bool| {});
+    // SAFETY: class method `+requestAccessForMediaType:completionHandler:`.
+    let _: () = unsafe {
+        objc2::msg_send![cls, requestAccessForMediaType: media, completionHandler: &*done]
+    };
 }
 
 /// About / the access card: prompt (re-adds Tenkai to the list), then the pane itself.
@@ -704,6 +778,7 @@ impl SpatialPlatformEngine for MacEngine {
                 OTHER_DRAGGED,
                 GESTURE,
                 DOCK_CONTROL,
+                FLUID_TOUCH_GESTURE,
             ]
             .iter()
             .fold(0u64, |m, t| m | 1 << t);
@@ -735,6 +810,7 @@ impl SpatialPlatformEngine for MacEngine {
             CFRelease(tap);
         });
         if ready_rx.recv() == Ok(true) {
+            start_multitouch();
             Ok(())
         } else {
             *CAPTURE.lock().unwrap() = None;
@@ -1013,10 +1089,21 @@ unsafe extern "C" fn tap_callback(_proxy: Ref, ty: u32, event: Ref, _info: Ref) 
             let (fx, fy) = (rest.0 + fx, rest.1 + fy);
             let (dx, dy) = (fx.trunc(), fy.trunc());
             *rest = (fx - dx, fy - dy);
-            (dx != 0.0 || dy != 0.0).then_some(InputEvent::Wheel {
-                dx: dx as i32,
-                dy: dy as i32,
-            })
+            // "Swipe between pages" with three fingers arrives as a horizontal trackpad scroll, not a dock
+            // gesture. While exactly three fingers are down (or its momentum tail is fading), swallow the
+            // horizontal scroll and let the raw-contact detector emit one HistoryBack/Forward at lift-off.
+            // Two-finger horizontal scrolling is untouched: MT_THREE is false then.
+            if dx != 0.0
+                && dx.abs() >= dy.abs()
+                && (MT_THREE.load(Ordering::Relaxed) || history_recent())
+            {
+                None
+            } else {
+                (dx != 0.0 || dy != 0.0).then_some(InputEvent::Wheel {
+                    dx: dx as i32,
+                    dy: dy as i32,
+                })
+            }
         }
         KEY_DOWN | KEY_UP => {
             let code = field(KEYCODE) as u16;
@@ -1040,7 +1127,7 @@ unsafe extern "C" fn tap_callback(_proxy: Ref, ty: u32, event: Ref, _info: Ref) 
                 _ => None,
             }
         }
-        GESTURE | DOCK_CONTROL => gesture(event, field),
+        GESTURE | DOCK_CONTROL | FLUID_TOUCH_GESTURE => gesture(event, field),
         _ => None,
     };
     if let Some(e) = input {
@@ -1049,8 +1136,28 @@ unsafe extern "C" fn tap_callback(_proxy: Ref, ty: u32, event: Ref, _info: Ref) 
     null_mut() // swallow
 }
 
-/// Swipe progress summed over one Dock swipe and its motion; pinch amount since the last zoom step.
-static SWIPE: Mutex<(f64, i64, f64)> = Mutex::new((0.0, 0, 0.0));
+/// Swipe progress summed over one gesture, its motion, captured finger count, and pinch amount since last zoom step.
+struct Swipe {
+    progress: f64,
+    motion: i64,
+    fingers: i32,
+    zoom: f64,
+}
+static SWIPE: Mutex<Swipe> = Mutex::new(Swipe {
+    progress: 0.0,
+    motion: 0,
+    fingers: 0,
+    zoom: 0.0,
+});
+
+fn reset_swipe() {
+    let mut s = SWIPE.lock().unwrap();
+    s.progress = 0.0;
+    s.motion = 0;
+    s.fingers = 0;
+    s.zoom = 0.0;
+    *HISTORY.lock().unwrap() = None;
+}
 
 /// Sub-point motion (x, y) not sent yet.
 static MOTION: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
@@ -1061,45 +1168,362 @@ static SCROLL_REST: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
 /// Sub-pixel scroll (x, y) not injected yet; the wire is in 1/120 notches, injection in whole px.
 static WHEEL_REST: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
 
-/// A Spaces/Mission Control swipe (when it ends) or a pinch (every step) as a portable gesture.
+/// Horizontal swipe direction: macOS "content follows fingers", so fingers moving right go back and
+/// fingers moving left go forward. `progress` follows that same sign (positive = fingers left).
+fn horizontal_swipe_gesture(progress: f64) -> Option<Gesture> {
+    if progress == 0.0 {
+        return None;
+    }
+    Some(if progress > 0.0 {
+        Gesture::HistoryForward
+    } else {
+        Gesture::HistoryBack
+    })
+}
+
+/// NavigationSwipe / FluidTouchGesture: the page-swipe gesture itself (when macOS delivers it as a gesture).
+fn swipe_gesture(motion: i64, progress: f64) -> Option<Gesture> {
+    if motion == MOTION_HORIZONTAL {
+        horizontal_swipe_gesture(progress)
+    } else {
+        None
+    }
+}
+
+/// DockSwipe: vertical is Mission Control / App Exposé / Show Desktop. Horizontal is browser history
+/// for a three-finger swipe; four fingers keep switching Spaces on systems with that setting.
+fn dock_swipe_gesture(motion: i64, progress: f64, fingers: i32) -> Option<Gesture> {
+    if progress == 0.0 {
+        return None;
+    }
+    if motion == MOTION_HORIZONTAL {
+        if fingers == 4 {
+            return Some(if progress > 0.0 {
+                Gesture::SpaceRight
+            } else {
+                Gesture::SpaceLeft
+            });
+        }
+        return horizontal_swipe_gesture(progress);
+    }
+    match (motion, progress > 0.0) {
+        (2, false) => Some(Gesture::Overview),
+        (2, true) => Some(Gesture::AppWindows),
+        (3, true) => Some(Gesture::ShowDesktop),
+        _ => None,
+    }
+}
+
+/// A Spaces/Mission Control swipe (when it ends), a page swipe, or a pinch (every step) as a portable gesture.
 unsafe fn gesture(event: Ref, field: impl Fn(u32) -> i64) -> Option<InputEvent> {
     let mut s = SWIPE.lock().unwrap();
     let phase = field(GESTURE_PHASE);
     let g = match field(GESTURE_HID_TYPE) {
-        HID_DOCK_SWIPE => {
+        HID_DOCK_SWIPE | HID_NAVIGATION_SWIPE | HID_FLUID_TOUCH_GESTURE => {
+            let motion = field(SWIPE_MOTION);
             if phase == PHASE_BEGAN {
-                *s = (0.0, field(SWIPE_MOTION), 0.0);
+                s.progress = 0.0;
+                s.motion = motion;
+                s.fingers = mt_last_count();
+            } else if s.motion == 0 && motion != 0 {
+                s.motion = motion;
+                if s.fingers == 0 {
+                    s.fingers = mt_last_count();
+                }
             }
-            s.0 += CGEventGetDoubleValueField(event, SWIPE_PROGRESS);
-            if phase != PHASE_ENDED || s.0 == 0.0 {
+            s.progress += CGEventGetDoubleValueField(event, SWIPE_PROGRESS);
+            if phase == PHASE_CANCELLED {
+                s.progress = 0.0;
                 return None;
             }
-            // shortcut: directions follow the published field notes, unverified on hardware
-            match (s.1, s.0 > 0.0) {
-                (1, true) => Gesture::SpaceRight,
-                (1, false) => Gesture::SpaceLeft,
-                (2, false) => Gesture::Overview,
-                (2, true) => Gesture::AppWindows,
-                (3, true) => Gesture::ShowDesktop,
-                _ => return None,
+            if phase != PHASE_ENDED || s.progress == 0.0 {
+                return None;
+            }
+            let progress = std::mem::take(&mut s.progress);
+            if field(GESTURE_HID_TYPE) == HID_DOCK_SWIPE {
+                dock_swipe_gesture(s.motion, progress, s.fingers)?
+            } else {
+                swipe_gesture(s.motion, progress)?
             }
         }
         HID_ZOOM => {
-            s.2 += CGEventGetDoubleValueField(event, GESTURE_ZOOM);
+            s.zoom += CGEventGetDoubleValueField(event, GESTURE_ZOOM);
             let step = 0.15;
-            let g = if s.2 >= step {
+            let g = if s.zoom >= step {
                 Gesture::ZoomIn
-            } else if s.2 <= -step {
+            } else if s.zoom <= -step {
                 Gesture::ZoomOut
             } else {
                 return None;
             };
-            s.2 = 0.0;
+            s.zoom = 0.0;
             g
         }
         _ => return None,
     };
-    Some(InputEvent::Gesture { gesture: g })
+    drop(s);
+    if matches!(g, Gesture::HistoryBack | Gesture::HistoryForward) {
+        let g = claim_history(g)?;
+        Some(InputEvent::Gesture { gesture: g })
+    } else {
+        Some(InputEvent::Gesture { gesture: g })
+    }
+}
+
+/// Last time a HistoryBack/Forward gesture was emitted, so a CGEvent and its raw-contact twin don't double-fire.
+static HISTORY: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn claim_history(g: Gesture) -> Option<Gesture> {
+    let mut last = HISTORY.lock().unwrap();
+    let now = Instant::now();
+    if last.is_some_and(|t| now.saturating_duration_since(t) < HISTORY_COOLDOWN) {
+        return None;
+    }
+    *last = Some(now);
+    Some(g)
+}
+
+fn history_recent() -> bool {
+    HISTORY
+        .lock()
+        .unwrap()
+        .is_some_and(|t| t.elapsed() < HISTORY_COOLDOWN)
+}
+
+/// Raw trackpad contacts from MultitouchSupport. The CGEvent layer can't tell a three-finger page-swipe
+/// scroll from an ordinary two-finger horizontal scroll, so exact finger count comes from here.
+type MtContactCallback = unsafe extern "C" fn(i32, *const c_void, i32, f64, i32) -> i32;
+type MtDeviceCreateList = unsafe extern "C" fn() -> *mut c_void;
+type MtRegister = unsafe extern "C" fn(*mut c_void, MtContactCallback);
+type MtUnregister = unsafe extern "C" fn(*mut c_void, MtContactCallback);
+type MtStart = unsafe extern "C" fn(*mut c_void, i32);
+type MtStop = unsafe extern "C" fn(*mut c_void);
+
+#[derive(Clone, Copy)]
+struct MtApi {
+    handle: usize,
+    create_list: MtDeviceCreateList,
+    register: MtRegister,
+    unregister: MtUnregister,
+    start: MtStart,
+    stop: MtStop,
+}
+
+struct MtListener {
+    api: MtApi,
+    list: usize,
+    devices: Vec<usize>,
+}
+static MT_LISTENER: Mutex<Option<MtListener>> = Mutex::new(None);
+/// Exactly three fingers are down on the trackpad and moving horizontally: suppress page-swipe scrolls.
+static MT_THREE: AtomicBool = AtomicBool::new(false);
+
+struct MtState {
+    tracking: bool,
+    rejected: bool,
+    start: (f64, f64),
+    last: (f64, f64),
+    last_count: i32,
+}
+static MT_STATE: Mutex<MtState> = Mutex::new(MtState {
+    tracking: false,
+    rejected: false,
+    start: (0.0, 0.0),
+    last: (0.0, 0.0),
+    last_count: 0,
+});
+
+fn load_mt_api() -> Option<MtApi> {
+    unsafe {
+        let handle = dlopen(
+            c"/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport"
+                .as_ptr(),
+            1, // RTLD_LAZY
+        );
+        if handle.is_null() {
+            return None;
+        }
+        unsafe fn sym<T: Copy>(handle: *mut c_void, name: &std::ffi::CStr) -> Option<T> {
+            let p = dlsym(handle, name.as_ptr());
+            if p.is_null() {
+                None
+            } else {
+                Some(std::mem::transmute_copy::<*mut c_void, T>(&p))
+            }
+        }
+        let api = (|| {
+            Some(MtApi {
+                handle: handle as usize,
+                create_list: sym(handle, c"MTDeviceCreateList")?,
+                register: sym(handle, c"MTRegisterContactFrameCallback")?,
+                unregister: sym(handle, c"MTUnregisterContactFrameCallback")?,
+                start: sym(handle, c"MTDeviceStart")?,
+                stop: sym(handle, c"MTDeviceStop")?,
+            })
+        })();
+        if api.is_none() {
+            dlclose(handle);
+        }
+        api
+    }
+}
+
+fn reset_mt_state() {
+    let mut st = MT_STATE.lock().unwrap();
+    st.tracking = false;
+    st.rejected = false;
+    st.start = (0.0, 0.0);
+    st.last = (0.0, 0.0);
+    st.last_count = 0;
+    MT_THREE.store(false, Ordering::Relaxed);
+}
+
+fn start_multitouch() {
+    let mut guard = MT_LISTENER.lock().unwrap();
+    if guard.is_some() {
+        return;
+    }
+    let Some(api) = load_mt_api() else {
+        return;
+    };
+    reset_mt_state();
+    unsafe {
+        let list = (api.create_list)();
+        if list.is_null() {
+            dlclose(api.handle as *mut c_void);
+            return;
+        }
+        let mut devices = Vec::new();
+        for i in 0..CFArrayGetCount(list) {
+            let raw = CFArrayGetValueAtIndex(list, i) as *mut c_void;
+            if raw.is_null() {
+                continue;
+            }
+            CFRetain(raw);
+            (api.register)(raw, mt_contact_callback);
+            (api.start)(raw, 0);
+            devices.push(raw as usize);
+        }
+        if devices.is_empty() {
+            CFRelease(list);
+            dlclose(api.handle as *mut c_void);
+            return;
+        }
+        *guard = Some(MtListener {
+            api,
+            list: list as usize,
+            devices,
+        });
+    }
+}
+
+fn stop_multitouch() {
+    let listener = MT_LISTENER.lock().unwrap().take();
+    if let Some(l) = listener {
+        unsafe {
+            for d in l.devices {
+                let p = d as *mut c_void;
+                (l.api.unregister)(p, mt_contact_callback);
+                (l.api.stop)(p);
+                CFRelease(p);
+            }
+            CFRelease(l.list as *const c_void);
+            dlclose(l.api.handle as *mut c_void);
+        }
+    }
+    reset_mt_state();
+}
+
+fn mt_last_count() -> i32 {
+    MT_STATE.lock().unwrap().last_count
+}
+
+/// Raw horizontal travel over a three-finger touch: right goes back, left goes forward.
+fn mt_swipe_gesture(dx: f64, dy: f64) -> Option<Gesture> {
+    if dx.abs() < MT_SWIPE_TRAVEL || dx.abs() < dy.abs() * MT_HORIZONTAL_RATIO {
+        return None;
+    }
+    Some(if dx > 0.0 {
+        Gesture::HistoryBack
+    } else {
+        Gesture::HistoryForward
+    })
+}
+
+unsafe fn mt_centroid(contacts: *const c_void, num: i32) -> Option<(f64, f64)> {
+    if contacts.is_null() || num < 3 {
+        return None;
+    }
+    // MultitouchSupport's private contact struct is 96 bytes; normalized x/y floats live at offsets 32/36.
+    let base = contacts.cast::<u8>();
+    let read_f32 = |offset: usize| {
+        let mut b = [0u8; 4];
+        std::ptr::copy_nonoverlapping(base.add(offset), b.as_mut_ptr(), 4);
+        f32::from_ne_bytes(b)
+    };
+    let (mut sx, mut sy) = (0.0f32, 0.0f32);
+    for i in 0..3usize {
+        let off = i * 96;
+        sx += read_f32(off + 32);
+        sy += read_f32(off + 36);
+    }
+    Some((sx as f64 / 3.0, sy as f64 / 3.0))
+}
+
+unsafe extern "C" fn mt_contact_callback(
+    _device: i32,
+    contacts: *const c_void,
+    num: i32,
+    _timestamp: f64,
+    _frame: i32,
+) -> i32 {
+    let mut st = MT_STATE.lock().unwrap();
+    st.last_count = num;
+    if num == 0 {
+        let fire = if st.tracking && !st.rejected {
+            mt_swipe_gesture(st.last.0 - st.start.0, st.last.1 - st.start.1)
+        } else {
+            None
+        };
+        st.tracking = false;
+        st.rejected = false;
+        st.start = (0.0, 0.0);
+        st.last = (0.0, 0.0);
+        drop(st);
+        MT_THREE.store(false, Ordering::Relaxed);
+        if let Some(g) = fire {
+            emit_history_mt(g);
+        }
+        return 0;
+    }
+    if num > 3 {
+        st.rejected = true;
+        st.tracking = false;
+    } else if num == 3 && !st.rejected {
+        if let Some(p) = mt_centroid(contacts, num) {
+            if !st.tracking {
+                st.tracking = true;
+                st.start = p;
+            }
+            st.last = p;
+        }
+    }
+    let three = num == 3 && !st.rejected;
+    drop(st);
+    MT_THREE.store(three, Ordering::Relaxed);
+    0
+}
+
+fn emit_history_mt(g: Gesture) {
+    let Some(g) = claim_history(g) else {
+        return;
+    };
+    let guard = CAPTURE.lock().unwrap();
+    if let Some(c) = guard.as_ref() {
+        let _ = c
+            .out
+            .send(Captured::Input(InputEvent::Gesture { gesture: g }));
+    }
 }
 
 /// Global physical px (tao's space: each display at `origin_points * scale`) → global points.
@@ -1181,6 +1605,39 @@ mod tests {
     #[test]
     fn a_trackpad_keeps_the_fraction() {
         assert_eq!(scroll_delta(true, (0.0, 0.25), (0, 0)), (0.0, 30.0));
+    }
+
+    #[test]
+    fn horizontal_swipes_map_to_history_and_four_fingers_keep_spaces() {
+        // content follows the fingers: moving right goes back, moving left goes forward
+        assert_eq!(horizontal_swipe_gesture(-0.5), Some(Gesture::HistoryBack));
+        assert_eq!(horizontal_swipe_gesture(0.5), Some(Gesture::HistoryForward));
+        assert_eq!(horizontal_swipe_gesture(0.0), None);
+
+        // page-swipe gesture events (NavigationSwipe / FluidTouchGesture)
+        assert_eq!(swipe_gesture(1, -0.2), Some(Gesture::HistoryBack));
+        assert_eq!(swipe_gesture(1, 0.2), Some(Gesture::HistoryForward));
+        assert_eq!(swipe_gesture(2, 0.2), None);
+
+        // DockSwipe: three fingers navigate history, four fingers still switch Spaces
+        assert_eq!(dock_swipe_gesture(1, 0.4, 3), Some(Gesture::HistoryForward));
+        assert_eq!(dock_swipe_gesture(1, -0.4, 3), Some(Gesture::HistoryBack));
+        assert_eq!(dock_swipe_gesture(1, 0.4, 4), Some(Gesture::SpaceRight));
+        assert_eq!(dock_swipe_gesture(1, -0.4, 4), Some(Gesture::SpaceLeft));
+
+        // vertical Mission Control / App Exposé / Show Desktop unchanged
+        assert_eq!(dock_swipe_gesture(2, 0.5, 3), Some(Gesture::AppWindows));
+        assert_eq!(dock_swipe_gesture(2, -0.5, 3), Some(Gesture::Overview));
+        assert_eq!(dock_swipe_gesture(3, 0.5, 4), Some(Gesture::ShowDesktop));
+    }
+
+    #[test]
+    fn raw_three_finger_swipe_ignores_small_and_diagonal_movement() {
+        assert_eq!(mt_swipe_gesture(0.2, 0.01), Some(Gesture::HistoryBack));
+        assert_eq!(mt_swipe_gesture(-0.2, 0.01), Some(Gesture::HistoryForward));
+        assert_eq!(mt_swipe_gesture(0.05, 0.0), None);
+        assert_eq!(mt_swipe_gesture(0.1, 0.1), None);
+        assert_eq!(mt_swipe_gesture(0.0, 0.3), None);
     }
 
     /// Two cursors come from an imbalanced hide count: one hide, one show, and never a show the count cannot pay.

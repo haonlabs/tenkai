@@ -9,7 +9,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use tenkai_core::{DRIVING, pause};
+use tenkai_core::{DRIVING, PauseReason, pause};
 
 use crate::state::AppState;
 
@@ -55,11 +55,7 @@ fn menu(state: &AppState) -> Result<muda::Menu, String> {
     add(&muda::MenuItem::with_id("open", "Open Tenkai", true, None))?;
     add(&muda::MenuItem::with_id(
         "pause",
-        if pause::paused() {
-            "Resume Tenkai"
-        } else {
-            "Pause Tenkai"
-        },
+        pause_label(pause::paused(), pause::reason()),
         true,
         None,
     ))?;
@@ -99,6 +95,14 @@ fn menu(state: &AppState) -> Result<muda::Menu, String> {
     ))?;
     add(&muda::MenuItem::with_id("quit", "Quit Tenkai", true, None))?;
     Ok(menu)
+}
+
+fn pause_label(paused: bool, reason: Option<PauseReason>) -> &'static str {
+    match (paused, reason) {
+        (false, _) => "Pause Tenkai",
+        (true, Some(PauseReason::NoPeer)) => "Paused: no paired device nearby — Resume",
+        (true, _) => "Resume Tenkai",
+    }
 }
 
 fn control_label(alias: &str, controllable: bool) -> String {
@@ -347,6 +351,20 @@ mod tests {
         assert_eq!(
             control_label("Pixel", false),
             "Control Pixel (finish setup there)"
+        );
+    }
+
+    #[test]
+    fn the_pause_row_says_why_it_paused() {
+        assert_eq!(pause_label(false, None), "Pause Tenkai");
+        assert_eq!(
+            pause_label(true, Some(PauseReason::Manual)),
+            "Resume Tenkai"
+        );
+        assert_eq!(pause_label(true, Some(PauseReason::Auto)), "Resume Tenkai");
+        assert_eq!(
+            pause_label(true, Some(PauseReason::NoPeer)),
+            "Paused: no paired device nearby — Resume"
         );
     }
 

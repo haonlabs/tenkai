@@ -996,3 +996,53 @@ pub fn key_text(scan: u16, shift: bool, alt: bool, caps: bool) -> Typed {
         Typed::Text(text)
     }
 }
+
+/// Run a PowerShell snippet without a console window, off the UI thread.
+fn run_powershell(script: &str) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// This exe's inbound firewall rules: `blocked` (any Block rule), `allowed` (an Allow on every
+/// profile) or `none` (no rule for this exe yet). Synchronous: call off the UI thread.
+pub fn firewall_status() -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // the firewall COM API: Get-NetFirewall* takes ~8 s
+    let script = format!(
+        "$r = @((New-Object -ComObject HNetCfg.FwPolicy2).Rules | ? {{ $_.ApplicationName -eq '{}' -and $_.Direction -eq 1 -and $_.Enabled }}); \
+         if ($r | ? Action -eq 0) {{ 'blocked' }} elseif ($r | ? {{ $_.Action -eq 1 -and ($_.Profiles -band 7) -eq 7 }}) {{ 'allowed' }} else {{ 'none' }}",
+        exe.display().to_string().replace('\'', "''")
+    );
+    run_powershell(&script)
+}
+
+/// Windows' microphone privacy setting for this exe: the per-app ConsentStore entry wins over the
+/// global desktop-apps value. `Unknown` when neither key exists (no reliable answer yet).
+pub fn microphone_status() -> super::permissions::PermissionStatus {
+    use super::permissions::PermissionStatus;
+    let Ok(exe) = std::env::current_exe() else {
+        return PermissionStatus::Unknown;
+    };
+    let exe = exe.display().to_string().replace('\'', "''");
+    let script = format!(
+        "$k='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone'; \
+         $app=$k+'\\NonPackaged\\'+('{exe}' -replace '\\\\','#'); \
+         $v=(Get-ItemProperty -Path $app -Name Value -EA SilentlyContinue).Value; \
+         if(-not $v){{$v=(Get-ItemProperty -Path $k -Name Value -EA SilentlyContinue).Value}}; \
+         if($v -eq 'Deny'){{'denied'}} elseif($v -eq 'Allow'){{'allowed'}} else {{'unknown'}}"
+    );
+    match run_powershell(&script).ok().as_deref() {
+        Some("allowed") => PermissionStatus::Granted,
+        Some("denied") => PermissionStatus::Missing,
+        _ => PermissionStatus::Unknown,
+    }
+}

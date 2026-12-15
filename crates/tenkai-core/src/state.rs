@@ -79,6 +79,12 @@ impl State {
             .filter(|p| p.seen.elapsed() < discovery::STALE)
     }
 
+    /// Whether any paired device is currently announcing itself on the network.
+    pub fn has_live_paired_peer(&self) -> bool {
+        self.live_peers()
+            .any(|p| self.settings.is_paired(&p.info.fingerprint))
+    }
+
     /// A paired device we know an address for (not only live ones: a few lost heartbeats must not
     /// lock it out mid-use).
     pub fn paired_peer(&self, fp: &str) -> Option<&Peer> {

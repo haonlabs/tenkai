@@ -13,7 +13,9 @@ use tenkai_app::{fonts, theme};
 use tenkai_core::{api::transfers::received_dir, settings::Sharing as SharingPrefs};
 
 use super::Shell;
+use super::permissions;
 use crate::state::AppState;
+use tenkai_core::platform::{Feature, PermissionId, PermissionStatus};
 
 pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
     let theme = theme::current_for_app(cx);
@@ -82,6 +84,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
             "Paired devices can play what this computer plays",
             sharing.sound,
             |next, on| next.sound = on,
+            tenkai_core::platform::feature_permission(Feature::Sound),
             &theme,
         ))
         .child(share_toggle(
@@ -91,6 +94,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
             "Paired devices can use it as their mic",
             sharing.mic,
             |next, on| next.mic = on,
+            tenkai_core::platform::feature_permission(Feature::Microphone),
             &theme,
         ))
         .child(share_toggle(
@@ -100,6 +104,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
             "Shown on paired devices that ask for them",
             sharing.notifications,
             |next, on| next.notifications = on,
+            tenkai_core::platform::feature_permission(Feature::Notifications),
             &theme,
         ))
         .child(share_toggle(
@@ -109,8 +114,12 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
             "Paired devices can run commands here as you. Turn on only for your own computers.",
             sharing.terminal,
             |next, on| next.terminal = on,
+            None,
             &theme,
         ));
+    if let Some(hints) = permissions::sharing_hints(state, s, &theme) {
+        section = section.child(hints);
+    }
 
     let folder_name_text = folder_name(&received);
     let change_received = {
@@ -207,6 +216,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn share_toggle(
     state: &Entity<AppState>,
     id: &'static str,
@@ -214,6 +224,7 @@ fn share_toggle(
     hint: &'static str,
     on: bool,
     set: fn(&mut SharingPrefs, bool),
+    permission: Option<PermissionId>,
     theme: &theme::Theme,
 ) -> AnyElement {
     let entity = state.clone();
@@ -221,6 +232,24 @@ fn share_toggle(
         .hint(hint)
         .on_change(move |value, _window, cx| {
             entity.update(cx, |state, cx| {
+                // Preflight: a feature whose OS permission is reliably missing is not turned on;
+                // an inline card explains why and offers the exact settings pane instead.
+                if value
+                    && let Some(permission) = permission
+                    && let Some(current) = state.permissions.iter().find(|p| p.id == permission)
+                {
+                    if current.status == PermissionStatus::Missing {
+                        state.permission_block = Some(permission);
+                        cx.notify();
+                        return;
+                    }
+                    if current.status == PermissionStatus::Unknown {
+                        // macOS Microphone: show the OS prompt now instead of waiting for a
+                        // remote device to ask. Other permissions have no preflight prompt.
+                        tenkai_core::platform::request_permission(permission);
+                    }
+                }
+                state.permission_block = None;
                 let mut next = state.device.sharing.clone();
                 set(&mut next, value);
                 state.core.set_sharing(next.clone());

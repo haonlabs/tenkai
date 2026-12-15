@@ -143,6 +143,8 @@ pub struct Settings {
     pub paused: bool,
     /// Pause Tenkai while a full-screen game runs (part 2 watches for one); on by default.
     pub auto_pause_for_games: bool,
+    /// Pause Tenkai while no paired device is reachable on the network; on by default.
+    pub auto_pause_without_device: bool,
     /// Portal glow and accent (was the WebView UI's `localStorage`).
     pub look: Look,
     /// the UI click tick; on by default (was the WebView UI's `localStorage`)
@@ -169,6 +171,7 @@ impl Default for Settings {
             manual_start: false,
             paused: false,
             auto_pause_for_games: true,
+            auto_pause_without_device: true,
             look: Look::default(),
             sound: true,
             webview_cleanup_done: false,
@@ -622,13 +625,19 @@ mod tests {
             s.auto_pause_for_games,
             "pausing during full-screen games is on until turned off"
         );
+        assert!(
+            s.auto_pause_without_device,
+            "pausing without a paired device nearby is on until turned off"
+        );
 
         s.paused = true;
         s.auto_pause_for_games = false;
+        s.auto_pause_without_device = false;
         s.save();
         let r = Settings::load(&dir);
         assert!(r.paused, "a manual pause survives a restart");
         assert!(!r.auto_pause_for_games);
+        assert!(!r.auto_pause_without_device);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

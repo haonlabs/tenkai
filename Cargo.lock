@@ -5740,6 +5740,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "portable-pty",
  "raw-window-handle",
+ "ring",
  "semver",
  "serde",
  "serde_json",

@@ -16,6 +16,7 @@ use tenkai_core::platform;
 
 use super::Shell;
 use super::devices;
+use super::permissions;
 use crate::state::{AppState, Sheet};
 use crate::updater;
 use tenkai_app::fonts::DISPLAY;
@@ -88,14 +89,6 @@ struct Upd {
 }
 
 #[derive(Clone, Debug, Default)]
-enum Fix {
-    #[default]
-    Idle,
-    Busy,
-    Message(String),
-}
-
-#[derive(Clone, Debug, Default)]
 enum Diag {
     #[default]
     Idle,
@@ -112,10 +105,7 @@ struct Ui {
     releases_error: Option<String>,
     update: Option<Upd>,
     update_error: Option<String>,
-    fix: Fix,
     diagnostics: Diag,
-    /// Windows Firewall state from the system, not from this window's last click.
-    firewall: Option<String>,
     /// Windows: `Some(on)` once the lock-screen service answered.
     lock_screen: Option<Result<bool, String>>,
     /// The licences sub-page, and why the full texts could not be opened.
@@ -143,13 +133,13 @@ pub fn render(
     let ui = UI.with(|ui| ui.borrow().clone());
     let at_licences = ui.licences;
     let seed = state.read(cx).device.info.fingerprint.clone();
-    let controllable = state.read(cx).device.info.controllable;
 
     let header = header_row(theme, &seed, &current, at_licences, state);
     let body = if at_licences {
         licences(theme, &ui, state, cx)
     } else {
-        about_body(theme, &ui, controllable, state)
+        let app = state.read(cx);
+        about_body(theme, &ui, state, app)
     };
 
     div()
@@ -228,17 +218,18 @@ fn header_row(
 fn about_body(
     theme: &tenkai_app::theme::Theme,
     ui: &Ui,
-    controllable: bool,
     state: &Entity<AppState>,
+    app: &AppState,
 ) -> Div {
     let mut body = div()
         .flex()
         .flex_col()
         .gap(px(24.))
         .child(update_card(theme, ui, state))
-        .when_some(fix_card(theme, ui, controllable, state), |el, card| {
-            el.child(card)
-        })
+        .when_some(
+            permissions::about_checklist(state, app, theme),
+            |el, card| el.child(card),
+        )
         .when_some(lock_screen_card(theme, ui, state), |el, card| {
             el.child(card)
         })
@@ -403,115 +394,6 @@ fn up_to_date(theme: &tenkai_app::theme::Theme, state: &Entity<AppState>) -> Div
                 .child("You have the latest version."),
         )
         .child(recheck)
-}
-
-fn fix_card(
-    theme: &tenkai_app::theme::Theme,
-    ui: &Ui,
-    controllable: bool,
-    state: &Entity<AppState>,
-) -> Option<Div> {
-    let (title, text, button) = if cfg!(target_os = "windows") {
-        (
-            "Network",
-            "Another computer can't find this one, or can't move over? Windows Firewall may be blocking Tenkai on this network.",
-            "Allow through Windows Firewall",
-        )
-    } else if cfg!(target_os = "macos") {
-        (
-            "Mouse and keyboard",
-            "Another device can only move the cursor and type here when Tenkai is allowed under Accessibility. macOS forgets that after every Tenkai update: Tenkai clears the old entry, so turn it back on then.",
-            "Allow Accessibility",
-        )
-    } else {
-        return None;
-    };
-
-    let done = (cfg!(target_os = "macos") && controllable)
-        || (cfg!(target_os = "windows") && ui.firewall.as_deref() == Some("allowed"));
-    let busy = matches!(ui.fix, Fix::Busy);
-    let allowed = done || matches!(&ui.fix, Fix::Message(text) if text == "Allowed");
-    let status = match &ui.fix {
-        Fix::Idle if done => "Allowed",
-        Fix::Idle if cfg!(target_os = "windows") && ui.firewall.as_deref() == Some("blocked") => {
-            "A Windows Firewall rule blocks Tenkai: allowing replaces it"
-        }
-        Fix::Idle => "",
-        Fix::Busy => "",
-        Fix::Message(text) => text.as_str(),
-    };
-    let status_color = if status == "Allowed" {
-        theme.fg
-    } else {
-        theme.danger
-    };
-
-    let mut allow = secondary_button("about-fix", button, allowed || busy);
-    if !(allowed || busy) {
-        let entity = state.clone();
-        allow = allow.on_click(move |_, _, cx| {
-            UI.with(|ui| ui.borrow_mut().fix = Fix::Busy);
-            entity.update(cx, |_, cx| cx.notify());
-            let core = entity.read(cx).core.clone();
-            let entity2 = entity.clone();
-            cx.spawn(async move |cx| {
-                let result = cx
-                    .background_spawn(async move {
-                        #[cfg(target_os = "windows")]
-                        {
-                            core.allow_firewall()
-                                .await
-                                .map(|_| Fix::Message("Allowed".into()))
-                        }
-                        #[cfg(target_os = "macos")]
-                        {
-                            let _ = core;
-                            platform::allow_input().map(|_| {
-                                Fix::Message(
-                                    "Turn Tenkai on in the list, then come back here".into(),
-                                )
-                            })
-                        }
-                        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-                        {
-                            let _ = core;
-                            Err("This system is not supported.".into())
-                        }
-                    })
-                    .await;
-                cx.update(|cx| {
-                    UI.with(|ui| ui.borrow_mut().fix = result.unwrap_or_else(Fix::Message));
-                    entity2.update(cx, |_, cx| cx.notify());
-                });
-            })
-            .detach();
-        });
-    }
-
-    Some(
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(section_heading(theme, title))
-            .child(body_text(theme, text))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_3()
-                    .child(allow.render(theme))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(12.))
-                            .text_color(status_color)
-                            .child(status.to_string()),
-                    ),
-            ),
-    )
 }
 
 fn lock_screen_card(
@@ -1050,20 +932,11 @@ fn start(state: Entity<AppState>, cx: &App) {
         let core = state.read(cx).core.clone();
         let entity = state.clone();
         cx.spawn(async move |cx| {
-            let (firewall, lock) = cx
-                .background_spawn(async move {
-                    (
-                        core.firewall_status().await.ok(),
-                        core.lock_screen(None).await,
-                    )
-                })
+            let lock = cx
+                .background_spawn(async move { core.lock_screen(None).await })
                 .await;
             cx.update(|cx| {
-                UI.with(|ui| {
-                    let mut ui = ui.borrow_mut();
-                    ui.firewall = firewall;
-                    ui.lock_screen = Some(lock);
-                });
+                UI.with(|ui| ui.borrow_mut().lock_screen = Some(lock));
                 entity.update(cx, |_, cx| cx.notify());
             });
         })

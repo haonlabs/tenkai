@@ -13,8 +13,10 @@ use tenkai_app::fonts;
 use tenkai_app::theme;
 use tenkai_app::ui::{Button, Toggle};
 use tenkai_core::Core;
+use tenkai_core::audio::CABLE;
 
 use super::Shell;
+use super::cable_prompt;
 use crate::state::AppState;
 
 /// One Core call the panel can make.
@@ -63,15 +65,9 @@ pub fn controls(state: &Entity<AppState>, fingerprint: &str, cx: &Context<Shell>
             .child(text.to_string())
     };
     // the cable that turns a played sound into a microphone for call apps
-    let (cable, cable_device, cable_url) = if mac {
-        (
-            "BlackHole",
-            "BlackHole 2ch",
-            "https://existential.audio/blackhole/",
-        )
-    } else {
-        ("VB-CABLE", "CABLE Output", "https://vb-audio.com/Cable/")
-    };
+    let cable = CABLE.title;
+    let cable_device = CABLE.device;
+    let cable_url = CABLE.url;
 
     let mut column = div().flex().flex_col().gap(px(14.));
 
@@ -199,6 +195,15 @@ fn perform(
     core.handle().spawn(async move {
         let result = match action {
             Action::Sound => c.set_listening(fp, want).await,
+            // The switch only connects when the cable call apps need is installed; otherwise the
+            // dialog offers to install it, and this same call continues once it is.
+            Action::Mic if want && crate::cable::supported() => {
+                if c.mic_cable_installed().await == Ok(false) {
+                    Err(CABLE.hint.to_string())
+                } else {
+                    c.set_mic(fp, want).await
+                }
+            }
             Action::Mic => c.set_mic(fp, want).await,
             Action::Mirror => c.set_mirroring(fp, want).await,
             Action::Share => c.open_share(fp).await.map(drop),
@@ -210,6 +215,7 @@ fn perform(
         let result = rx
             .await
             .unwrap_or_else(|_| Err("Tenkai closed before that finished".into()));
+        let mut auto_install = false;
         entity.update(cx, |state, cx| {
             // the pick may have changed while the call ran; then its result is for a device the
             // panel no longer shows
@@ -218,15 +224,55 @@ fn perform(
                 match result {
                     Ok(()) => match action {
                         Action::Sound => state.remote.sound = want,
-                        Action::Mic => state.remote.mic = want,
+                        Action::Mic => {
+                            state.remote.mic = want;
+                            // the switch's own success ends the cable dialog
+                            state.cable = None;
+                        }
                         Action::Mirror => state.remote.mirror = want,
                         Action::Share => {}
                     },
-                    Err(error) => state.remote.error = Some(error),
+                    Err(error)
+                        if action == Action::Mic
+                            && crate::cable::supported()
+                            && error == CABLE.hint =>
+                    {
+                        // a failed connect also reaches here (the cable vanished between the
+                        // check and the call); treat it as the missing cable so the dialog can
+                        // install it instead of showing a red caption
+                        let setup = crate::cable::CableSetup::missing_after(state.cable.as_ref());
+                        // Turning the switch on is the request: the download starts by itself.
+                        // A canceled or failed install comes back to the dialog's own button.
+                        auto_install = setup.stage == crate::cable::CableStage::Offer;
+                        state.cable = Some(setup);
+                    }
+                    Err(error) => {
+                        if action == Action::Mic {
+                            // any other microphone failure ends a cable prompt; the caption under
+                            // the switch says what went wrong
+                            state.cable = None;
+                        }
+                        state.remote.error = Some(error);
+                    }
                 }
             }
             cx.notify();
         });
+        if auto_install {
+            cx.update(|cx| cable_prompt::start(&entity, cx));
+        }
     })
     .detach();
+}
+
+/// Check the cable and turn the microphone on: the cable dialog's "Try again", its automatic
+/// continue after an install, and nothing when the panel names no device.
+pub(crate) fn turn_mic_on(state: &Entity<AppState>, cx: &mut App) {
+    let (device, core) = {
+        let s = state.read(cx);
+        (s.remote.device.clone(), s.core.clone())
+    };
+    if let Some(device) = device {
+        perform(Action::Mic, true, device, state.clone(), core, cx);
+    }
 }

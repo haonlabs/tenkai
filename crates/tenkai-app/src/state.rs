@@ -231,29 +231,41 @@ pub struct AppState {
     pub outbox: Vec<PathBuf>,
     pub look: Look,
     pub sound: bool,
-    /// Tenkai is paused for any reason (manual switch, tray, or the full-screen-game watcher)
+    /// Tenkai is paused for any reason (manual switch, tray, or an automatic watcher)
     pub paused: bool,
-    /// why it is paused, so the pill can say "for a full-screen game" instead of just "Paused"
+    /// why it is paused, so the pill can say why instead of just "Paused"
     pub pause_reason: Option<tenkai_core::PauseReason>,
     /// Pause automatically while a full-screen game runs (part 2 uses it)
     pub auto_pause_for_games: bool,
+    /// Pause automatically while no paired device is reachable on the network
+    pub auto_pause_without_device: bool,
     /// the Remote panel's target and switches (S10)
     pub remote: RemotePanel,
-    /// macOS: the system currently allows moving the pointer and typing (Accessibility). Always
-    /// true elsewhere. Polled once a second so the access card clears itself.
-    pub input_access: bool,
+    /// the virtual-cable install the microphone switch is waiting on, when its cable is missing
+    pub cable: Option<crate::cable::CableSetup>,
+    /// the automatic update check's memory for this run: "Later" keeps that version quiet
+    pub auto_update: crate::updater::AutoUpdate,
+    /// The OS permissions this computer needs, refreshed while the app runs (see
+    /// `spawn_permission_watch`). Empty until the first check finishes.
+    pub permissions: Vec<tenkai_core::platform::Permission>,
+    /// Set when the user tried to turn on a sharing feature whose permission is reliably missing;
+    /// Sharing shows an inline card with Open Settings instead of saving the switch.
+    pub permission_block: Option<tenkai_core::platform::PermissionId>,
+    /// Last error from a permission fix button (UAC declined, settings failed to open).
+    pub permission_notice: Option<String>,
 }
 
 impl AppState {
     pub fn new(core: Arc<Core>, downloads: PathBuf, screens: Vec<Rect>) -> Self {
         let device = core.device(downloads.clone());
-        let (look, sound, outbox, auto_pause_for_games) = {
+        let (look, sound, outbox, auto_pause_for_games, auto_pause_without_device) = {
             let s = core.state.lock().unwrap();
             (
                 s.settings.look,
                 s.settings.sound,
                 s.outbox.clone(),
                 s.settings.auto_pause_for_games,
+                s.settings.auto_pause_without_device,
             )
         };
         // a launch that was handed files (`--send`) opens the Outbox sheet, like the Tauri build
@@ -286,8 +298,13 @@ impl AppState {
             paused: tenkai_core::pause::paused(),
             pause_reason: tenkai_core::pause::reason(),
             auto_pause_for_games,
+            auto_pause_without_device,
             remote: RemotePanel::default(),
-            input_access: tenkai_core::platform::input_access_granted(),
+            cable: None,
+            auto_update: Default::default(),
+            permissions: Vec::new(),
+            permission_block: None,
+            permission_notice: None,
         }
     }
 
@@ -385,6 +402,7 @@ impl AppState {
         self.look = s.settings.look;
         self.sound = s.settings.sound;
         self.auto_pause_for_games = s.settings.auto_pause_for_games;
+        self.auto_pause_without_device = s.settings.auto_pause_without_device;
         self.paused = tenkai_core::pause::paused();
         self.pause_reason = tenkai_core::pause::reason();
         self.outbox = s.outbox.clone();
@@ -432,6 +450,16 @@ impl AppState {
         self.sheet = None;
     }
 
+    /// An automatic update prompt must not take the window from the user: a sheet is open, a
+    /// pairing prompt is waiting, or an input session is live in either direction.
+    pub fn busy_for_update(&self) -> bool {
+        self.sheet.is_some()
+            || !self.prompts.is_empty()
+            || self.kvm.is_some()
+            || tenkai_core::DRIVING.load(std::sync::atomic::Ordering::SeqCst)
+            || self.core.state.lock().unwrap().session.is_some()
+    }
+
     /// The click tick; persisted with the rest of the settings.
     pub fn set_sound(&mut self, on: bool) {
         self.sound = on;
@@ -452,6 +480,15 @@ impl AppState {
         self.auto_pause_for_games = on;
         let mut s = self.core.state.lock().unwrap();
         s.settings.auto_pause_for_games = on;
+        s.settings.save();
+    }
+
+    /// Whether the no-paired-device watcher may pause Tenkai. Turning it off lifts that watcher's
+    /// pause on its next sample (a manual pause stays).
+    pub fn set_auto_pause_without_device(&mut self, on: bool) {
+        self.auto_pause_without_device = on;
+        let mut s = self.core.state.lock().unwrap();
+        s.settings.auto_pause_without_device = on;
         s.settings.save();
     }
 

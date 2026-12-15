@@ -25,6 +25,7 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
     let theme = theme::current_for_app(cx);
     let prefs = state.read(cx).device.cursor;
     let auto_pause_for_games = state.read(cx).auto_pause_for_games;
+    let auto_pause_without_device = state.read(cx).auto_pause_without_device;
     let mac = cfg!(target_os = "macos");
 
     let speed = {
@@ -117,6 +118,25 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
         .render(&theme)
     };
 
+    let auto_pause_without_device = {
+        let entity = state.clone();
+        Toggle::new(
+            "pointer-auto-pause-without-device",
+            "Pause automatically when no paired device is nearby",
+            auto_pause_without_device,
+        )
+        .hint(
+            "Tenkai steps aside while your paired devices are away, and resumes when one returns.",
+        )
+        .on_change(move |on, _window, cx| {
+            entity.update(cx, |state, cx| {
+                state.set_auto_pause_without_device(on);
+                cx.notify();
+            });
+        })
+        .render(&theme)
+    };
+
     let delay_value = if prefs.edge_delay_ms == 0 {
         "Off".to_string()
     } else {
@@ -169,12 +189,13 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
                 .child(note("twice, or", &theme))
                 .child(kbd(home, &theme))
                 .child(note("to bring it home.", &theme))
-                .child(note("Trackpad swipes between desktops,", &theme))
-                .child(note("Mission Control and pinch-to-zoom work", &theme))
+                .child(note("Trackpad swipes (browser back/forward and", &theme))
+                .child(note("Mission Control) and pinch-to-zoom work", &theme))
                 .child(note("over there too.", &theme)),
         )
         .child(div().h(px(1.)).bg(theme.line))
-        .child(auto_pause);
+        .child(auto_pause)
+        .child(auto_pause_without_device);
 
     div()
         .flex_none()

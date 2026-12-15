@@ -2,8 +2,9 @@
 //!
 //! Pausing turns portal crossings and the edge glow off, takes no mouse or keyboard (local or
 //! injected), and ends any input session in either direction. Clipboard and file transfers keep
-//! working. A pause carries a reason: the user's switch, or the full-screen-game watcher added in
-//! part 2. Reasons are independent, so the game watcher resuming never lifts a manual pause.
+//! working. A pause carries a reason: the user's switch, the full-screen-game watcher, or the
+//! no-paired-device watcher. Reasons are independent, so an automatic resume never lifts a manual
+//! pause.
 //!
 //! The tracker and the KVM receiver both ask [`input_allowed`] before portals or input; there is
 //! no other way into a session.
@@ -17,29 +18,37 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Why Tenkai is paused. `Manual` is the user; `Auto` is the full-screen-game watcher (part 2).
+/// Why Tenkai is paused. `Manual` is the user, `Auto` is the full-screen-game watcher, and
+/// `NoPeer` is the no-paired-device-nearby watcher.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PauseReason {
     Manual,
     Auto,
+    NoPeer,
 }
 
 impl PauseReason {
     fn bit(self) -> u8 {
         match self {
-            Self::Manual => 0b01,
-            Self::Auto => 0b10,
+            Self::Manual => 0b001,
+            Self::Auto => 0b010,
+            Self::NoPeer => 0b100,
         }
     }
 }
 
-/// One bit per active reason; both may be set at once.
+/// One bit per active reason; all may be set at once.
 static REASONS: AtomicU8 = AtomicU8::new(0);
 
 /// Set by a manual Resume while a full-screen game is still up: the watcher must not put the Auto
 /// pause straight back. It is cleared by the first sample that sees no game, so the next game (or
 /// the same one after leaving) pauses normally.
 static AUTO_SUPPRESSED: AtomicBool = AtomicBool::new(false);
+
+/// Set by a manual Resume while no paired device is nearby: the watcher must not put the NoPeer
+/// pause straight back. It is cleared by the first sample that sees a paired device again, so the
+/// next absence (or the same one after the device returns) pauses normally.
+static NO_PEER_SUPPRESSED: AtomicBool = AtomicBool::new(false);
 
 /// Pause for `reason` (idempotent). Another reason's pause stays.
 pub fn pause(reason: PauseReason) {
@@ -51,11 +60,12 @@ pub fn resume(reason: PauseReason) {
     REASONS.fetch_and(!reason.bit(), Ordering::SeqCst);
 }
 
-/// The user's own Resume (header switch or tray): lifts every reason, including the game watcher's,
-/// and holds the watcher off until it sees the game leave.
+/// The user's own Resume (header switch or tray): lifts every reason, including both watchers',
+/// and holds each watcher off until it sees its condition clear.
 pub fn resume_manually() {
     REASONS.store(0, Ordering::SeqCst);
     AUTO_SUPPRESSED.store(true, Ordering::SeqCst);
+    NO_PEER_SUPPRESSED.store(true, Ordering::SeqCst);
 }
 
 /// Whether Tenkai is paused for any reason right now.
@@ -63,13 +73,15 @@ pub fn paused() -> bool {
     REASONS.load(Ordering::SeqCst) != 0
 }
 
-/// Why it is paused, if it is; the manual reason wins when both are set.
+/// Why it is paused, if it is; the manual reason wins, then a full-screen game, then no peer.
 pub fn reason() -> Option<PauseReason> {
     let bits = REASONS.load(Ordering::SeqCst);
     if bits & PauseReason::Manual.bit() != 0 {
         Some(PauseReason::Manual)
     } else if bits & PauseReason::Auto.bit() != 0 {
         Some(PauseReason::Auto)
+    } else if bits & PauseReason::NoPeer.bit() != 0 {
+        Some(PauseReason::NoPeer)
     } else {
         None
     }
@@ -178,6 +190,39 @@ impl Core {
             }
         });
     }
+
+    /// Watch for paired devices on the network while `auto_pause_without_device` is on: pause Tenkai
+    /// (`NoPeer`) after a grace period with none live, and resume when one is heard again. Nothing is
+    /// auto-paused before at least one device is paired. A manual pause is never cleared; turning the
+    /// setting off lifts a NoPeer pause on the next sample. A manual resume keeps this watcher off
+    /// until it has seen a paired device again, so it does not pause straight back.
+    pub fn start_pause_without_peer(self: &Arc<Self>) {
+        let core = self.clone();
+        self.spawn(async move {
+            let mut watch = PeerWatch::default();
+            let mut tick = tokio::time::interval(PEER_POLL);
+            loop {
+                tick.tick().await;
+                let (enabled, absent) = {
+                    let s = core.state.lock().unwrap();
+                    let enabled =
+                        s.settings.auto_pause_without_device && !s.settings.paired.is_empty();
+                    (enabled, enabled && !s.has_live_paired_peer())
+                };
+                if !absent {
+                    // a paired device is back (or the watcher is disarmed): a manual resume can
+                    // stop holding it off
+                    NO_PEER_SUPPRESSED.store(false, Ordering::SeqCst);
+                }
+                let suppressed = NO_PEER_SUPPRESSED.load(Ordering::SeqCst);
+                if let Some(on) =
+                    watch.poll(enabled, absent, Instant::now(), PEER_DEBOUNCE, suppressed)
+                {
+                    core.set_paused(on, PauseReason::NoPeer);
+                }
+            }
+        });
+    }
 }
 
 /// How often the watcher samples the OS, and how long the answer must hold before Tenkai follows:
@@ -185,6 +230,73 @@ impl Core {
 /// automatic.
 const GAME_POLL: Duration = Duration::from_secs(1);
 const GAME_DEBOUNCE: Duration = Duration::from_secs(2);
+
+/// How often the no-peer watcher checks presence, and how long absence or presence must hold:
+/// long enough for startup discovery and missed heartbeats not to flap the pause, short enough to
+/// step aside soon after leaving the network.
+const PEER_POLL: Duration = Duration::from_secs(1);
+const PEER_DEBOUNCE: Duration = Duration::from_secs(5);
+
+/// The no-peer watcher's state machine, with no timer of its own so tests can feed it observations
+/// and timestamps. It reports a change only once the observation has held for `hold`.
+#[derive(Default)]
+struct PeerWatch {
+    /// what the watcher has settled on: whether no paired device is nearby
+    absent: bool,
+    /// a different observation being timed: `(what, since when)`
+    pending: Option<(bool, Instant)>,
+    /// whether the watcher has set a NoPeer pause
+    paused: bool,
+}
+
+impl PeerWatch {
+    /// One observation. Returns the no-peer-pause state to apply when it changed; turning the
+    /// setting off (or unpairing every device) reports a resume at once. `suppressed` (the user
+    /// resumed by hand) ignores the absence until a paired device is present again, without
+    /// reporting anything: the resume already happened.
+    fn poll(
+        &mut self,
+        enabled: bool,
+        absent: bool,
+        now: Instant,
+        hold: Duration,
+        suppressed: bool,
+    ) -> Option<bool> {
+        if suppressed {
+            self.absent = false;
+            self.pending = None;
+            self.paused = false;
+            return None;
+        }
+        if !enabled {
+            self.absent = false;
+            self.pending = None;
+            return self.paused.then(|| {
+                self.paused = false;
+                false
+            });
+        }
+        if absent == self.absent {
+            self.pending = None;
+            return None;
+        }
+        match self.pending {
+            Some((pending, since)) if pending == absent => {
+                if now.duration_since(since) < hold {
+                    return None;
+                }
+            }
+            _ => {
+                self.pending = Some((absent, now));
+                return None;
+            }
+        }
+        self.pending = None;
+        self.absent = absent;
+        self.paused = absent;
+        Some(absent)
+    }
+}
 
 /// The full-screen-game watcher's state machine, with no timer of its own so tests can feed it
 /// observations and timestamps. It reports a change only once the observation has held for `hold`.
@@ -258,6 +370,7 @@ mod tests {
         let guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         REASONS.store(0, Ordering::SeqCst);
         AUTO_SUPPRESSED.store(false, Ordering::SeqCst);
+        NO_PEER_SUPPRESSED.store(false, Ordering::SeqCst);
         guard
     }
 
@@ -445,5 +558,182 @@ mod tests {
         resume(PauseReason::Manual);
         observe(&mut watch, false, true, t + second * 5);
         assert!(!paused(), "with the setting off a game never pauses Tenkai");
+    }
+
+    #[test]
+    fn no_peer_and_game_and_manual_pauses_are_independent() {
+        let _g = clean();
+        pause(PauseReason::Manual);
+        pause(PauseReason::Auto);
+        pause(PauseReason::NoPeer);
+        assert_eq!(reason(), Some(PauseReason::Manual));
+
+        resume(PauseReason::Auto);
+        assert_eq!(reason(), Some(PauseReason::Manual));
+        resume(PauseReason::Manual);
+        assert_eq!(
+            reason(),
+            Some(PauseReason::NoPeer),
+            "the game ending and the user resuming leave the no-peer pause"
+        );
+
+        pause(PauseReason::Auto);
+        resume(PauseReason::NoPeer);
+        assert_eq!(reason(), Some(PauseReason::Auto));
+        resume(PauseReason::Auto);
+        assert!(!paused());
+        assert_eq!(reason(), None);
+    }
+
+    /// Feed one observation through the no-peer watcher and apply its answer, as the real loop does.
+    fn observe_peer(watch: &mut PeerWatch, enabled: bool, absent: bool, at: Instant) {
+        if !absent {
+            NO_PEER_SUPPRESSED.store(false, Ordering::SeqCst);
+        }
+        let suppressed = NO_PEER_SUPPRESSED.load(Ordering::SeqCst);
+        if let Some(on) = watch.poll(enabled, absent, at, PEER_DEBOUNCE, suppressed) {
+            if on {
+                pause(PauseReason::NoPeer);
+            } else {
+                resume(PauseReason::NoPeer);
+            }
+        }
+    }
+
+    #[test]
+    fn absence_pauses_after_the_debounce_and_a_peer_returning_resumes() {
+        let _g = clean();
+        let (t, second) = (Instant::now(), Duration::from_secs(1));
+        let mut watch = PeerWatch::default();
+
+        // startup grace: no paired peer heard yet must hold for the debounce
+        observe_peer(&mut watch, true, true, t);
+        observe_peer(&mut watch, true, true, t + second * 4);
+        assert!(
+            !paused(),
+            "a fresh or moving install gets a few seconds to find a paired device"
+        );
+        observe_peer(&mut watch, true, true, t + second * 5);
+        assert!(paused(), "a held absence pauses Tenkai");
+        assert_eq!(reason(), Some(PauseReason::NoPeer));
+
+        observe_peer(&mut watch, true, false, t + second * 6);
+        observe_peer(&mut watch, true, false, t + second * 10);
+        assert!(paused(), "returning home is debounced too");
+        observe_peer(&mut watch, true, false, t + second * 11);
+        assert!(
+            !paused(),
+            "a paired device back on the network resumes Tenkai"
+        );
+        assert_eq!(reason(), None);
+    }
+
+    #[test]
+    fn a_short_discovery_blip_does_not_flap_the_no_peer_pause() {
+        let _g = clean();
+        let (t, second) = (Instant::now(), Duration::from_secs(1));
+        let mut watch = PeerWatch::default();
+        observe_peer(&mut watch, true, true, t);
+        observe_peer(&mut watch, true, true, t + second * 5);
+        assert!(paused());
+
+        // one sample with a peer and gone again: neither direction should be applied
+        observe_peer(&mut watch, true, false, t + second * 6);
+        observe_peer(&mut watch, true, true, t + second * 7);
+        observe_peer(&mut watch, true, true, t + second * 12);
+        assert!(paused(), "one heartbeat never resumed");
+
+        // the peer returning briefly before the debounce expires does not resume either
+        observe_peer(&mut watch, true, false, t + second * 13);
+        observe_peer(&mut watch, true, true, t + second * 15);
+        assert!(paused());
+    }
+
+    #[test]
+    fn a_no_peer_resume_leaves_a_manual_pause_alone() {
+        let _g = clean();
+        let (t, second) = (Instant::now(), Duration::from_secs(1));
+        let mut watch = PeerWatch::default();
+
+        pause(PauseReason::Manual);
+        observe_peer(&mut watch, true, true, t);
+        observe_peer(&mut watch, true, true, t + second * 5);
+        assert_eq!(
+            reason(),
+            Some(PauseReason::Manual),
+            "the manual reason wins"
+        );
+
+        observe_peer(&mut watch, true, false, t + second * 6);
+        observe_peer(&mut watch, true, false, t + second * 11);
+        assert!(paused(), "a peer returning does not lift the user's pause");
+        assert_eq!(reason(), Some(PauseReason::Manual));
+    }
+
+    #[test]
+    fn a_manual_resume_clears_a_no_peer_pause_and_holds_until_a_peer_returns() {
+        let _g = clean();
+        let (t, second) = (Instant::now(), Duration::from_secs(1));
+        let mut watch = PeerWatch::default();
+
+        observe_peer(&mut watch, true, true, t);
+        observe_peer(&mut watch, true, true, t + second * 5);
+        assert_eq!(reason(), Some(PauseReason::NoPeer));
+
+        // the header switch (or tray) while still away from paired devices
+        resume_manually();
+        assert!(!paused(), "a manual resume lifts the no-peer pause too");
+
+        // the watcher keeps seeing no peer: it must not pause straight back
+        observe_peer(&mut watch, true, true, t + second * 6);
+        observe_peer(&mut watch, true, true, t + second * 12);
+        assert!(!paused(), "still away but the user already resumed");
+
+        // a paired device returns; the next absence is allowed to pause again
+        observe_peer(&mut watch, true, false, t + second * 13);
+        observe_peer(&mut watch, true, false, t + second * 18);
+        assert!(!paused());
+        observe_peer(&mut watch, true, true, t + second * 19);
+        observe_peer(&mut watch, true, true, t + second * 25);
+        assert_eq!(
+            reason(),
+            Some(PauseReason::NoPeer),
+            "a new absence pauses normally after the suppression clears"
+        );
+    }
+
+    #[test]
+    fn turning_the_no_peer_setting_off_clears_its_pause_at_once() {
+        let _g = clean();
+        let (t, second) = (Instant::now(), Duration::from_secs(1));
+        let mut watch = PeerWatch::default();
+        observe_peer(&mut watch, true, true, t);
+        observe_peer(&mut watch, true, true, t + second * 5);
+        assert_eq!(reason(), Some(PauseReason::NoPeer));
+
+        // no debounce on disable: the very next sample resumes
+        observe_peer(&mut watch, false, true, t + second * 6);
+        assert!(!paused(), "turning the setting off clears its pause");
+        assert_eq!(reason(), None);
+    }
+
+    #[test]
+    fn the_no_peer_setting_off_keeps_a_manual_pause_and_never_pauses() {
+        let _g = clean();
+        let (t, second) = (Instant::now(), Duration::from_secs(1));
+        let mut watch = PeerWatch::default();
+
+        pause(PauseReason::Manual);
+        observe_peer(&mut watch, false, true, t);
+        observe_peer(&mut watch, false, true, t + second * 6);
+        assert!(paused());
+        assert_eq!(reason(), Some(PauseReason::Manual));
+
+        resume(PauseReason::Manual);
+        observe_peer(&mut watch, false, true, t + second * 7);
+        assert!(
+            !paused(),
+            "with the setting off no peer absence pauses Tenkai"
+        );
     }
 }

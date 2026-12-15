@@ -340,11 +340,57 @@ struct Playback {
     errors: mpsc::UnboundedReceiver<String>,
 }
 
-/// Virtual cable whose playback side shows up as a microphone in call apps, and what to install if absent.
+/// The virtual cable whose playback side shows up as a microphone in call apps, and what to install
+/// if it is absent.
+pub struct VirtualCable {
+    /// the vendor's product name, for the UI
+    pub title: &'static str,
+    /// part of the cable's output device name
+    pub name: &'static str,
+    /// the cable's microphone, as call apps name it
+    pub device: &'static str,
+    /// where the vendor offers it
+    pub url: &'static str,
+    /// the error a missing cable produces
+    pub hint: &'static str,
+}
+
 #[cfg(target_os = "macos")]
-const CABLE: (&str, &str) = ("BlackHole", "Using another computer's microphone needs BlackHole. Install it, then pick “BlackHole 2ch” as the microphone in your call app.");
+pub const CABLE: VirtualCable = VirtualCable {
+    title: "BlackHole",
+    name: "BlackHole",
+    device: "BlackHole 2ch",
+    url: "https://existential.audio/blackhole/",
+    hint: "Using another computer's microphone needs BlackHole. Install it, then pick “BlackHole 2ch” as the microphone in your call app.",
+};
 #[cfg(not(target_os = "macos"))]
-const CABLE: (&str, &str) = ("CABLE Input", "Using another computer's microphone needs VB-CABLE. Install it, then pick “CABLE Output” as the microphone in your call app.");
+pub const CABLE: VirtualCable = VirtualCable {
+    title: "VB-CABLE",
+    name: "CABLE Input",
+    device: "CABLE Output",
+    url: "https://vb-audio.com/Cable/",
+    hint: "Using another computer's microphone needs VB-CABLE. Install it, then pick “CABLE Output” as the microphone in your call app.",
+};
+
+/// Whether `name` is the cable (or the cable's own 2-channel variant, on macOS).
+fn is_cable(name: &str) -> bool {
+    name.contains(CABLE.name)
+}
+
+/// Whether the cable is one of this computer's output devices. Blocking, like everything cpal: call
+/// it off the async runtime's threads (`cable_present`).
+pub fn cable_installed() -> Result<bool, String> {
+    let mut all = cpal::default_host()
+        .output_devices()
+        .map_err(|e| e.to_string())?;
+    Ok(all.any(|d| d.description().is_ok_and(|n| is_cable(n.name()))))
+}
+
+/// [`cable_installed`] on a thread of its own (cpal joins COM on Windows and must not block the
+/// runtime).
+pub async fn cable_present() -> Result<bool, String> {
+    off_runtime(cable_installed).await
+}
 
 /// Opens the default output (or the virtual cable, `mic`) at the sender's format if it takes it, else
 /// at its own default format.
@@ -352,8 +398,8 @@ fn play(rate: u32, channels: u16, mic: bool) -> Result<Playback, String> {
     let host = cpal::default_host();
     let device = if mic {
         let mut all = host.output_devices().map_err(|e| e.to_string())?;
-        all.find(|d| d.description().is_ok_and(|n| n.name().contains(CABLE.0)))
-            .ok_or(CABLE.1)?
+        all.find(|d| d.description().is_ok_and(|n| is_cable(n.name())))
+            .ok_or(CABLE.hint)?
     } else {
         host.default_output_device()
             .ok_or("This computer has no sound output")?
@@ -552,6 +598,22 @@ mod tests {
             4,
             "2 frames from 4"
         );
+    }
+
+    #[test]
+    fn the_cable_is_found_by_name_and_the_hint_says_which_mic_to_pick() {
+        assert!(is_cable(CABLE.name));
+        assert!(is_cable(&format!("{} 2ch", CABLE.name)));
+        assert!(!is_cable("MacBook Pro Microphone"));
+        assert!(
+            !is_cable("CABLE Output"),
+            "the microphone side is not an output"
+        );
+        assert!(
+            CABLE.hint.contains(CABLE.device),
+            "the error names the device to pick in the call app"
+        );
+        assert!(CABLE.url.starts_with("https://"));
     }
 
     #[test]

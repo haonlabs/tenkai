@@ -11,6 +11,7 @@ use crate::state::{AppState, Sheet};
 
 pub mod about;
 pub mod add_host;
+pub mod cable_prompt;
 pub mod calibrate;
 pub mod checks;
 pub mod clip_history;
@@ -19,6 +20,7 @@ pub mod home;
 pub mod mark;
 pub mod outbox;
 pub mod pairing;
+pub mod permissions;
 pub mod pointer;
 pub mod portal;
 pub mod remote;
@@ -244,6 +246,11 @@ impl Render for Shell {
                 cx,
             ))
             .child(content)
+            // The microphone's missing-cable dialog sits under a pairing request, which wins.
+            .when_some(
+                cable_prompt::modal(&self.state, &theme, cx),
+                |shell, modal| shell.child(modal),
+            )
             // A pairing request covers the whole window, tabs and sheets included.
             .when_some(
                 pairing::prompt_modal(&self.state, &theme, cx),
