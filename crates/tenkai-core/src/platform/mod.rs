@@ -205,9 +205,9 @@ pub enum Gesture {
     ShowDesktop = 5,
     ZoomIn = 6,
     ZoomOut = 7,
-    /// the previous page in browser history (trackpad swipe with the fingers moving right)
+    /// the previous page in browser history (two-finger trackpad swipe with the fingers moving right)
     HistoryBack = 8,
-    /// the next page in browser history (trackpad swipe with the fingers moving left)
+    /// the next page in browser history (two-finger trackpad swipe with the fingers moving left)
     HistoryForward = 9,
 }
 

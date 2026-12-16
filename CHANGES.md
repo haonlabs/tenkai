@@ -3,6 +3,13 @@
 What changed in each released version of Tenkai, newest first. The release workflow reads the version
 headings, so keep their format.
 
+## 0.12.0 — Two-finger history swipes and per-device sound volume
+
+- **Two-finger swipe left or right on a Mac trackpad goes back or forward in the browser on the
+  Windows client.** This replaces the three-finger history swipe, so three-finger horizontal swipes
+  switch desktops again, and vertical swipes keep opening Mission Control, App Exposé and Show
+  Desktop.
+
 ## 0.11.0 — Away from home, updates, and history gestures
 
 - **Tenkai pauses by itself when no paired device is nearby.** Turn it on under Feel; when your

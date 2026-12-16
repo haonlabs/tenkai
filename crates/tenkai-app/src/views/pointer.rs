@@ -189,8 +189,9 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
                 .child(note("twice, or", &theme))
                 .child(kbd(home, &theme))
                 .child(note("to bring it home.", &theme))
-                .child(note("Trackpad swipes (browser back/forward and", &theme))
-                .child(note("Mission Control) and pinch-to-zoom work", &theme))
+                .child(note("Two-finger trackpad swipes (browser", &theme))
+                .child(note("back/forward), swipes between desktops,", &theme))
+                .child(note("Mission Control and pinch-to-zoom work", &theme))
                 .child(note("over there too.", &theme)),
         )
         .child(div().h(px(1.)).bg(theme.line))
