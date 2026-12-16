@@ -42,6 +42,8 @@ pub struct Device {
     pub received: PathBuf,
     /// paired devices that can be woken up
     pub wakeable: Vec<String>,
+    /// per-device shared sound volume (0–100%, default 100), keyed by fingerprint
+    pub volumes: HashMap<String, u8>,
 }
 
 impl Core {
@@ -64,6 +66,7 @@ impl Core {
                 .filter(|(_, mac)| discovery::usable_mac(mac))
                 .map(|(fingerprint, _)| fingerprint.clone())
                 .collect(),
+            volumes: s.settings.volumes.clone(),
         }
     }
 

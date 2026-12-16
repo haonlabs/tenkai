@@ -69,6 +69,15 @@ impl Core {
         audio::set_listening(self, fingerprint, on).await
     }
 
+    /// Set `fingerprint`'s shared sound volume (0–100%). Applies live to an active playback
+    /// stream and persists with the device's settings.
+    pub fn set_device_volume(&self, fingerprint: &str, volume: u8) {
+        let volume = volume.min(100);
+        let mut s = self.state.lock().unwrap();
+        audio::set_volume(fingerprint, volume);
+        s.settings.set_device_volume(fingerprint, volume);
+    }
+
     /// Use `fingerprint`'s microphone through the virtual cable (`on`) or stop.
     pub async fn set_mic(self: &Arc<Self>, fingerprint: String, on: bool) -> Result<(), String> {
         audio::set_mic(self, fingerprint, on).await

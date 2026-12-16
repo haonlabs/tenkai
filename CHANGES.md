@@ -9,6 +9,9 @@ headings, so keep their format.
   Windows client.** This replaces the three-finger history swipe, so three-finger horizontal swipes
   switch desktops again, and vertical swipes keep opening Mission Control, App Exposé and Show
   Desktop.
+- **Each paired device has its own shared sound volume.** Sharing has a slider per device, from 0%
+  (Muted) to 100%. Changes apply at once to sound already playing and are remembered between
+  launches; 100% stays the default, and unpairing a device clears its saved volume.
 
 ## 0.11.0 — Away from home, updates, and history gestures
 

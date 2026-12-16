@@ -120,6 +120,9 @@ pub enum Motion {
     Calm,
 }
 
+/// Default shared sound volume for a paired device (0–100%).
+pub const DEFAULT_VOLUME: u8 = 100;
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -136,6 +139,8 @@ pub struct Settings {
     pub received: Option<PathBuf>,
     /// Paired devices' hardware addresses as they announced them, to wake them up (Wake-on-LAN).
     pub macs: HashMap<String, String>,
+    /// Per-device shared sound volume (0–100%, default 100), keyed by device fingerprint.
+    pub volumes: HashMap<String, u8>,
     /// The user turned "Start with computer" off (desktop; on by default).
     pub manual_start: bool,
     /// The user paused Tenkai with the header switch or tray; kept across restarts. The automatic
@@ -168,6 +173,7 @@ impl Default for Settings {
             sharing: Sharing::default(),
             received: None,
             macs: HashMap::new(),
+            volumes: HashMap::new(),
             manual_start: false,
             paused: false,
             auto_pause_for_games: true,
@@ -264,11 +270,32 @@ impl Settings {
         Some(old)
     }
 
+    /// Shared sound volume for `fingerprint` (0–100%, defaults to 100).
+    pub fn device_volume(&self, fingerprint: &str) -> u8 {
+        self.volumes
+            .get(fingerprint)
+            .copied()
+            .unwrap_or(DEFAULT_VOLUME)
+            .min(100)
+    }
+
+    /// Sets and persists the shared sound volume (0–100%) for `fingerprint`.
+    pub fn set_device_volume(&mut self, fingerprint: &str, volume: u8) {
+        let volume = volume.min(100);
+        if volume == DEFAULT_VOLUME {
+            self.volumes.remove(fingerprint);
+        } else {
+            self.volumes.insert(fingerprint.to_string(), volume);
+        }
+        self.save();
+    }
+
     /// Forgets the device and its portal.
     pub fn unpair(&mut self, fingerprint: &str) {
         self.paired.retain(|p| p.fingerprint != fingerprint);
         self.portals.remove(fingerprint);
         self.macs.remove(fingerprint);
+        self.volumes.remove(fingerprint);
         self.save();
     }
 }
@@ -916,5 +943,47 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn device_volumes_default_persist_clamp_and_clear_on_unpair() {
+        let dir = std::env::temp_dir().join(format!("tenkai-settings-{}", uuid::Uuid::new_v4()));
+        let mut s = Settings::load(&dir);
+        s.pair(PairedDevice {
+            fingerprint: "dev-a".into(),
+            alias: "MacBook".into(),
+        });
+        assert_eq!(s.device_volume("dev-a"), DEFAULT_VOLUME);
+
+        s.set_device_volume("dev-a", 40);
+        assert_eq!(Settings::load(&dir).device_volume("dev-a"), 40);
+
+        s.set_device_volume("dev-a", 0);
+        assert_eq!(Settings::load(&dir).device_volume("dev-a"), 0);
+
+        // Values above 100 clamp to 100 and clear the non-default override.
+        s.set_device_volume("dev-a", 150);
+        let reloaded = Settings::load(&dir);
+        assert_eq!(reloaded.device_volume("dev-a"), 100);
+        assert!(reloaded.volumes.is_empty());
+
+        // Hand-edited out-of-range value in JSON still clamps on read.
+        std::fs::write(dir.join("settings.json"), br#"{"volumes":{"dev-a":220}}"#).unwrap();
+        assert_eq!(Settings::load(&dir).device_volume("dev-a"), 100);
+
+        // Existing settings files without a `volumes` key load cleanly with default 100%.
+        std::fs::write(
+            dir.join("settings.json"),
+            br#"{"paired":[{"fingerprint":"dev-a","alias":"MacBook"}]}"#,
+        )
+        .unwrap();
+        let mut old = Settings::load(&dir);
+        assert_eq!(old.device_volume("dev-a"), 100);
+
+        old.set_device_volume("dev-a", 65);
+        old.unpair("dev-a");
+        assert!(Settings::load(&dir).volumes.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

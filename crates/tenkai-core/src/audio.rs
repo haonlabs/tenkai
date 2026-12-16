@@ -21,7 +21,7 @@ use std::{
     collections::{HashMap, VecDeque},
     io,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicU8, Ordering},
         Arc, Mutex, MutexGuard, PoisonError,
     },
     time::Duration,
@@ -285,6 +285,16 @@ impl Convert {
     }
 }
 
+/// Scales a normalized PCM sample by `volume` (0–100%, clamped) and clamps to `[-1.0, 1.0]`.
+/// Volume 0 mutes cleanly to 0.0.
+pub fn apply_gain(sample: f32, volume: u8) -> f32 {
+    let volume = volume.min(100);
+    if volume == 0 {
+        return 0.0;
+    }
+    (sample * (volume as f32 / 100.0)).clamp(-1.0, 1.0)
+}
+
 /// Played samples, interleaved at the output's channels. Waits until `target` is buffered before
 /// playing (again after running dry), and skips ahead to `target` once more than `max` is queued.
 struct Jitter {
@@ -313,7 +323,7 @@ impl Jitter {
         }
     }
 
-    fn fill<T: FromSample<f32>>(&mut self, out: &mut [T]) {
+    fn fill<T: FromSample<f32>>(&mut self, out: &mut [T], volume: u8) {
         if self.buf.len() >= self.target {
             self.primed = true;
         }
@@ -324,7 +334,7 @@ impl Jitter {
                 None
             };
             self.primed &= v.is_some();
-            *s = T::from_sample_(v.unwrap_or(0.0));
+            *s = T::from_sample_(v.map_or(0.0, |sample| apply_gain(sample, volume)));
         }
     }
 }
@@ -394,7 +404,7 @@ pub async fn cable_present() -> Result<bool, String> {
 
 /// Opens the default output (or the virtual cable, `mic`) at the sender's format if it takes it, else
 /// at its own default format.
-fn play(rate: u32, channels: u16, mic: bool) -> Result<Playback, String> {
+fn play(rate: u32, channels: u16, mic: bool, volume: Arc<AtomicU8>) -> Result<Playback, String> {
     let host = cpal::default_host();
     let device = if mic {
         let mut all = host.output_devices().map_err(|e| e.to_string())?;
@@ -417,9 +427,9 @@ fn play(rate: u32, channels: u16, mic: bool) -> Result<Playback, String> {
     let jitter = Arc::new(Mutex::new(Jitter::new(c.sample_rate, c.channels)));
     let (etx, errors) = mpsc::unbounded_channel();
     let stream = match config.sample_format() {
-        SampleFormat::F32 => build_playback::<f32>(&device, c, jitter.clone(), etx),
-        SampleFormat::I16 => build_playback::<i16>(&device, c, jitter.clone(), etx),
-        SampleFormat::I32 => build_playback::<i32>(&device, c, jitter.clone(), etx),
+        SampleFormat::F32 => build_playback::<f32>(&device, c, jitter.clone(), volume, etx),
+        SampleFormat::I16 => build_playback::<i16>(&device, c, jitter.clone(), volume, etx),
+        SampleFormat::I32 => build_playback::<i32>(&device, c, jitter.clone(), volume, etx),
         f => return Err(format!("Can't play sound in {f} format")),
     }
     .map_err(|e| format!("Can't play sound: {e}"))?;
@@ -438,11 +448,12 @@ fn build_playback<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
     config: StreamConfig,
     jitter: Arc<Mutex<Jitter>>,
+    volume: Arc<AtomicU8>,
     etx: mpsc::UnboundedSender<String>,
 ) -> Result<cpal::Stream, cpal::Error> {
     device.build_output_stream(
         config,
-        move |out: &mut [T], _: &_| lock(&jitter).fill(out),
+        move |out: &mut [T], _: &_| lock(&jitter).fill(out, volume.load(Ordering::Relaxed)),
         move |e| {
             if fatal(&e) {
                 let _ = etx.send(e.to_string());
@@ -452,11 +463,28 @@ fn build_playback<T: SizedSample + FromSample<f32>>(
     )
 }
 
-type Listening = HashMap<(Service, String), (u64, JoinHandle<()>)>;
+struct Session {
+    id: u64,
+    task: JoinHandle<()>,
+    volume: Arc<AtomicU8>,
+}
 
-/// (service, device fingerprint) → (session id, task)
+type Listening = HashMap<(Service, String), Session>;
+
+/// (service, device fingerprint) → active playback session
 static LISTENING: Mutex<Option<Listening>> = Mutex::new(None);
 static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// Updates the playback volume (0–100%) for an active sound-sharing stream from `fingerprint`.
+/// Applies live on the next audio callback; no stream restart needed.
+pub fn set_volume(fingerprint: &str, volume: u8) {
+    let volume = volume.min(100);
+    if let Some(map) = lock(&LISTENING).as_ref() {
+        if let Some(session) = map.get(&(Service::Sound, fingerprint.to_string())) {
+            session.volume.store(volume, Ordering::Relaxed);
+        }
+    }
+}
 
 /// Plays paired device `fingerprint`'s sound here (`on`) or stops. Emits `sound`
 /// `{ device, on: false, error }` when it stops on its own.
@@ -480,8 +508,8 @@ async fn listen(
     let what = if mic { "microphone" } else { "sound" };
     let key = (service, fingerprint);
     if !on {
-        if let Some((_, task)) = lock(&LISTENING).get_or_insert_default().remove(&key) {
-            task.abort();
+        if let Some(session) = lock(&LISTENING).get_or_insert_default().remove(&key) {
+            session.task.abort();
         }
         return Ok(());
     }
@@ -493,10 +521,25 @@ async fn listen(
         .await
         .map_err(|_| format!("That computer didn't start sharing its {what}"))?
         .map_err(|e| e.to_string())?;
-    let mut p = off_runtime(move || play(rate, channels, mic)).await?;
+    // Per-device volume scales received system sound (`Service::Sound`); mic streams stay at 100%
+    // so muting a device's speakers does not mute a call microphone routed into the virtual cable.
+    let initial_vol = if mic {
+        crate::settings::DEFAULT_VOLUME
+    } else {
+        core.state.lock().unwrap().settings.device_volume(&key.1)
+    };
+    let volume = Arc::new(AtomicU8::new(initial_vol));
+    let play_volume = volume.clone();
+    let mut p = off_runtime(move || play(rate, channels, mic, play_volume)).await?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let mine = key.clone();
-    // held while spawning so a session that ends at once still finds itself registered
+    // Lock `core.state` before `LISTENING` (matching `Core::set_device_volume`) so a slider
+    // change during stream setup cannot be missed, and hold `LISTENING` while spawning so a
+    // session that ends at once still finds itself registered.
+    let state_guard = (!mic).then(|| core.state.lock().unwrap());
+    if let Some(ref s) = state_guard {
+        volume.store(s.settings.device_volume(&key.1), Ordering::Relaxed);
+    }
     let mut listening = lock(&LISTENING);
     let c = core.clone();
     let task = core.handle().spawn(async move {
@@ -513,15 +556,20 @@ async fn listen(
         drop(p.stream);
         let mut listening = lock(&LISTENING);
         let map = listening.get_or_insert_default();
-        if map.get(&mine).is_some_and(|(i, _)| *i == id) {
+        if map.get(&mine).is_some_and(|session| session.id == id) {
             map.remove(&mine);
             drop(listening);
             c.emit(Event::AudioStopped { mic, device: mine.1, error });
         }
     });
-    if let Some((_, old)) = listening.get_or_insert_default().insert(key, (id, task)) {
-        old.abort();
+    if let Some(old) = listening
+        .get_or_insert_default()
+        .insert(key, Session { id, task, volume })
+    {
+        old.task.abort();
     }
+    drop(listening);
+    drop(state_guard);
     Ok(())
 }
 
@@ -621,17 +669,35 @@ mod tests {
         let mut j = Jitter::new(1000, 1); // 80 samples target, 300 max
         let mut out = [1.0f32; 4];
         j.push(&[0.5; 40]);
-        j.fill(&mut out);
+        j.fill(&mut out, 100);
         assert_eq!(out, [0.0; 4], "silence until primed");
         j.push(&[0.5; 40]);
-        j.fill(&mut out);
+        j.fill(&mut out, 100);
         assert_eq!(out, [0.5; 4]);
+        j.fill(&mut out, 0);
+        assert_eq!(out, [0.0; 4], "0% mutes while continuing to drain");
+        assert_eq!(j.buf.len(), 72);
         j.push(&[0.25; 400]);
         assert_eq!(j.buf.len(), 80, "too far behind: skip to target");
         assert!(j.buf.iter().all(|&v| v == 0.25));
         let mut big = [1.0f32; 100];
-        j.fill(&mut big);
+        j.fill(&mut big, 100);
         assert!(big[..80].iter().all(|&v| v == 0.25) && big[80..].iter().all(|&v| v == 0.0));
         assert!(!j.primed);
+    }
+
+    #[test]
+    fn gain_scales_mutes_and_clamps() {
+        assert_eq!(apply_gain(0.8, 0), 0.0, "0% mutes positive samples");
+        assert_eq!(apply_gain(-0.8, 0), 0.0, "0% mutes negative samples");
+        assert!((apply_gain(0.8, 50) - 0.4).abs() < 1e-6);
+        assert!((apply_gain(-0.5, 50) + 0.25).abs() < 1e-6);
+        assert_eq!(apply_gain(0.75, 100), 0.75);
+        assert_eq!(apply_gain(-1.0, 100), -1.0);
+        // volume above 100% is clamped to 100% and samples stay in [-1.0, 1.0]
+        assert_eq!(apply_gain(0.75, 200), 0.75);
+        assert_eq!(apply_gain(1.5, 100), 1.0);
+        assert_eq!(apply_gain(-1.5, 100), -1.0);
+        assert_eq!(apply_gain(1.5, 255), 1.0);
     }
 }

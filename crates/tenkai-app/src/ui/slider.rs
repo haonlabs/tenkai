@@ -251,8 +251,12 @@ impl Slider {
                     .flex()
                     .items_baseline()
                     .justify_between()
+                    .gap(px(8.))
                     .child(
                         gpui::div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .font_family(fonts::BODY)
                             .font_weight(FontWeight::MEDIUM)
                             .text_size(px(12.5))
@@ -261,6 +265,7 @@ impl Slider {
                     )
                     .child(
                         gpui::div()
+                            .flex_none()
                             .font_family(fonts::BODY)
                             .text_size(px(11.5))
                             .text_color(theme.muted)

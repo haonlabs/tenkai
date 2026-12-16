@@ -8,9 +8,12 @@ use std::path::Path;
 
 use gpui::prelude::*;
 use gpui::*;
-use tenkai_app::ui::{Button, Section, Toggle};
+use tenkai_app::ui::{Button, Section, Slider, Toggle};
 use tenkai_app::{fonts, theme};
-use tenkai_core::{api::transfers::received_dir, settings::Sharing as SharingPrefs};
+use tenkai_core::{
+    api::transfers::received_dir,
+    settings::{DEFAULT_VOLUME, Sharing as SharingPrefs},
+};
 
 use super::Shell;
 use super::permissions;
@@ -208,12 +211,93 @@ pub fn render(state: &Entity<AppState>, cx: &Context<Shell>) -> AnyElement {
             ),
     );
 
-    section
-        .render(&theme)
+    let volume_section = volume_section(state, s, &theme);
+
+    div()
         .w(px(400.))
         .flex_none()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(section.render(&theme))
+        .child(volume_section.render(&theme))
         .into_any_element()
-        .into_any_element()
+}
+
+fn volume_section(state: &Entity<AppState>, s: &AppState, theme: &theme::Theme) -> Section {
+    let mut devices: Vec<(String, String, u8)> = s
+        .device
+        .paired
+        .iter()
+        .map(|device| {
+            let name = s
+                .peers
+                .get(&device.fingerprint)
+                .map(|peer| peer.info.alias.clone())
+                .unwrap_or_else(|| device.alias.clone());
+            let volume = s
+                .device
+                .volumes
+                .get(&device.fingerprint)
+                .copied()
+                .unwrap_or(DEFAULT_VOLUME)
+                .min(100);
+            (device.fingerprint.clone(), name, volume)
+        })
+        .collect();
+    devices.sort_by_key(|a| a.1.to_lowercase());
+
+    let mut section = Section::new("Sound volume")
+        .subtitle("How loud each paired device's shared sound plays here.");
+
+    if devices.is_empty() {
+        return section.child(
+            div()
+                .font_family(fonts::BODY)
+                .text_size(px(13.))
+                .text_color(theme.faint)
+                .child("Pair a device to adjust its shared sound volume."),
+        );
+    }
+
+    let mut list = div().flex().flex_col().gap_3();
+    for (fp, name, volume) in devices {
+        let entity = state.clone();
+        let id = ElementId::Name(format!("device-volume-{fp}").into());
+        let value_text = if volume == 0 {
+            "Muted".to_string()
+        } else {
+            format!("{volume}%")
+        };
+        let slider = Slider::new(id, name, volume as f32 / 100.0)
+            .value_text(value_text)
+            .on_change(move |value, _window, cx| {
+                let next = (value.clamp(0.0, 1.0) * 100.0).round() as u8;
+                entity.update(cx, |state, cx| {
+                    let current = state
+                        .device
+                        .volumes
+                        .get(&fp)
+                        .copied()
+                        .unwrap_or(DEFAULT_VOLUME)
+                        .min(100);
+                    if next == current {
+                        return;
+                    }
+                    state.core.set_device_volume(&fp, next);
+                    if next == DEFAULT_VOLUME {
+                        state.device.volumes.remove(&fp);
+                    } else {
+                        state.device.volumes.insert(fp.clone(), next);
+                    }
+                    cx.notify();
+                });
+            })
+            .render(theme);
+        list = list.child(slider);
+    }
+    section = section.child(list);
+    section
 }
 
 #[allow(clippy::too_many_arguments)]
