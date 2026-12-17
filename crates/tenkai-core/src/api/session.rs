@@ -165,8 +165,8 @@ impl Core {
             let allow_service =
                 move |service: kvm::Service, fp: &str| remote::allow_service(&c.state, service, fp);
             let c = core.clone();
-            let on_service = move |service: kvm::Service, _fp: String, stream: secure::Stream| {
-                remote::on_service(&c, service, stream)
+            let on_service = move |service: kvm::Service, fp: String, stream: secure::Stream| {
+                remote::on_service(&c, service, fp, stream)
             };
             let c = core.clone();
             let make = move |fp: &str, edge: Edge| {

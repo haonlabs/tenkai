@@ -27,10 +27,14 @@ pub fn received_dir(core: &Core) -> PathBuf {
 
 impl Core {
     pub fn set_sharing(&self, sharing: Sharing) {
+        let stop_sound = !sharing.sound;
         let mut s = self.state.lock().unwrap();
         s.settings.sharing = sharing;
         s.settings.save();
         drop(s);
+        if stop_sound {
+            crate::audio::stop_serving_sound(None);
+        }
         self.emit(Event::Device);
     }
 

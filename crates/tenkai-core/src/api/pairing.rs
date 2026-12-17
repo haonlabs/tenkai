@@ -92,6 +92,7 @@ impl Core {
 
     /// Drop a paired device here: pairing, portal and its overlay.
     pub fn forget(&self, fingerprint: &str) {
+        crate::audio::stop_serving_sound(Some(fingerprint));
         self.state.lock().unwrap().settings.unpair(fingerprint);
         self.host.close_window(&portal_label(fingerprint));
         self.emit(Event::Paired);

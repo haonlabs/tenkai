@@ -24,6 +24,7 @@ pub fn allow_service(state: &SharedState, service: kvm::Service, fp: &str) -> bo
 pub fn on_service(
     core: &Arc<Core>,
     service: kvm::Service,
+    fp: String,
     mut stream: crate::network::secure::Stream,
 ) {
     let folder = core.state.lock().unwrap().settings.sharing.folder.clone();
@@ -43,8 +44,8 @@ pub fn on_service(
                 Some(root) => share::serve(stream, root).await,
                 None => Ok(()),
             },
-            kvm::Service::Sound => audio::serve(stream, false).await,
-            kvm::Service::Mic => audio::serve(stream, true).await,
+            kvm::Service::Sound => audio::serve(stream, false, fp).await,
+            kvm::Service::Mic => audio::serve(stream, true, fp).await,
             kvm::Service::Notifications => notify::serve(stream).await,
         };
         if let Err(e) = r {

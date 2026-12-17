@@ -1046,3 +1046,113 @@ pub fn microphone_status() -> super::permissions::PermissionStatus {
         _ => PermissionStatus::Unknown,
     }
 }
+
+/// Saved default render endpoint muted while sharing sound on Windows (`None` when the user already
+/// had the endpoint muted, so restoring leaves it muted).
+pub(crate) struct OutputMute {
+    device_id: Option<Vec<u16>>,
+}
+
+/// Run a COM closure on a short dedicated MTA thread so COM never touches tokio worker threads or
+/// collides with cpal's STA apartment.
+fn run_with_com<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+    std::thread::spawn(move || {
+        let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let result = f();
+        if hr.is_ok() {
+            unsafe { CoUninitialize() };
+        }
+        result
+    })
+    .join()
+    .map_err(|_| "Windows audio COM thread panicked".to_string())?
+}
+
+/// Mutes Windows' default render endpoint while WASAPI loopback streams sound to paired device(s).
+/// Loopback captures the audio engine mix upstream of hardware endpoint mute; if the endpoint was
+/// already muted, we leave it alone and record nothing to unmute.
+// ponytail: `IAudioEndpointVolume::SetMute` is the standard Windows endpoint mute (same as
+// Sunshine/Steam Remote Play). Rare drivers that zero the loopback mix when muted would need
+// per-session/process-loopback capture instead of cpal's render loopback.
+pub(crate) fn mute_local_output() -> Result<OutputMute, String> {
+    use windows::Win32::{
+        Media::Audio::{
+            eConsole, eRender, Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator,
+            MMDeviceEnumerator,
+        },
+        System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL},
+    };
+    run_with_com(|| unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                .map_err(|e| format!("MMDeviceEnumerator: {e}"))?;
+        let device = enumerator
+            .GetDefaultAudioEndpoint(eRender, eConsole)
+            .map_err(|e| format!("GetDefaultAudioEndpoint: {e}"))?;
+        let volume: IAudioEndpointVolume = device
+            .Activate(CLSCTX_ALL, None)
+            .map_err(|e| format!("IAudioEndpointVolume: {e}"))?;
+        if volume
+            .GetMute()
+            .map_err(|e| format!("GetMute: {e}"))?
+            .as_bool()
+        {
+            return Ok(OutputMute { device_id: None });
+        }
+        let id = device.GetId().ok().map(|pwstr| {
+            let slice = pwstr.as_wide();
+            let mut buf = Vec::with_capacity(slice.len() + 1);
+            buf.extend_from_slice(slice);
+            buf.push(0);
+            CoTaskMemFree(Some(pwstr.0.cast()));
+            buf
+        });
+        volume
+            .SetMute(true, null())
+            .map_err(|e| format!("SetMute(true): {e}"))?;
+        Ok(OutputMute {
+            device_id: Some(id.unwrap_or_default()),
+        })
+    })
+}
+
+pub(crate) fn restore_local_output(saved: OutputMute) -> Result<(), String> {
+    use windows::{
+        core::PCWSTR,
+        Win32::{
+            Media::Audio::{
+                eConsole, eRender, Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator,
+                MMDeviceEnumerator,
+            },
+            System::Com::{CoCreateInstance, CLSCTX_ALL},
+        },
+    };
+    let Some(id) = saved.device_id else {
+        return Ok(());
+    };
+    run_with_com(move || unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                .map_err(|e| format!("MMDeviceEnumerator: {e}"))?;
+        let device = if !id.is_empty() {
+            enumerator.GetDevice(PCWSTR(id.as_ptr())).ok()
+        } else {
+            None
+        };
+        let device = match device {
+            Some(d) => d,
+            None => enumerator
+                .GetDefaultAudioEndpoint(eRender, eConsole)
+                .map_err(|e| format!("GetDefaultAudioEndpoint: {e}"))?,
+        };
+        let volume: IAudioEndpointVolume = device
+            .Activate(CLSCTX_ALL, None)
+            .map_err(|e| format!("IAudioEndpointVolume: {e}"))?;
+        volume
+            .SetMute(false, null())
+            .map_err(|e| format!("SetMute(false): {e}"))
+    })
+}

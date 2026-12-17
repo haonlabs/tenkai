@@ -126,6 +126,25 @@ pub use windows::{
     drag_finished, drag_started, emergency_restore, end_session_drag_cleanup, main_thread,
 };
 
+#[cfg(target_os = "macos")]
+pub(crate) use macos::{mute_capture_tap, mute_local_output, restore_local_output, OutputMute};
+#[cfg(target_os = "windows")]
+pub(crate) use windows::{mute_local_output, restore_local_output, OutputMute};
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn mute_capture_tap() -> bool {
+    false
+}
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub(crate) struct OutputMute;
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub(crate) fn mute_local_output() -> Result<OutputMute, String> {
+    Ok(OutputMute)
+}
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub(crate) fn restore_local_output(_: OutputMute) -> Result<(), String> {
+    Ok(())
+}
+
 /// The permissions this OS needs, with the status each one offers.
 pub fn permissions() -> Vec<Permission> {
     permissions::current()

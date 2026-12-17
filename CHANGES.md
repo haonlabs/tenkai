@@ -3,6 +3,14 @@
 What changed in each released version of Tenkai, newest first. The release workflow reads the version
 headings, so keep their format.
 
+## 0.12.1 — Mute local speakers while sharing sound
+
+- **The sharing computer is now muted while a paired device plays its sound.** On macOS and Windows,
+  local output is silenced for as long as another device is listening and restored automatically
+  once playback ends.
+- **Turning sound sharing off or unpairing a device stops active streams right away**, restoring
+  local output without waiting for the other computer to disconnect.
+
 ## 0.12.0 — Two-finger history swipes and per-device sound volume
 
 - **Two-finger swipe left or right on a Mac trackpad goes back or forward in the browser on the

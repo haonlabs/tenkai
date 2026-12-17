@@ -1619,6 +1619,252 @@ unsafe fn scale_at(p: CGPoint) -> f64 {
     1.0
 }
 
+/// Muted elements on macOS's default output device when tap-level muting wasn't used.
+pub(crate) struct OutputMute {
+    device_id: u32,
+    elements: Vec<u32>,
+}
+
+/// Switches any unmuted cpal loopback process tap owned by this process to
+/// `CATapMuteBehavior::MutedWhenTapped`, so CoreAudio silences local speaker output while the tap
+/// is active and automatically restores playback when the stream drops (even on a crash).
+///
+/// Returns `true` if a tap was updated; `false` triggers the device-mute fallback.
+// ponytail: matches cpal 0.18's tap name prefix (`cpal output recorder {pid}.`); if cpal changes
+// it or a future macOS hides private taps from `kAudioHardwarePropertyTapList`, `false` falls back
+// to muting the default output device.
+pub(crate) fn mute_capture_tap() -> bool {
+    use objc2::rc::Retained;
+    use objc2_core_audio::{
+        kAudioHardwarePropertyTapList, kAudioObjectPropertyElementMain,
+        kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject, kAudioTapPropertyDescription,
+        AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectID,
+        AudioObjectPropertyAddress, AudioObjectSetPropertyData, CATapDescription,
+        CATapMuteBehavior,
+    };
+    use std::ptr::NonNull;
+
+    let list_addr = AudioObjectPropertyAddress {
+        mSelector: kAudioHardwarePropertyTapList,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain,
+    };
+    let mut bytes = 0u32;
+    let status = unsafe {
+        AudioObjectGetPropertyDataSize(
+            kAudioObjectSystemObject as AudioObjectID,
+            NonNull::from(&list_addr),
+            0,
+            null(),
+            NonNull::from(&mut bytes),
+        )
+    };
+    if status != 0 || bytes == 0 {
+        return false;
+    }
+    let count = bytes as usize / std::mem::size_of::<AudioObjectID>();
+    let mut taps = vec![0 as AudioObjectID; count];
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            kAudioObjectSystemObject as AudioObjectID,
+            NonNull::from(&list_addr),
+            0,
+            null(),
+            NonNull::from(&mut bytes),
+            NonNull::new(taps.as_mut_ptr().cast()).unwrap(),
+        )
+    };
+    if status != 0 {
+        return false;
+    }
+    let actual = bytes as usize / std::mem::size_of::<AudioObjectID>();
+    taps.truncate(actual);
+
+    let prefix = format!("cpal output recorder {}.", std::process::id());
+    let desc_addr = AudioObjectPropertyAddress {
+        mSelector: kAudioTapPropertyDescription,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain,
+    };
+    let mut muted_any = false;
+    for tap_id in taps {
+        let mut raw: *mut CATapDescription = null_mut();
+        let mut size = std::mem::size_of::<*mut CATapDescription>() as u32;
+        let status = unsafe {
+            AudioObjectGetPropertyData(
+                tap_id,
+                NonNull::from(&desc_addr),
+                0,
+                null(),
+                NonNull::from(&mut size),
+                NonNull::from(&mut raw).cast(),
+            )
+        };
+        if status != 0 || raw.is_null() {
+            continue;
+        }
+        // SAFETY: CoreAudio `AudioObjectGetPropertyData` returns a +1 retained object.
+        let Some(desc) = (unsafe { Retained::from_raw(raw) }) else {
+            continue;
+        };
+        let name = unsafe { desc.name() }.to_string();
+        if !name.starts_with(&prefix) {
+            continue;
+        }
+        if unsafe { desc.isMuted() } != CATapMuteBehavior::Unmuted {
+            continue;
+        }
+        unsafe {
+            desc.setMuteBehavior(CATapMuteBehavior::MutedWhenTapped);
+        }
+        let ptr: *const CATapDescription = Retained::as_ptr(&desc);
+        let status = unsafe {
+            AudioObjectSetPropertyData(
+                tap_id,
+                NonNull::from(&desc_addr),
+                0,
+                null(),
+                std::mem::size_of::<*const CATapDescription>() as u32,
+                NonNull::from(&ptr).cast(),
+            )
+        };
+        if status == 0 {
+            muted_any = true;
+        }
+    }
+    muted_any
+}
+
+/// Fallback for macOS when tap-level muting is unavailable: mutes the default output device and
+/// records only the elements we flipped from unmuted so [`restore_local_output`] won't unmute a
+/// device the user already had muted.
+pub(crate) fn mute_local_output() -> Result<OutputMute, String> {
+    use objc2_core_audio::{
+        kAudioDevicePropertyMute, kAudioHardwarePropertyDefaultOutputDevice,
+        kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject, AudioObjectGetPropertyData,
+        AudioObjectHasProperty, AudioObjectID, AudioObjectIsPropertySettable,
+        AudioObjectPropertyAddress, AudioObjectSetPropertyData,
+    };
+    use std::ptr::NonNull;
+
+    let dev_addr = AudioObjectPropertyAddress {
+        mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain,
+    };
+    let mut device_id: AudioObjectID = 0;
+    let mut size = std::mem::size_of::<AudioObjectID>() as u32;
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            kAudioObjectSystemObject as AudioObjectID,
+            NonNull::from(&dev_addr),
+            0,
+            null(),
+            NonNull::from(&mut size),
+            NonNull::from(&mut device_id).cast(),
+        )
+    };
+    if status != 0 || device_id == 0 {
+        return Err(format!("No default output device (OSStatus {status})"));
+    }
+
+    let try_elements = |candidates: &[u32]| -> (bool, Vec<u32>) {
+        let mut supported = false;
+        let mut flipped = Vec::new();
+        for &elem in candidates {
+            let addr = AudioObjectPropertyAddress {
+                mSelector: kAudioDevicePropertyMute,
+                mScope: kAudioObjectPropertyScopeOutput,
+                mElement: elem,
+            };
+            let has = unsafe { AudioObjectHasProperty(device_id, NonNull::from(&addr)) };
+            if !has {
+                continue;
+            }
+            let mut settable: u8 = 0;
+            let status = unsafe {
+                AudioObjectIsPropertySettable(
+                    device_id,
+                    NonNull::from(&addr),
+                    NonNull::from(&mut settable),
+                )
+            };
+            if status != 0 || settable == 0 {
+                continue;
+            }
+            supported = true;
+            let mut muted: u32 = 0;
+            let mut msize = std::mem::size_of::<u32>() as u32;
+            let status = unsafe {
+                AudioObjectGetPropertyData(
+                    device_id,
+                    NonNull::from(&addr),
+                    0,
+                    null(),
+                    NonNull::from(&mut msize),
+                    NonNull::from(&mut muted).cast(),
+                )
+            };
+            if status == 0 && muted == 0 {
+                let on: u32 = 1;
+                let status = unsafe {
+                    AudioObjectSetPropertyData(
+                        device_id,
+                        NonNull::from(&addr),
+                        0,
+                        null(),
+                        std::mem::size_of::<u32>() as u32,
+                        NonNull::from(&on).cast(),
+                    )
+                };
+                if status == 0 {
+                    flipped.push(elem);
+                }
+            }
+        }
+        (supported, flipped)
+    };
+
+    let (main_supported, mut elements) = try_elements(&[kAudioObjectPropertyElementMain]);
+    if !main_supported {
+        // Some output devices expose per-channel mute (1, 2) instead of master element 0.
+        elements = try_elements(&[1, 2]).1;
+    }
+    Ok(OutputMute {
+        device_id,
+        elements,
+    })
+}
+
+pub(crate) fn restore_local_output(saved: OutputMute) -> Result<(), String> {
+    use objc2_core_audio::{
+        kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput, AudioObjectPropertyAddress,
+        AudioObjectSetPropertyData,
+    };
+    use std::ptr::NonNull;
+
+    let off: u32 = 0;
+    for elem in saved.elements {
+        let addr = AudioObjectPropertyAddress {
+            mSelector: kAudioDevicePropertyMute,
+            mScope: kAudioObjectPropertyScopeOutput,
+            mElement: elem,
+        };
+        let _ = unsafe {
+            AudioObjectSetPropertyData(
+                saved.device_id,
+                NonNull::from(&addr),
+                0,
+                null(),
+                std::mem::size_of::<u32>() as u32,
+                NonNull::from(&off).cast(),
+            )
+        };
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

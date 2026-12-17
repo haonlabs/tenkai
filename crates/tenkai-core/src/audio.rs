@@ -12,7 +12,7 @@
 //! chunk   frames u16 (1..=MAX_FRAMES) | frames * channels i16, interleaved
 //! ```
 
-use crate::{event::Event, kvm::Service, network::secure::Stream, Core};
+use crate::{event::Event, kvm::Service, network::secure::Stream, platform, Core};
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
     FromSample, SampleFormat, SizedSample, StreamConfig,
@@ -41,13 +41,133 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 const JITTER_MS: usize = 80;
 const MAX_BEHIND_MS: usize = 300;
 
-/// Owner side: stream this computer's sound (or microphone, `mic`) until the listener hangs up.
-pub async fn serve(s: Stream, mic: bool) -> io::Result<()> {
+/// Reference-counted tracker for muting the sharing device's local output while one or more paired
+/// devices are listening to its sound. Pure state machine so tests can cover all transitions
+/// without audio hardware.
+struct MuteTracker<G> {
+    active: usize,
+    saved: Option<G>,
+}
+
+impl<G> MuteTracker<G> {
+    const fn new() -> Self {
+        Self {
+            active: 0,
+            saved: None,
+        }
+    }
+
+    /// Acquire a mute lease. Calls `mute` only on the 0 → 1 transition.
+    fn acquire(&mut self, mute: impl FnOnce() -> Result<G, String>) -> Result<(), String> {
+        if self.active == 0 {
+            self.saved = Some(mute()?);
+        }
+        self.active += 1;
+        Ok(())
+    }
+
+    /// Release a mute lease. Calls `restore` only on the 1 → 0 transition.
+    fn release(&mut self, restore: impl FnOnce(G) -> Result<(), String>) -> Result<(), String> {
+        if self.active == 0 {
+            return Ok(());
+        }
+        self.active -= 1;
+        if self.active == 0 {
+            if let Some(saved) = self.saved.take() {
+                return restore(saved);
+            }
+        }
+        Ok(())
+    }
+}
+
+static LOCAL_MUTE: Mutex<MuteTracker<platform::OutputMute>> = Mutex::new(MuteTracker::new());
+
+/// RAII lease on local output mute; restores local playback when the last active lease drops.
+struct MuteGuard;
+
+impl MuteGuard {
+    fn acquire() -> Option<Self> {
+        match lock(&LOCAL_MUTE).acquire(platform::mute_local_output) {
+            Ok(()) => Some(Self),
+            Err(e) => {
+                journal!("sound: couldn't mute local output while sharing: {e}");
+                None
+            }
+        }
+    }
+}
+
+impl Drop for MuteGuard {
+    fn drop(&mut self) {
+        if let Err(e) = lock(&LOCAL_MUTE).release(platform::restore_local_output) {
+            journal!("sound: couldn't restore local output after sharing: {e}");
+        }
+    }
+}
+
+/// Active `Service::Sound` servers: `(id, peer_fingerprint, cancel_tx)`. Dropping a sender or
+/// sending `()` stops the matching `serve` loop and restores local playback.
+static SERVING_SOUND: Mutex<Vec<(u64, String, oneshot::Sender<()>)>> = Mutex::new(Vec::new());
+
+/// Stops active sound-sharing streams: all of them (`None`, when sharing sound is turned off) or
+/// only those serving `fingerprint` (`Some(fp)`, when that device is unpaired).
+pub fn stop_serving_sound(fingerprint: Option<&str>) {
+    let mut active = lock(&SERVING_SOUND);
+    let mut i = 0;
+    while i < active.len() {
+        if fingerprint.is_none_or(|fp| active[i].1 == fp) {
+            let (_, _, tx) = active.swap_remove(i);
+            let _ = tx.send(());
+        } else {
+            i += 1;
+        }
+    }
+}
+
+struct ServingGuard(u64);
+
+impl ServingGuard {
+    fn register(fingerprint: String) -> (Self, oneshot::Receiver<()>) {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        lock(&SERVING_SOUND).push((id, fingerprint, tx));
+        (Self(id), rx)
+    }
+}
+
+impl Drop for ServingGuard {
+    fn drop(&mut self) {
+        lock(&SERVING_SOUND).retain(|(id, _, _)| *id != self.0);
+    }
+}
+
+/// Owns the capture stream and (when local output was muted via the endpoint fallback) the mute
+/// lease. Field order matters: `_stream` drops first so loopback stops before speakers unmute.
+struct Capture {
+    _stream: cpal::Stream,
+    _mute: Option<MuteGuard>,
+}
+
+/// Owner side: stream this computer's sound (or microphone, `mic`) until the listener hangs up or
+/// sharing is turned off.
+pub async fn serve(s: Stream, mic: bool, fingerprint: String) -> io::Result<()> {
+    let (_serving, mut cancel) = if mic {
+        (None, None)
+    } else {
+        let (guard, rx) = ServingGuard::register(fingerprint);
+        (Some(guard), Some(rx))
+    };
     let (tx, mut chunks) = mpsc::channel(QUEUE);
     let (etx, mut errors) = mpsc::unbounded_channel();
-    let (stream, rate, channels) = off_runtime(move || capture(mic, tx, etx))
+    let (capture, rate, channels) = off_runtime(move || capture(mic, tx, etx))
         .await
         .map_err(io::Error::other)?;
+    if let Some(ref mut rx) = cancel {
+        if !matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+            return Ok(());
+        }
+    }
     let (mut rd, mut wr) = tokio::io::split(s);
     let mut header = MAGIC.to_vec();
     header.extend_from_slice(&rate.to_le_bytes());
@@ -65,19 +185,26 @@ pub async fn serve(s: Stream, mic: bool) -> io::Result<()> {
             }
             e = errors.recv() => return Err(io::Error::other(e.unwrap_or_default())),
             _ = rd.read(&mut probe) => break,
+            _ = async {
+                match cancel.as_mut() {
+                    Some(rx) => { let _ = rx.await; }
+                    None => std::future::pending::<()>().await,
+                }
+            } => break,
         }
     }
-    drop(stream);
+    drop(capture);
     Ok(())
 }
 
-/// Starts capture of the default input (`mic`) or loopback of the default output. Returns the stream,
-/// its rate and channels.
+/// Starts capture of the default input (`mic`) or loopback of the default output. For system sound
+/// (`!mic`), silences local output (via CoreAudio tap muting on macOS, or the ref-counted endpoint
+/// mute on Windows / macOS fallback) for the lifetime of the returned [`Capture`].
 fn capture(
     mic: bool,
     tx: mpsc::Sender<Vec<i16>>,
     etx: mpsc::UnboundedSender<String>,
-) -> Result<(cpal::Stream, u32, u16), String> {
+) -> Result<(Capture, u32, u16), String> {
     let host = cpal::default_host();
     let err = |e| capture_error(mic, e);
     let (device, config) = if mic {
@@ -107,8 +234,17 @@ fn capture(
         f => return Err(format!("Can't share sound in {f} format")),
     }
     .map_err(err)?;
-    stream.play().map_err(err)?;
-    Ok((stream, c.sample_rate, c.channels))
+    let mute = if mic || platform::mute_capture_tap() {
+        None
+    } else {
+        MuteGuard::acquire()
+    };
+    let capture = Capture {
+        _stream: stream,
+        _mute: mute,
+    };
+    capture._stream.play().map_err(err)?;
+    Ok((capture, c.sample_rate, c.channels))
 }
 
 fn build_capture<T>(
@@ -699,5 +835,74 @@ mod tests {
         assert_eq!(apply_gain(1.5, 100), 1.0);
         assert_eq!(apply_gain(-1.5, 100), -1.0);
         assert_eq!(apply_gain(1.5, 255), 1.0);
+    }
+
+    #[test]
+    fn mute_tracker_refcounts_multiple_listeners_and_handles_errors() {
+        let mut tracker = MuteTracker::new();
+        let (mut mutes, mut restores) = (0usize, 0usize);
+
+        // Failed mute leaves count at 0 so a later acquire still tries again.
+        assert!(tracker.acquire(|| Err("no endpoint".into())).is_err());
+        assert_eq!(tracker.active, 0);
+
+        // First listener mutes; second shares the lease without muting again.
+        tracker
+            .acquire(|| {
+                mutes += 1;
+                Ok("saved-state")
+            })
+            .unwrap();
+        tracker
+            .acquire(|| {
+                mutes += 1;
+                Ok("should-not-run")
+            })
+            .unwrap();
+        assert_eq!((tracker.active, mutes, restores), (2, 1, 0));
+
+        // First listener drops: still muted while the second listens.
+        tracker
+            .release(|_| {
+                restores += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!((tracker.active, restores), (1, 0));
+
+        // Last listener drops: restores the saved state once.
+        tracker
+            .release(|saved| {
+                assert_eq!(saved, "saved-state");
+                restores += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!((tracker.active, restores), (0, 1));
+
+        // Extra release past zero is a safe no-op.
+        tracker
+            .release(|_| {
+                restores += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(restores, 1);
+    }
+
+    #[test]
+    fn stop_serving_sound_cancels_matching_peer_or_all() {
+        let (_ga, mut rxa) = ServingGuard::register("peer-a".into());
+        let (_gb, mut rxb) = ServingGuard::register("peer-b".into());
+
+        stop_serving_sound(Some("peer-a"));
+        assert!(rxa.try_recv().is_ok(), "matching peer cancelled");
+        assert!(
+            matches!(rxb.try_recv(), Err(oneshot::error::TryRecvError::Empty)),
+            "other peer keeps streaming"
+        );
+
+        stop_serving_sound(None);
+        assert!(rxb.try_recv().is_ok(), "stopping sound sharing cancels all");
     }
 }
