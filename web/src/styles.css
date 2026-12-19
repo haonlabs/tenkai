@@ -729,7 +729,14 @@ svg text {
 }
 
 .clip-art-wrap {
+  position: relative;
   width: 100%;
+}
+
+.clip-pause {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
 }
 
 .clip-svg {
@@ -1986,6 +1993,16 @@ svg text {
   *::after {
     animation: none !important;
     transition: none !important;
+  }
+
+  .marquee-track {
+    animation: marquee-scroll 16s var(--ease-linear) infinite !important;
+  }
+
+  .tech-marquee:hover .marquee-track,
+  .tech-marquee:focus .marquee-track,
+  .tech-marquee.is-paused .marquee-track {
+    animation-play-state: paused !important;
   }
 
   .reveal-group[data-reveal='armed'] .reveal-item {

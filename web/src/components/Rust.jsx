@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { PauseIcon } from './icons.jsx'
 import { RevealGroup } from './Reveal.jsx'
-import { useMediaQuery, useReducedMotion } from '../lib/hooks.js'
+import { useMediaQuery } from '../lib/hooks.js'
 import { observeVisibility, visibleFraction } from '../lib/observe.js'
 import { revealDelay } from '../lib/motion.js'
 
@@ -127,7 +127,6 @@ function StaticStrip({ phone }) {
 }
 
 export default function Rust() {
-  const reduced = useReducedMotion()
   const phone = useMediaQuery('(max-width: 760px)')
 
   return (
@@ -158,7 +157,7 @@ export default function Rust() {
           ))}
         </RevealGroup>
 
-        {phone || reduced ? <StaticStrip phone={phone} /> : <Marquee />}
+        {phone ? <StaticStrip phone={phone} /> : <Marquee />}
       </div>
     </section>
   )

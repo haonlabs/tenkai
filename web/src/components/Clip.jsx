@@ -1,5 +1,5 @@
-import { useId, useLayoutEffect, useRef } from 'react'
-import { ICON_PATHS, Keycap, WindowChrome, CursorShape } from './icons.jsx'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { ICON_PATHS, Keycap, PauseIcon, WindowChrome, CursorShape } from './icons.jsx'
 import { useMediaQuery } from '../lib/hooks.js'
 import { observeVisibility, visibleFraction } from '../lib/observe.js'
 import { FILE_DESKTOP, FILE_DURATION, FILE_MOBILE, fileState } from '../lib/motion.js'
@@ -208,7 +208,14 @@ function ClipAnimated({ variant }) {
   const cursorRef = useRef(null)
   const leftRef = useRef(null)
   const rightRef = useRef(null)
+  const [paused, setPaused] = useState(false)
+  const [finished, setFinished] = useState(false)
+  const pausedRef = useRef(false)
   const initial = fileState(0, points)
+
+  useEffect(() => {
+    pausedRef.current = paused
+  }, [paused])
 
   useLayoutEffect(() => {
     const card = cardRef.current
@@ -239,26 +246,33 @@ function ClipAnimated({ variant }) {
       check.setAttribute('transform', `translate(${CARD_W - 10} 11) scale(${st.checkScale}) translate(${-(CARD_W - 10)} -11)`)
     }
 
-    const ls = { phase: 'idle', raf: 0, start: 0 }
+    const ls = { phase: 'idle', raf: 0, elapsed: 0, last: 0 }
     const tick = (now) => {
-      const t = Math.min(now - ls.start, FILE_DURATION)
-      applyFrame(t)
-      if (t >= FILE_DURATION) {
-        ls.phase = 'done'
-        return
+      const dt = Math.min(now - ls.last, 100)
+      ls.last = now
+      if (!pausedRef.current) {
+        ls.elapsed += dt
+        const t = Math.min(ls.elapsed, FILE_DURATION)
+        applyFrame(t)
+        if (t >= FILE_DURATION) {
+          ls.phase = 'done'
+          setFinished(true)
+          return
+        }
       }
       ls.raf = requestAnimationFrame(tick)
     }
     const start = () => {
       if (ls.phase !== 'idle') return
       ls.phase = 'playing'
-      ls.start = performance.now()
+      ls.last = performance.now()
       ls.raf = requestAnimationFrame(tick)
     }
     const jumpDone = () => {
       if (ls.phase === 'done') return
       cancelAnimationFrame(ls.raf)
       ls.phase = 'done'
+      setFinished(true)
       applyFrame(FILE_DURATION)
     }
 
@@ -281,6 +295,18 @@ function ClipAnimated({ variant }) {
         initial={initial}
         refs={{ cardRef, shadowRef, checkRef, cursorRef, leftRef, rightRef }}
       />
+      {!finished && (
+        <button
+          type="button"
+          className="pause-btn clip-pause"
+          aria-label={paused ? 'Play animation' : 'Pause animation'}
+          onClick={() => setPaused((p) => !p)}
+        >
+          <span className="pause-disc">
+            <PauseIcon playing={!paused} />
+          </span>
+        </button>
+      )}
     </div>
   )
 }
