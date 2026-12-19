@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef } from 'react'
 import { ICON_PATHS, Keycap, WindowChrome, CursorShape } from './icons.jsx'
-import { useMediaQuery, useReducedMotion } from '../lib/hooks.js'
+import { useMediaQuery } from '../lib/hooks.js'
 import { observeVisibility, visibleFraction } from '../lib/observe.js'
 import { FILE_DESKTOP, FILE_DURATION, FILE_MOBILE, fileState } from '../lib/motion.js'
 
@@ -198,13 +198,6 @@ function ClipArtSvg({ variant, id, refs, initial, still = false }) {
   )
 }
 
-function ClipStill({ variant }) {
-  const id = useId().replace(/:/g, '')
-  const points = variant === 'mobile' ? FILE_MOBILE : FILE_DESKTOP
-  const initial = fileState(FILE_DURATION, points)
-  return <ClipArtSvg variant={variant} id={id} initial={{ ...initial, curO: 0 }} still />
-}
-
 function ClipAnimated({ variant }) {
   const id = useId().replace(/:/g, '')
   const points = variant === 'mobile' ? FILE_MOBILE : FILE_DESKTOP
@@ -293,12 +286,10 @@ function ClipAnimated({ variant }) {
 }
 
 export function ClipArt({ variant }) {
-  const reduced = useReducedMotion()
-  return reduced ? <ClipStill variant={variant} /> : <ClipAnimated variant={variant} />
+  return <ClipAnimated variant={variant} />
 }
 
 export default function Clipboard() {
-  const reduced = useReducedMotion()
   const phone = useMediaQuery('(max-width: 760px)')
   return (
     <section className="sec clipboard-sec" aria-labelledby="clipboard-title">

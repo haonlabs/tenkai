@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Icon, PauseIcon, WindowChrome } from './icons.jsx'
-import { useMediaQuery, useReducedMotion } from '../lib/hooks.js'
+import { useMediaQuery } from '../lib/hooks.js'
 import { observeVisibility, visibleFraction } from '../lib/observe.js'
 import { HERO_END, HERO_POINTS, MOBILE_HERO_POINTS, heroState } from '../lib/motion.js'
 import { MACOS_DOWNLOAD_URL, WINDOWS_DOWNLOAD_URL } from '../lib/downloads.js'
@@ -380,14 +380,9 @@ function HeroAnimated({ variant, paused, setPaused }) {
 }
 
 export function Hero() {
-  const reduced = useReducedMotion()
   const compact = useMediaQuery('(max-width: 959px)')
   const phone = useMediaQuery('(max-width: 760px)')
-  const [paused, setPaused] = useState(reduced)
-
-  useEffect(() => {
-    if (reduced) setPaused(true)
-  }, [reduced])
+  const [paused, setPaused] = useState(false)
 
   return (
     <section className="hero" id="top" aria-labelledby="hero-title">
