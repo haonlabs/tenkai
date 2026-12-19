@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Icon } from './icons.jsx'
 import { RevealGroup } from './Reveal.jsx'
-import { useReducedMotion } from '../lib/hooks.js'
 import { observeVisibility, visibleFraction } from '../lib/observe.js'
 import { PAIR_CODE, reelStrip, revealDelay } from '../lib/motion.js'
 
@@ -33,17 +32,11 @@ function PairCode() {
 }
 
 function PairArt() {
-  const reduced = useReducedMotion()
-  const [phase, setPhase] = useState(reduced ? 'done' : 'idle')
+  const [phase, setPhase] = useState('idle')
   const wrapperRef = useRef(null)
-  const phaseRef = useRef(reduced ? 'done' : 'idle')
+  const phaseRef = useRef('idle')
 
   useEffect(() => {
-    if (reduced) {
-      phaseRef.current = 'done'
-      setPhase('done')
-      return
-    }
     let timer = 0
     const set = (next) => {
       phaseRef.current = next
@@ -62,7 +55,7 @@ function PairArt() {
       stop()
       window.clearTimeout(timer)
     }
-  }, [reduced])
+  }, [])
 
   return (
     <div className={`pair-art is-${phase}`} ref={wrapperRef}>

@@ -1,17 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { useReducedMotion } from '../lib/hooks.js'
 import { observeVisibility } from '../lib/observe.js'
 
 export function RevealGroup({ as: Tag = 'div', className = '', children, ...rest }) {
-  const reduced = useReducedMotion()
   const ref = useRef(null)
   const [state, setState] = useState('ready')
 
   useLayoutEffect(() => {
-    if (reduced) {
-      setState('shown')
-      return
-    }
     const el = ref.current
     if (!el) return
     const rect = el.getBoundingClientRect()
@@ -27,7 +21,7 @@ export function RevealGroup({ as: Tag = 'div', className = '', children, ...rest
       }
     })
     return stop
-  }, [reduced])
+  }, [])
 
   return (
     <Tag ref={ref} className={`reveal-group ${className}`} data-reveal={state} {...rest}>

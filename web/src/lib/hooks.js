@@ -13,7 +13,3 @@ export function useMediaQuery(query) {
   }, [query])
   return matches
 }
-
-export function useReducedMotion() {
-  return useMediaQuery('(prefers-reduced-motion: reduce)')
-}

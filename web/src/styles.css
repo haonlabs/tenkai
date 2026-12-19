@@ -1980,33 +1980,3 @@ svg text {
     font-size: 40px;
   }
 }
-
-/* ---------- reduced motion ---------- */
-
-@media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
-  }
-
-  *,
-  *::before,
-  *::after {
-    animation: none !important;
-    transition: none !important;
-  }
-
-  .marquee-track {
-    animation: marquee-scroll 16s var(--ease-linear) infinite !important;
-  }
-
-  .tech-marquee:hover .marquee-track,
-  .tech-marquee:focus .marquee-track,
-  .tech-marquee.is-paused .marquee-track {
-    animation-play-state: paused !important;
-  }
-
-  .reveal-group[data-reveal='armed'] .reveal-item {
-    opacity: 1 !important;
-    transform: none !important;
-  }
-}
