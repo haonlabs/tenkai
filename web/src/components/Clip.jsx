@@ -271,7 +271,7 @@ function ClipAnimated({ variant }) {
 
     applyFrame(0)
     const stopObserving = observeVisibility(wrapperRef.current, (entry) => {
-      if (visibleFraction(entry) >= 0.5 && ls.phase === 'idle') start()
+      if (visibleFraction(entry) > 0 && ls.phase === 'idle') start()
       else if (!entry.isIntersecting && ls.phase === 'playing') jumpDone()
     })
     return () => {

@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { Icon, PauseIcon, WindowChrome, CursorShape } from './icons.jsx'
+import { Icon, PauseIcon, WindowChrome } from './icons.jsx'
 import { useMediaQuery, useReducedMotion } from '../lib/hooks.js'
 import { observeVisibility, visibleFraction } from '../lib/observe.js'
 import { HERO_END, HERO_POINTS, MOBILE_HERO_POINTS, heroState } from '../lib/motion.js'
@@ -181,78 +181,6 @@ function DeskSceneCompact({ id }) {
   )
 }
 
-function HeroStill({ variant, id }) {
-  const compact = variant === 'compact'
-  const trail = compact
-    ? [
-        [128, 128, 5, 0.3],
-        [140, 148, 6, 0.45],
-        [152, 168, 7, 0.65],
-        [162, 186, 8, 0.85],
-      ]
-    : [
-        [408, 248, 5, 0.25],
-        [444, 234, 6, 0.35],
-        [482, 218, 7, 0.5],
-        [522, 202, 8, 0.65],
-        [556, 188, 9, 0.85],
-      ]
-  return (
-    <svg
-      className="hero-svg"
-      viewBox={compact ? '0 0 342 410' : '0 0 1200 450'}
-      role="img"
-      aria-label={
-        compact
-          ? 'Diagram: a Mac and a Windows PC stacked vertically. The cursor sits on the lit edge between them, and typing lands on the Windows PC.'
-          : 'Diagram: a Mac and a Windows PC side by side on one keyboard and mouse. The cursor sits at the lit edge between them, and typing lands on the PC.'
-      }
-    >
-      <HeroDefs id={id} compact={compact} />
-      {compact ? <DeskSceneCompact id={id} /> : <DeskSceneDesktop id={id} />}
-      {compact ? (
-        <>
-          <rect x="71" y="144" width="200" height="46" fill={`url(#${id}-fan-up)`} />
-          <rect x="71" y="185" width="200" height="5" rx="2.5" fill="#FFC56B" style={{ filter: 'drop-shadow(0 0 9px rgba(255,178,62,0.8))' }} />
-          <rect x="71" y="220" width="200" height="46" fill={`url(#${id}-fan-down)`} />
-          <rect x="71" y="220" width="200" height="5" rx="2.5" fill="#FFC56B" style={{ filter: 'drop-shadow(0 0 9px rgba(255,178,62,0.8))' }} />
-        </>
-      ) : (
-        <>
-          <rect x="510" y="110" width="70" height="150" fill={`url(#${id}-fan-left)`} />
-          <rect x="575" y="110" width="5" height="150" rx="2.5" fill="#FFC56B" style={{ filter: 'drop-shadow(0 0 12px rgba(255,178,62,0.8))' }} />
-          <rect x="620" y="110" width="70" height="150" fill={`url(#${id}-fan-right)`} />
-          <rect x="620" y="110" width="5" height="150" rx="2.5" fill="#FFC56B" style={{ filter: 'drop-shadow(0 0 12px rgba(255,178,62,0.8))' }} />
-        </>
-      )}
-      {trail.map(([cx, cy, d, o], i) => (
-        <circle key={i} cx={cx} cy={cy} r={d / 2} fill="#FFB23E" opacity={o} />
-      ))}
-      {compact ? (
-        <>
-          <g>
-            <rect x="218" y="194" width="112" height="24" rx="12" fill="#FFB23E" />
-            <text x="274" y="210" textAnchor="middle" className="art-sans" fontSize="11.5" fontWeight="600" fill="#1B2236">
-              Typing lands here
-            </text>
-          </g>
-          <CursorShape x={172} y={194} scale={1.9} />
-        </>
-      ) : (
-        <>
-          <g>
-            <rect x="912" y="52" width="120" height="26" rx="13" fill="#FFB23E" />
-            <text x="972" y="69.5" textAnchor="middle" className="art-sans" fontSize="13" fontWeight="600" fill="#1B2236">
-              Typing lands here
-            </text>
-          </g>
-          <CursorShape x={587} y={160} scale={2.4} />
-        </>
-      )}
-    </svg>
-  )
-}
-
 function HeroAnimated({ variant, paused, setPaused }) {
   const compact = variant === 'compact'
   const id = useId().replace(/:/g, '')
@@ -305,8 +233,7 @@ function HeroAnimated({ variant, paused, setPaused }) {
       right.setAttribute('transform', `translate(0 ${rightCenter}) scale(1 ${rightK}) translate(0 ${-rightCenter})`)
     }
 
-    const ls = { t: 0, raf: 0, running: false, ratio: 0, hidden: document.hidden, fonts: false }
-    let disposed = false
+    const ls = { t: 0, raf: 0, running: false, ratio: 0, hidden: document.hidden }
     let last = 0
 
     const tick = (now) => {
@@ -331,7 +258,7 @@ function HeroAnimated({ variant, paused, setPaused }) {
     }
 
     const maybePlay = () => {
-      if (pausedRef.current || ls.hidden || !ls.fonts || ls.ratio < 0.5) {
+      if (pausedRef.current || ls.hidden || ls.ratio < 0.1) {
         stopLoop()
         return
       }
@@ -349,11 +276,11 @@ function HeroAnimated({ variant, paused, setPaused }) {
     const stopObserving = observeVisibility(wrapperRef.current, (entry) => {
       const vis = visibleFraction(entry)
       ls.ratio = vis
-      if (vis < 0.25) {
+      if (vis < 0.05) {
         stopLoop()
         ls.t = 0
         applyFrame(0)
-      } else if (vis >= 0.5) {
+      } else if (vis >= 0.1) {
         maybePlay()
       } else {
         stopLoop()
@@ -372,18 +299,7 @@ function HeroAnimated({ variant, paused, setPaused }) {
     }
     document.addEventListener('visibilitychange', onVisibility)
 
-    if (document.fonts?.ready) {
-      document.fonts.ready.then(() => {
-        if (disposed) return
-        ls.fonts = true
-        maybePlay()
-      })
-    } else {
-      ls.fonts = true
-    }
-
     return () => {
-      disposed = true
       stopLoop()
       stopObserving()
       document.removeEventListener('visibilitychange', onVisibility)
@@ -467,8 +383,11 @@ export function Hero() {
   const reduced = useReducedMotion()
   const compact = useMediaQuery('(max-width: 959px)')
   const phone = useMediaQuery('(max-width: 760px)')
-  const [paused, setPaused] = useState(false)
-  const stillId = useId().replace(/:/g, '')
+  const [paused, setPaused] = useState(reduced)
+
+  useEffect(() => {
+    if (reduced) setPaused(true)
+  }, [reduced])
 
   return (
     <section className="hero" id="top" aria-labelledby="hero-title">
@@ -499,13 +418,7 @@ export function Hero() {
           </p>
         </div>
         <div className="hero-art-wrap">
-          {reduced ? (
-            <div className={`hero-art hero-art--${compact ? 'compact' : 'desktop'}`}>
-              <HeroStill variant={compact ? 'compact' : 'desktop'} id={stillId} />
-            </div>
-          ) : (
-            <HeroAnimated variant={compact ? 'compact' : 'desktop'} paused={paused} setPaused={setPaused} />
-          )}
+          <HeroAnimated variant={compact ? 'compact' : 'desktop'} paused={paused} setPaused={setPaused} />
         </div>
       </div>
     </section>
