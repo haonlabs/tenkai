@@ -3,6 +3,15 @@
 What changed in each released version of Tenkai, newest first. The release workflow reads the version
 headings, so keep their format.
 
+## 0.12.3 — Edge glow only on the device the pointer arrives on
+
+- **The edge glow now shows only on the destination device.** The device the pointer moves to
+  lights up at the edge; the device it leaves from shows nothing there.
+- **The glow no longer lights up again by itself.** It stays off on the source side instead of
+  re-triggering on hover, crossing or repeated ticks.
+- **The source edge no longer shows a hint where to push.** The crossing area itself still works
+  as before.
+
 ## 0.12.2 — Pauses itself when a paired device cannot be controlled
 
 - **Tenkai pauses itself when a paired device sleeps or cannot be controlled.** If the device is

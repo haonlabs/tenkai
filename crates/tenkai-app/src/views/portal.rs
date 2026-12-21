@@ -394,6 +394,12 @@ struct Ripple {
     strength: f32,
 }
 
+/// Only the destination-side band draws the edge light; a portal overlay is where the cursor leaves
+/// from, so it stays dark instead of re-lighting on every hover, crossing or repeated tick.
+fn draws_edge_glow(to: Option<&str>) -> bool {
+    to.is_none()
+}
+
 struct Pulse {
     active: bool,
     pct: f32,
@@ -538,15 +544,18 @@ impl OverlayView {
 
         self.look = look;
         self.target = hover;
+        let glows = draws_edge_glow(self.to.as_deref());
 
         // a crossing splashes once at its entry point
-        if let Some(y) = kvm {
-            if !self.kvm_lit {
-                self.poke(y, 2.2);
-                self.kvm_lit = true;
+        if glows {
+            if let Some(y) = kvm {
+                if !self.kvm_lit {
+                    self.poke(y, 2.2);
+                    self.kvm_lit = true;
+                }
+            } else {
+                self.kvm_lit = false;
             }
-        } else {
-            self.kvm_lit = false;
         }
 
         // files in flight: the aggregate runs along the edge and fades out at the end
@@ -565,7 +574,8 @@ impl OverlayView {
         self.cur.0 += (self.target.0 - self.cur.0) * k_y;
         self.cur.1 += (self.target.1 - self.cur.1) * k_p;
 
-        if self.look.motion == Motion::Ripple
+        if glows
+            && self.look.motion == Motion::Ripple
             && self.cur.1 > 0.15
             && now.saturating_duration_since(self.last_emit).as_millis() > 420
         {
@@ -582,7 +592,7 @@ impl OverlayView {
         let flare = self.flash.map_or(0.0, |at| {
             (1.0 - now.saturating_duration_since(at).as_secs_f32() / 0.7).max(0.0)
         });
-        let busy = self.cur.1 > 0.02
+        let busy = (glows && self.cur.1 > 0.02)
             || !self.ripples.is_empty()
             || flare > 0.0
             || self.pulse.active
@@ -627,6 +637,9 @@ impl OverlayView {
     }
 
     fn poke(&mut self, y: f32, strength: f32) {
+        if !draws_edge_glow(self.to.as_deref()) {
+            return;
+        }
         let now = Instant::now();
         self.ripples.push(Ripple {
             y: y.clamp(0.0, 1.0),
@@ -661,8 +674,12 @@ impl OverlayView {
         let flare = self.flash.map_or(0.0, |at| {
             (1.0 - now.saturating_duration_since(at).as_secs_f32() / 0.7).max(0.0)
         });
-        let glow =
-            (breathe + self.cur.1 * 0.65 + self.ripples.len() as f32 * 0.05 + flare).min(1.0);
+        let glows = draws_edge_glow(self.to.as_deref());
+        let glow = if glows {
+            (breathe + self.cur.1 * 0.65 + self.ripples.len() as f32 * 0.05 + flare).min(1.0)
+        } else {
+            0.0
+        };
         let xfer_alpha = if self.pulse.active {
             1.0
         } else {
@@ -674,7 +691,11 @@ impl OverlayView {
             edge: self.edge,
             band: 0.0, // set in render from the real window size
             cur_y: self.cur.0.clamp(0.0, 1.0),
-            cur_p: self.cur.1.clamp(0.0, 1.0),
+            cur_p: if glows {
+                self.cur.1.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
             ripples,
             ripple_motion: self.look.motion == Motion::Ripple,
             glow,
@@ -1082,7 +1103,7 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
 
 #[cfg(test)]
 mod tests {
-    use super::{HealthState, doorway_health, pill_left, pill_top};
+    use super::{HealthState, doorway_health, draws_edge_glow, pill_left, pill_top};
     use crate::state::AppState;
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
@@ -1178,6 +1199,18 @@ mod tests {
             addr: "127.0.0.1".parse().unwrap(),
             seen: std::time::Instant::now(),
         }
+    }
+
+    #[test]
+    fn only_the_destination_band_draws_the_edge_glow() {
+        assert!(
+            draws_edge_glow(None),
+            "the band is where the cursor arrives"
+        );
+        assert!(
+            !draws_edge_glow(Some("fp-peer")),
+            "a portal overlay is where the cursor leaves from"
+        );
     }
 
     #[test]
