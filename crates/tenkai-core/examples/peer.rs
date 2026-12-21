@@ -352,6 +352,7 @@ fn device_info(tls: &Tls) -> DeviceInfo {
         proto: kvm::PROTOCOL,
         mac: None,
         controllable: false, // this driver can't capture input: it isn't the signed app
+        available: true,
         text: true,
     }
 }

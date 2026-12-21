@@ -322,6 +322,28 @@ pub fn secure_input() -> bool {
     false
 }
 
+/// System or display sleep: input cannot reach this computer right now (including macOS Dark Wake /
+/// Power Nap and Windows Modern Standby).
+pub fn asleep() -> bool {
+    #[cfg(target_os = "macos")]
+    return macos::asleep();
+    #[cfg(target_os = "windows")]
+    return windows::asleep();
+    #[allow(unreachable_code)]
+    false
+}
+
+/// Subscribe once to OS sleep/wake and display power events; `on_change` wakes availability checks
+/// immediately instead of waiting for the next poll tick.
+pub fn watch_power(on_change: fn()) {
+    #[cfg(target_os = "macos")]
+    macos::watch_power(on_change);
+    #[cfg(target_os = "windows")]
+    windows::watch_power(on_change);
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = on_change;
+}
+
 /// What a receiver asks its OS to perform. Positions are absolute physical px.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(tag = "type", rename_all = "camelCase")]

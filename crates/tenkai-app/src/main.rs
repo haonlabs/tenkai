@@ -161,6 +161,7 @@ fn main() {
                 .map(|m| m.to_string())
                 .filter(|mac| discovery::usable_mac(mac)),
             controllable: true,
+            available: !manual_pause,
             text: true,
         };
         let shared: SharedState = Arc::new(Mutex::new(State {

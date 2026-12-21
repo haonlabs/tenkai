@@ -273,6 +273,7 @@ pub fn demo(cx: &mut App, state: Entity<AppState>) {
                 mac: None,
                 // the point of the demo: a live portal that cannot be driven
                 controllable: false,
+                available: true,
                 text: true,
             },
             addr: "127.0.0.1".parse().unwrap(),

@@ -44,6 +44,10 @@ pub struct DeviceInfo {
     /// can be driven right now (`SpatialPlatformEngine::can_inject`); older versions don't say: they count as yes
     #[serde(default = "yes")]
     pub controllable: bool,
+    /// accepts input right now (awake, not locally paused, not on an unreachable lock/UAC screen);
+    /// older versions don't say: they count as yes
+    #[serde(default = "yes")]
+    pub available: bool,
     /// understands the kvm Text frame (types text whatever the layout); older versions don't
     #[serde(default)]
     pub text: bool,
@@ -223,6 +227,7 @@ mod tests {
             proto: 2,
             mac: None,
             controllable: false,
+            available: false,
             text: true,
         };
         let v: serde_json::Value = serde_json::to_value(Announcement {
@@ -235,14 +240,20 @@ mod tests {
         assert_eq!(v["proto"], 2);
         assert_eq!(v["announce"], true);
         assert_eq!(v["controllable"], false);
+        assert_eq!(v["available"], false);
         let mut old = v;
         old.as_object_mut().unwrap().remove("proto");
         old.as_object_mut().unwrap().remove("controllable");
+        old.as_object_mut().unwrap().remove("available");
         let old = serde_json::from_value::<Announcement>(old).unwrap().info;
         assert_eq!(old.proto, 0, "a v0.5 device announces no version");
         assert!(
             old.controllable,
             "an older device doesn't announce it: counts as controllable"
+        );
+        assert!(
+            old.available,
+            "an older device doesn't announce it: counts as available"
         );
     }
 

@@ -151,6 +151,8 @@ impl Core {
                 let _ = sock.send_to(&packet, (ip, port)).await;
             }
         }
+        crate::pause::wake_peer();
+        self.set_paused(false, crate::pause::PauseReason::NoPeer);
         Ok(())
     }
 
@@ -209,7 +211,11 @@ impl Core {
                     s.peers.insert(peer.info.fingerprint.clone(), peer.clone())
                 };
                 // the tray's "Control …" follows whether it can be driven (first sight included), not every heartbeat
-                if previous.as_ref().map(|p| p.info.controllable) != Some(peer.info.controllable) {
+                if previous
+                    .as_ref()
+                    .map(|p| (p.info.controllable, p.info.available))
+                    != Some((peer.info.controllable, peer.info.available))
+                {
                     listener.host.refresh_tray();
                 }
                 // heartbeats are frequent; only tell the UI about arrivals and changes

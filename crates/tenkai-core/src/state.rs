@@ -72,6 +72,12 @@ pub struct State {
 /// The one handle every task, command and window callback clones.
 pub type SharedState = Arc<Mutex<State>>;
 
+/// Whether a live peer can be controlled right now: matching protocol, input permission granted,
+/// and currently available (awake, not locally paused, not behind an unreachable lock/UAC screen).
+pub fn peer_controllable(peer: &Peer) -> bool {
+    peer.info.proto == kvm::PROTOCOL && peer.info.controllable && peer.info.available
+}
+
 impl State {
     pub fn live_peers(&self) -> impl Iterator<Item = &Peer> {
         self.peers
@@ -79,10 +85,10 @@ impl State {
             .filter(|p| p.seen.elapsed() < discovery::STALE)
     }
 
-    /// Whether any paired device is currently announcing itself on the network.
+    /// Whether any paired device is live on the network and can currently be controlled.
     pub fn has_live_paired_peer(&self) -> bool {
         self.live_peers()
-            .any(|p| self.settings.is_paired(&p.info.fingerprint))
+            .any(|p| self.settings.is_paired(&p.info.fingerprint) && peer_controllable(p))
     }
 
     /// A paired device we know an address for (not only live ones: a few lost heartbeats must not

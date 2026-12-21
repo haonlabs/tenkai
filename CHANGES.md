@@ -3,6 +3,17 @@
 What changed in each released version of Tenkai, newest first. The release workflow reads the version
 headings, so keep their format.
 
+## 0.12.2 — Pauses itself when a paired device cannot be controlled
+
+- **Tenkai pauses itself when a paired device sleeps or cannot be controlled.** If the device is
+  asleep, its screen is off, it is paused, it has no input permission, or it cannot be reached,
+  Tenkai pauses. It resumes by itself when a paired device can be controlled again.
+- **A manual pause is never lifted for you.** Wake up lifts only this automatic pause; a pause you
+  set stays until you resume it. A paired device that cannot be controlled now shows as
+  unavailable instead of Ready.
+- **Older devices still work.** A device on an older version counts as available while it answers.
+  If it sleeps while still answering discovery, that is only noticed once it goes quiet.
+
 ## 0.12.1 — Mute local speakers while sharing sound
 
 - **The sharing computer is now muted while a paired device plays its sound.** On macOS and Windows,

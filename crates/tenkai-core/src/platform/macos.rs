@@ -8,8 +8,8 @@ use std::{
     ffi::c_void,
     ptr::{null, null_mut},
     sync::{
-        atomic::{AtomicPtr, AtomicU32, Ordering},
-        Mutex,
+        atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
+        Mutex, Once,
     },
     time::{Duration, Instant},
 };
@@ -120,6 +120,8 @@ extern "C" {
     fn CGGetDisplaysWithPoint(point: CGPoint, max: u32, displays: *mut u32, count: *mut u32)
         -> i32;
     fn CGGetActiveDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
+    fn CGGetOnlineDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
+    fn CGDisplayIsAsleep(display: u32) -> u32;
     fn CGDisplayBounds(display: u32) -> CGRect;
     fn CGDisplayCopyDisplayMode(display: u32) -> Ref;
     fn CGDisplayModeGetPixelWidth(mode: Ref) -> usize;
@@ -561,6 +563,76 @@ pub fn keep_running() {
         &NSString::from_str("Tenkai shares this Mac's mouse and keyboard"),
     );
     std::mem::forget(token); // ending the activity would let App Nap back in
+}
+
+static SYSTEM_ASLEEP: AtomicBool = AtomicBool::new(false);
+static DISPLAY_ASLEEP: AtomicBool = AtomicBool::new(false);
+
+fn displays_asleep() -> bool {
+    let mut ids = [0u32; 16];
+    let mut count = 0u32;
+    let err = unsafe { CGGetOnlineDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
+    if err != 0 {
+        return false;
+    }
+    let online = &ids[..(count as usize).min(ids.len())];
+    !online.is_empty()
+        && online
+            .iter()
+            .all(|&id| unsafe { CGDisplayIsAsleep(id) } != 0)
+}
+
+/// True while the Mac is sleeping (including Dark Wake / Power Nap) or all displays are asleep.
+pub fn asleep() -> bool {
+    SYSTEM_ASLEEP.load(Ordering::SeqCst)
+        || DISPLAY_ASLEEP.load(Ordering::SeqCst)
+        || displays_asleep()
+}
+
+pub fn watch_power(on_change: fn()) {
+    static INSTALLED: Once = Once::new();
+    INSTALLED.call_once(|| {
+        use block2::RcBlock;
+        use objc2_app_kit::{
+            NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidSleepNotification,
+            NSWorkspaceScreensDidWakeNotification, NSWorkspaceWillSleepNotification,
+        };
+        use objc2_foundation::{NSNotification, NSNotificationName};
+        use std::ptr::NonNull;
+
+        let center = NSWorkspace::sharedWorkspace().notificationCenter();
+        let observe = |name: &'static NSNotificationName, f: fn()| {
+            let block = RcBlock::new(move |_: NonNull<NSNotification>| {
+                f();
+                on_change();
+            });
+            // SAFETY: the workspace notification center lives for the process; leaking the token
+            // keeps the observer registered until exit.
+            let token = unsafe {
+                center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block)
+            };
+            std::mem::forget(token);
+        };
+        // SAFETY: NSWorkspace notification constants are exported by AppKit for the process lifetime.
+        unsafe {
+            observe(NSWorkspaceWillSleepNotification, || {
+                SYSTEM_ASLEEP.store(true, Ordering::SeqCst);
+            });
+            // Dark Wake / Power Nap does not post DidWake; clearing both flags here falls back to
+            // `displays_asleep()` if the display stayed off.
+            observe(NSWorkspaceDidWakeNotification, || {
+                SYSTEM_ASLEEP.store(false, Ordering::SeqCst);
+                DISPLAY_ASLEEP.store(false, Ordering::SeqCst);
+            });
+            observe(NSWorkspaceScreensDidSleepNotification, || {
+                DISPLAY_ASLEEP.store(true, Ordering::SeqCst);
+            });
+            observe(NSWorkspaceScreensDidWakeNotification, || {
+                DISPLAY_ASLEEP.store(false, Ordering::SeqCst);
+                SYSTEM_ASLEEP.store(false, Ordering::SeqCst);
+            });
+        }
+    });
 }
 
 /// Password managers mark secrets with this (nspasteboard.org convention).

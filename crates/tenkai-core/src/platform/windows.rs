@@ -816,6 +816,89 @@ pub fn keep_running() {
     }
 }
 
+static SYSTEM_ASLEEP: AtomicBool = AtomicBool::new(false);
+static DISPLAY_OFF: AtomicBool = AtomicBool::new(false);
+static POWER_CALLBACK: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// True while Windows is suspended (including Modern Standby) or the console display is off.
+pub fn asleep() -> bool {
+    SYSTEM_ASLEEP.load(Ordering::SeqCst) || DISPLAY_OFF.load(Ordering::SeqCst)
+}
+
+unsafe extern "system" fn power_callback(
+    _context: *const core::ffi::c_void,
+    event_type: u32,
+    setting: *const core::ffi::c_void,
+) -> u32 {
+    use windows_sys::Win32::{
+        System::Power::POWERBROADCAST_SETTING,
+        UI::WindowsAndMessaging::{PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE},
+    };
+    let changed = match event_type {
+        PBT_APMSUSPEND => !SYSTEM_ASLEEP.swap(true, Ordering::SeqCst),
+        // PBT_APMRESUMEAUTOMATIC also fires for unattended wakes with the screen still off;
+        // wait for user resume or display-on before clearing sleep.
+        PBT_APMRESUMESUSPEND => SYSTEM_ASLEEP.swap(false, Ordering::SeqCst),
+        PBT_POWERSETTINGCHANGE if !setting.is_null() => {
+            let ps = &*(setting as *const POWERBROADCAST_SETTING);
+            if ps.DataLength >= 4 {
+                let state = std::ptr::read_unaligned(ps.Data.as_ptr().cast::<u32>());
+                let off = state == 0;
+                let flipped = DISPLAY_OFF.swap(off, Ordering::SeqCst) != off;
+                // A live display (1 = on, 2 = dimmed) proves the system is awake.
+                let woke = !off && SYSTEM_ASLEEP.swap(false, Ordering::SeqCst);
+                flipped || woke
+            } else {
+                false
+            }
+        }
+        _ => false,
+    };
+    if changed {
+        if let Some(&cb) = POWER_CALLBACK.get() {
+            cb();
+        }
+    }
+    0
+}
+
+pub fn watch_power(on_change: fn()) {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    let _ = POWER_CALLBACK.set(on_change);
+    INSTALLED.call_once(|| {
+        use windows_sys::Win32::{
+            System::{
+                Power::{
+                    PowerRegisterSuspendResumeNotification, PowerSettingRegisterNotification,
+                    DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS,
+                },
+                SystemServices::GUID_CONSOLE_DISPLAY_STATE,
+            },
+            UI::WindowsAndMessaging::DEVICE_NOTIFY_CALLBACK,
+        };
+        // Leak params so the callback descriptor stays valid for the process lifetime.
+        let params = Box::into_raw(Box::new(DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS {
+            Callback: Some(power_callback),
+            Context: null_mut(),
+        }));
+        let mut suspend_handle = null_mut();
+        let mut display_handle = null_mut();
+        unsafe {
+            PowerRegisterSuspendResumeNotification(
+                DEVICE_NOTIFY_CALLBACK,
+                params.cast(),
+                &mut suspend_handle,
+            );
+            PowerSettingRegisterNotification(
+                &GUID_CONSOLE_DISPLAY_STATE,
+                DEVICE_NOTIFY_CALLBACK,
+                params.cast(),
+                &mut display_handle,
+            );
+        }
+    });
+}
+
 /// Password managers (KeePass, 1Password, Bitwarden…) tag secrets with these formats.
 pub fn clipboard_concealed() -> bool {
     use windows_sys::Win32::System::DataExchange::{

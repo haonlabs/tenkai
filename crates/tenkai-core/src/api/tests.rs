@@ -86,6 +86,7 @@ fn harness() -> (
         proto: kvm::PROTOCOL,
         mac: None,
         controllable: true,
+        available: true,
         text: true,
     };
     let (me, _) = watch::channel(me);
@@ -317,6 +318,7 @@ fn a_live_peer_on_the_same_address_keeps_both_records() {
                     proto: kvm::PROTOCOL,
                     mac: Some("aa:bb:cc:dd:ee:02".into()),
                     controllable: true,
+                    available: true,
                     text: true,
                 },
                 addr: "192.168.1.9".parse().unwrap(),

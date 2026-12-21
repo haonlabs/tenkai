@@ -68,9 +68,22 @@ pub fn resume_manually() {
     NO_PEER_SUPPRESSED.store(true, Ordering::SeqCst);
 }
 
+/// A Wake up request lifts only the no-peer pause and holds the watcher off until a paired device
+/// is heard again; a manual pause stays.
+pub fn wake_peer() {
+    resume(PauseReason::NoPeer);
+    NO_PEER_SUPPRESSED.store(true, Ordering::SeqCst);
+}
+
 /// Whether Tenkai is paused for any reason right now.
 pub fn paused() -> bool {
     REASONS.load(Ordering::SeqCst) != 0
+}
+
+/// Paused for a local reason (`Manual` or `Auto`), excluding `NoPeer` so two idle peers
+/// waiting on each other never deadlock.
+pub fn locally_paused() -> bool {
+    REASONS.load(Ordering::SeqCst) & (PauseReason::Manual.bit() | PauseReason::Auto.bit()) != 0
 }
 
 /// Why it is paused, if it is; the manual reason wins, then a full-screen game, then no peer.
@@ -133,6 +146,7 @@ impl Core {
             reason: why,
         });
         self.host.refresh_tray();
+        crate::api::session::notify_availability();
         now
     }
 
@@ -703,6 +717,38 @@ mod tests {
     }
 
     #[test]
+    fn wake_up_lifts_only_the_no_peer_pause_and_holds_until_a_peer_returns() {
+        let _g = clean();
+        let (t, second) = (Instant::now(), Duration::from_secs(1));
+        let mut watch = PeerWatch::default();
+
+        observe_peer(&mut watch, true, true, t);
+        observe_peer(&mut watch, true, true, t + second * 5);
+        assert_eq!(reason(), Some(PauseReason::NoPeer));
+
+        wake_peer();
+        assert!(!paused(), "Wake up lifts the no-peer pause");
+        observe_peer(&mut watch, true, true, t + second * 6);
+        observe_peer(&mut watch, true, true, t + second * 12);
+        assert!(!paused(), "the watcher stays off after Wake up");
+
+        observe_peer(&mut watch, true, false, t + second * 13);
+        observe_peer(&mut watch, true, false, t + second * 18);
+        observe_peer(&mut watch, true, true, t + second * 19);
+        observe_peer(&mut watch, true, true, t + second * 25);
+        assert_eq!(
+            reason(),
+            Some(PauseReason::NoPeer),
+            "the next absence pauses normally after a peer returns"
+        );
+
+        pause(PauseReason::Manual);
+        wake_peer();
+        assert!(paused(), "Wake up leaves a manual pause alone");
+        assert_eq!(reason(), Some(PauseReason::Manual));
+    }
+
+    #[test]
     fn turning_the_no_peer_setting_off_clears_its_pause_at_once() {
         let _g = clean();
         let (t, second) = (Instant::now(), Duration::from_secs(1));
@@ -735,5 +781,134 @@ mod tests {
             !paused(),
             "with the setting off no peer absence pauses Tenkai"
         );
+    }
+
+    #[test]
+    fn peer_uncontrollable_states_trigger_absence_without_mutual_pause_deadlock() {
+        use crate::{
+            api::session::local_available,
+            network::discovery::{self, DeviceInfo, DeviceType, Peer},
+            settings::{PairedDevice, Settings},
+            state::{State, BAND},
+        };
+        use std::collections::HashMap;
+
+        let _g = clean();
+
+        // Only Manual and Auto pauses mark this device locally unavailable; NoPeer does not,
+        // so two idle peers never deadlock waiting for each other.
+        pause(PauseReason::NoPeer);
+        assert!(!locally_paused());
+        assert!(local_available(false, locally_paused(), false));
+        pause(PauseReason::Auto);
+        assert!(locally_paused());
+        assert!(!local_available(false, locally_paused(), false));
+        resume(PauseReason::Auto);
+        assert!(!locally_paused());
+        pause(PauseReason::Manual);
+        assert!(locally_paused());
+        assert!(!local_available(false, locally_paused(), false));
+        resume(PauseReason::Manual);
+        resume(PauseReason::NoPeer);
+
+        assert!(
+            !local_available(true, false, false),
+            "asleep is unavailable"
+        );
+        assert!(
+            !local_available(false, false, true),
+            "blocked secure desktop is unavailable"
+        );
+
+        let peer =
+            |fp: &str, controllable: bool, available: bool, proto: u32, seen: Instant| Peer {
+                info: DeviceInfo {
+                    alias: fp.into(),
+                    device_type: DeviceType::Desktop,
+                    os: "macos".into(),
+                    fingerprint: fp.into(),
+                    aspect_ratio: 1.6,
+                    telemetry_port: 1,
+                    transfer_port: 2,
+                    kvm_port: 3,
+                    proto,
+                    mac: None,
+                    controllable,
+                    available,
+                    text: true,
+                },
+                addr: "192.168.1.2".parse().unwrap(),
+                seen,
+            };
+
+        let mut settings = Settings::default();
+        settings.paired.push(PairedDevice {
+            fingerprint: "a".into(),
+            alias: "Mac".into(),
+        });
+        let mut st = State {
+            settings,
+            peers: HashMap::new(),
+            last_y: 0.0,
+            session: None,
+            hover: None,
+            handoff: false,
+            carry: Default::default(),
+            carry_window: BAND.into(),
+            carry_press: None,
+            pending: HashMap::new(),
+            next_request: 0,
+            recent: Vec::new(),
+            outbox: Vec::new(),
+        };
+
+        let now = Instant::now();
+        st.peers
+            .insert("a".into(), peer("a", true, true, kvm::PROTOCOL, now));
+        assert!(st.has_live_paired_peer());
+
+        st.peers
+            .insert("a".into(), peer("a", true, false, kvm::PROTOCOL, now));
+        assert!(
+            !st.has_live_paired_peer(),
+            "asleep, paused, or blocked-secure peer counts as absent"
+        );
+
+        st.peers
+            .insert("a".into(), peer("a", false, true, kvm::PROTOCOL, now));
+        assert!(
+            !st.has_live_paired_peer(),
+            "peer lacking input permission counts as absent"
+        );
+
+        st.peers
+            .insert("a".into(), peer("a", true, true, kvm::PROTOCOL + 1, now));
+        assert!(
+            !st.has_live_paired_peer(),
+            "protocol-mismatched peer counts as absent"
+        );
+
+        st.peers.insert(
+            "a".into(),
+            peer(
+                "a",
+                true,
+                true,
+                kvm::PROTOCOL,
+                now - discovery::STALE - Duration::from_secs(1),
+            ),
+        );
+        assert!(!st.has_live_paired_peer(), "stale peer counts as absent");
+
+        // A second paired peer that is controllable keeps Tenkai active even while the first sleeps.
+        st.settings.paired.push(PairedDevice {
+            fingerprint: "b".into(),
+            alias: "PC".into(),
+        });
+        st.peers
+            .insert("a".into(), peer("a", true, false, kvm::PROTOCOL, now));
+        st.peers
+            .insert("b".into(), peer("b", true, true, kvm::PROTOCOL, now));
+        assert!(st.has_live_paired_peer());
     }
 }

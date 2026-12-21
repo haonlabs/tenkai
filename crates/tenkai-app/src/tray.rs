@@ -70,7 +70,7 @@ fn menu(state: &AppState) -> Result<muda::Menu, String> {
         let controllable = state
             .peers
             .get(&device.fingerprint)
-            .is_none_or(|peer| peer.info.controllable)
+            .is_none_or(|peer| peer.info.controllable && peer.info.available)
             && !pause::paused();
         add(&muda::MenuItem::with_id(
             format!("control:{}", device.fingerprint),
@@ -100,7 +100,7 @@ fn menu(state: &AppState) -> Result<muda::Menu, String> {
 fn pause_label(paused: bool, reason: Option<PauseReason>) -> &'static str {
     match (paused, reason) {
         (false, _) => "Pause Tenkai",
-        (true, Some(PauseReason::NoPeer)) => "Paused: no paired device nearby — Resume",
+        (true, Some(PauseReason::NoPeer)) => "Paused: no paired device ready — Resume",
         (true, _) => "Resume Tenkai",
     }
 }
@@ -364,7 +364,7 @@ mod tests {
         assert_eq!(pause_label(true, Some(PauseReason::Auto)), "Resume Tenkai");
         assert_eq!(
             pause_label(true, Some(PauseReason::NoPeer)),
-            "Paused: no paired device nearby — Resume"
+            "Paused: no paired device ready — Resume"
         );
     }
 

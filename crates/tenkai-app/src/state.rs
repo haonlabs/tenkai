@@ -663,6 +663,7 @@ mod tests {
             proto: kvm::PROTOCOL,
             mac: None,
             controllable: true,
+            available: true,
             text: true,
         };
         let state: SharedState = Arc::new(Mutex::new(State {
@@ -699,6 +700,7 @@ mod tests {
                 proto: kvm::PROTOCOL,
                 mac: None,
                 controllable: true,
+                available: true,
                 text: true,
             },
             addr: "127.0.0.1".parse().unwrap(),

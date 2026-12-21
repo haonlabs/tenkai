@@ -51,6 +51,9 @@ pub fn device_state(peer: Option<&Peer>, paired: bool, me: &DeviceInfo) -> Devic
     if peer.info.proto != me.proto {
         return DeviceState::Update;
     }
+    if !peer.info.available {
+        return DeviceState::Offline;
+    }
     if paired && !peer.info.controllable {
         return DeviceState::Setup;
     }
@@ -248,6 +251,7 @@ pub(crate) fn demo_failure(state: &Entity<AppState>, cx: &mut App) {
         proto: tenkai_core::kvm::PROTOCOL,
         mac: Some("aa:bb:cc:dd:ee:ff".into()),
         controllable: true,
+        available: true,
         text: true,
     };
     let fingerprint = info.fingerprint.clone();
@@ -1549,6 +1553,7 @@ mod tests {
             proto,
             mac: None,
             controllable,
+            available: true,
             text: true,
         }
     }
@@ -1580,6 +1585,12 @@ mod tests {
         assert_eq!(
             device_state(Some(&peer(4, true)), true, &me),
             DeviceState::Ready
+        );
+        let mut unavailable = peer(4, true);
+        unavailable.info.available = false;
+        assert_eq!(
+            device_state(Some(&unavailable), true, &me),
+            DeviceState::Offline
         );
     }
 }

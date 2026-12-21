@@ -24,7 +24,20 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
+
+/// Wakes `watch_controllable` immediately on local pause or OS power transitions.
+static AVAILABILITY: Notify = Notify::const_new();
+
+pub(crate) fn notify_availability() {
+    AVAILABILITY.notify_one();
+}
+
+/// Whether this device can accept input right now: awake, not locally paused, and not behind a
+/// lock/UAC screen Tenkai cannot type on.
+pub(crate) fn local_available(asleep: bool, locally_paused: bool, blocked_secure: bool) -> bool {
+    !asleep && !locally_paused && !blocked_secure
+}
 
 /// The last crossing that failed and when, for diagnostics and troubleshoot (`api::session::last_crossing`).
 static LAST_CROSSING: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
@@ -114,6 +127,7 @@ impl Core {
         // paused at launch: a paused Tenkai has no portals on screen, so it builds no overlay
         // windows; resuming places them from the saved settings
         self.show_portal_windows(!pause::paused());
+        platform::watch_power(notify_availability);
         self.spawn_kvm_receiver();
         self.start_auto_pause();
         self.start_pause_without_peer();
@@ -318,8 +332,9 @@ impl Core {
     }
 }
 
-/// Keeps `controllable` in what discovery announces current: a granted input permission can be taken away
-/// while Tenkai runs. `on_change` runs when it flips.
+/// Keeps `controllable` and `available` in what discovery announces current: input permission,
+/// sleep/display power, local pause, or secure desktop can flip while Tenkai runs. `on_change`
+/// runs when either changes.
 async fn watch_controllable(
     engine: Arc<dyn SpatialPlatformEngine>,
     me: watch::Sender<DeviceInfo>,
@@ -327,13 +342,26 @@ async fn watch_controllable(
 ) {
     let mut tick = tokio::time::interval(Duration::from_secs(2));
     loop {
-        tick.tick().await;
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = AVAILABILITY.notified() => {}
+        }
         let e = engine.clone();
-        let now = tokio::task::spawn_blocking(move || e.can_inject())
-            .await
-            .unwrap_or(false);
-        if me.send_if_modified(|i| std::mem::replace(&mut i.controllable, now) != now) {
-            journal!("controllable: {now}");
+        let (controllable, available) = tokio::task::spawn_blocking(move || {
+            let controllable = e.can_inject();
+            let asleep = platform::asleep();
+            let blocked_secure = platform::secure_desktop() && !platform::secure_input();
+            let available = local_available(asleep, pause::locally_paused(), blocked_secure);
+            (controllable, available)
+        })
+        .await
+        .unwrap_or((false, false));
+        if me.send_if_modified(|i| {
+            let c = std::mem::replace(&mut i.controllable, controllable) != controllable;
+            let a = std::mem::replace(&mut i.available, available) != available;
+            c || a
+        }) {
+            journal!("controllable: {controllable}, available: {available}");
             on_change();
         }
     }

@@ -215,7 +215,7 @@ pub fn kvm_strip(snap: &Snapshot, theme: &Theme) -> Option<Div> {
                     "Paused for a full-screen game · Resume".to_string()
                 }
                 Some(tenkai_core::PauseReason::NoPeer) => {
-                    "Paused: no paired device nearby · Resume".to_string()
+                    "Paused: no paired device ready · Resume".to_string()
                 }
                 _ => "Paused".to_string(),
             },

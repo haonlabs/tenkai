@@ -365,6 +365,10 @@ fn doorway_health(state: &AppState, fp: Option<&str>) -> Health {
                 "{alias} needs a Tenkai update: install the newest Tenkai on both devices."
             )),
         },
+        Some(peer) if !peer.info.available => Health {
+            state: HealthState::Offline,
+            reason: None,
+        },
         Some(peer) if !peer.info.controllable => Health {
             state: HealthState::Setup,
             reason: Some(format!("{alias} isn't ready. {}", setup_how(&peer.info.os))),
@@ -1131,6 +1135,7 @@ mod tests {
             proto: kvm::PROTOCOL,
             mac: None,
             controllable: true,
+            available: true,
             text: true,
         };
         let state: SharedState = Arc::new(Mutex::new(State {
@@ -1167,6 +1172,7 @@ mod tests {
                 proto,
                 mac: None,
                 controllable,
+                available: true,
                 text: true,
             },
             addr: "127.0.0.1".parse().unwrap(),
@@ -1214,6 +1220,12 @@ mod tests {
         let health = doorway_health(&state, Some("ok"));
         assert_eq!(health.state, HealthState::Ready);
         assert!(health.reason.is_none());
+
+        let mut sleepy = peer("sleepy", kvm::PROTOCOL, true);
+        sleepy.info.available = false;
+        state.peers.insert("sleepy".into(), sleepy);
+        let health = doorway_health(&state, Some("sleepy"));
+        assert_eq!(health.state, HealthState::Offline);
     }
 
     #[test]

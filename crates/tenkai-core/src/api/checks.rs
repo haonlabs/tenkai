@@ -166,12 +166,13 @@ impl Core {
             let heard = p.seen.elapsed().as_secs();
             let _ = writeln!(
                 r,
-                "  {} · {} · {} · proto {} · controllable {} · {heard} s ago · {}",
+                "  {} · {} · {} · proto {} · controllable {} · available {} · {heard} s ago · {}",
                 i.alias,
                 i.os,
                 p.addr,
                 i.proto,
                 yes(i.controllable),
+                yes(i.available),
                 if paired { "paired" } else { "not paired" }
             );
         }
@@ -698,6 +699,7 @@ mod tests {
             proto: kvm::PROTOCOL,
             mac: None,
             controllable: true,
+            available: true,
             text: true,
         };
         let (me, _) = watch::channel(me);
@@ -721,6 +723,34 @@ mod tests {
         assert!(r.contains("This device: test ("), "{r}");
         assert!(r.contains("Heard on the network:"), "{r}");
         assert!(r.contains("Log (UTC):"), "{r}");
+    }
+
+    #[test]
+    fn report_includes_peer_availability() {
+        use crate::network::discovery::{DeviceType, Peer};
+        let core = harness();
+        let peer = Peer {
+            info: DeviceInfo {
+                alias: "sleepy".into(),
+                device_type: DeviceType::Desktop,
+                os: "macos".into(),
+                fingerprint: "fp".into(),
+                aspect_ratio: 1.6,
+                telemetry_port: 1,
+                transfer_port: 2,
+                kvm_port: 3,
+                proto: kvm::PROTOCOL,
+                mac: None,
+                controllable: true,
+                available: false,
+                text: true,
+            },
+            addr: "192.168.1.2".parse().unwrap(),
+            seen: std::time::Instant::now(),
+        };
+        core.state.lock().unwrap().peers.insert("fp".into(), peer);
+        let r = core.report();
+        assert!(r.contains("controllable yes · available no"), "{r}");
     }
 
     #[test]

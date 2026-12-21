@@ -171,6 +171,7 @@ mod tests {
             proto: kvm::PROTOCOL,
             mac: None,
             controllable: true,
+            available: true,
             text: true,
         };
         let (me, _) = watch::channel(me);
