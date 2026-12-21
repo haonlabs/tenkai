@@ -3,6 +3,14 @@
 What changed in each released version of Tenkai, newest first. The release workflow reads the version
 headings, so keep their format.
 
+## 0.12.5 — Edge glow follows the pointer on the destination device
+
+- **The edge glow appears as soon as the pointer arrives.** In 0.12.4 the glow on the device the
+  pointer moves to showed up late and then stayed lit. Now it lights at once when the pointer
+  arrives and fades as the pointer moves back off the edge.
+- **The glow clears when the session ends, however it ends.** It disappears when the session ends,
+  including when it ends because of a pause or a lost connection, not only on a normal return.
+
 ## 0.12.4 — Edge glow on the device the pointer arrives on
 
 - **The edge glow is back on the device the pointer arrives on.** 0.12.3 hid it on both devices

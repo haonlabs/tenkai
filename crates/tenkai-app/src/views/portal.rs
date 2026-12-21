@@ -10,7 +10,10 @@
 //! the reason pill stays horizontal beside the band instead of running along a side edge.
 
 use std::{
+    future::{Future, poll_fn},
     path::PathBuf,
+    sync::Arc,
+    task::Poll,
     time::{Duration, Instant},
 };
 
@@ -400,6 +403,25 @@ fn draws_edge_glow(to: Option<&str>) -> bool {
     to.is_none()
 }
 
+/// Whether another frame has something to move: the glow catching up to the hover target or
+/// fading out must not fall into the hidden idle nap.
+#[allow(clippy::too_many_arguments)]
+fn glow_moving(
+    busy: bool,
+    fading: bool,
+    target_p: f32,
+    cur_p: f32,
+    want: f32,
+    shown: f32,
+    want_label: f32,
+    label_alpha: f32,
+) -> bool {
+    busy || fading
+        || (target_p - cur_p).abs() > 0.004
+        || (want - shown).abs() > 0.004
+        || (want_label - label_alpha).abs() > 0.004
+}
+
 struct Pulse {
     active: bool,
     pct: f32,
@@ -445,6 +467,8 @@ pub struct OverlayView {
     kvm_lit: bool,
     started: Instant,
     now: Instant,
+    /// wakes the idle animation loop as soon as state changes, instead of waiting out its nap
+    wake: Arc<tokio::sync::Notify>,
 }
 
 impl OverlayView {
@@ -455,7 +479,11 @@ impl OverlayView {
         state: Entity<AppState>,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        cx.observe(&state, |this, _, cx| {
+            this.wake.notify_one();
+            cx.notify();
+        })
+        .detach();
         let now = Instant::now();
         let view = Self {
             label,
@@ -478,6 +506,7 @@ impl OverlayView {
             kvm_lit: false,
             started: now,
             now,
+            wake: Arc::new(tokio::sync::Notify::new()),
         };
         view.start_animation(cx);
         view
@@ -486,6 +515,7 @@ impl OverlayView {
     /// One loop for the window: 60 fps while anything moves, 10 fps for the idle breathing, and a
     /// slow tick when the glow is fully hidden.
     fn start_animation(&self, cx: &mut Context<Self>) {
+        let wake = self.wake.clone();
         cx.spawn(async move |this, cx| {
             loop {
                 let wait = match this.update(cx, |view, cx| {
@@ -496,7 +526,21 @@ impl OverlayView {
                     Ok(wait) => wait,
                     Err(_) => break,
                 };
-                cx.background_executor().timer(wait).await;
+                let timer = cx.background_executor().timer(wait);
+                let notified = wake.notified();
+                let mut timer = std::pin::pin!(timer);
+                let mut notified = std::pin::pin!(notified);
+                notified.as_mut().enable();
+                poll_fn(|cx| {
+                    if notified.as_mut().poll(cx).is_ready() {
+                        return Poll::Ready(());
+                    }
+                    if timer.as_mut().poll(cx).is_ready() {
+                        return Poll::Ready(());
+                    }
+                    Poll::Pending
+                })
+                .await;
             }
         })
         .detach();
@@ -622,10 +666,16 @@ impl OverlayView {
             .pulse
             .ended
             .is_some_and(|end| now.saturating_duration_since(end).as_millis() < XFER_FADE as u128);
-        let moving = busy
-            || fading
-            || (want - shown).abs() > 0.004
-            || (want_label - self.label_alpha).abs() > 0.004;
+        let moving = glow_moving(
+            busy,
+            fading,
+            self.target.1,
+            self.cur.1,
+            want,
+            shown,
+            want_label,
+            self.label_alpha,
+        );
         if moving {
             Duration::from_millis(16)
         } else if shown < 0.01 && self.look.auto_hide {
@@ -1103,7 +1153,7 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
 
 #[cfg(test)]
 mod tests {
-    use super::{HealthState, doorway_health, draws_edge_glow, pill_left, pill_top};
+    use super::{HealthState, doorway_health, draws_edge_glow, glow_moving, pill_left, pill_top};
     use crate::state::AppState;
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
@@ -1199,6 +1249,19 @@ mod tests {
             addr: "127.0.0.1".parse().unwrap(),
             seen: std::time::Instant::now(),
         }
+    }
+
+    #[test]
+    fn a_hover_that_arrives_while_hidden_starts_animating_at_once() {
+        assert!(
+            glow_moving(false, false, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            "the first hover frame must not sleep for the hidden idle second"
+        );
+        assert!(
+            glow_moving(false, false, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0),
+            "the fade out keeps animating until the glow settles"
+        );
+        assert!(!glow_moving(false, false, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
     }
 
     #[test]

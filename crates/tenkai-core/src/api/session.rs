@@ -84,6 +84,7 @@ impl Core {
         let (fp, _) = self.state.lock().unwrap().session.take()?;
         kvm::end_sessions();
         self.engine.show_cursor(false);
+        self.emit(band_hover(None));
         self.host.hide_window(BAND);
         self.host.refresh_tray();
         Some(self.state.lock().unwrap().who(&fp).0)
@@ -367,14 +368,20 @@ async fn watch_controllable(
     }
 }
 
-/// The receiving band never gets a local `Hover` while driven (`edge_light_local` keeps the
-/// tracker off it), so the incoming session lights the band at its entry spot until it ends.
+/// The receiving band has no own pointer while driven, so the incoming session lights it right
+/// away at its entry spot; the tracker then follows the driver's cursor until the session ends.
 fn band_hover(y: Option<f32>) -> Event {
     Event::Hover {
         window: BAND.into(),
         y: y.unwrap_or(0.5),
         proximity: y.map_or(0.0, |_| 1.0),
     }
+}
+
+/// Whether the edge light follows the cursor sample for the surface in use: this computer's own
+/// pointer at home, or the driver's injected pointer on the band while driven.
+fn glow_follows(driven: bool, ours: bool) -> bool {
+    driven || ours
 }
 
 /// Received mouse/keyboard goes to this OS, across all of its monitors.
@@ -640,8 +647,8 @@ async fn track(core: Arc<Core>) {
         let driving = remote.load(Ordering::SeqCst);
         // the band is the only door while another computer drives this one
         let driven = doors[0].band;
-        // this computer's own pointer is what lights an edge; a parked/hidden one while driving,
-        // or the driver's injected one while being driven, is not it
+        // this computer's own pointer is what lights a doorway at home; a parked/hidden one while
+        // driving is not it, and while driven the band follows the driver's injected pointer instead
         let local = kvm::edge_light_local(driving, driven);
         let busy = driving || driven;
         if busy != was_busy {
@@ -858,8 +865,9 @@ async fn track(core: Arc<Core>) {
         } else {
             resting = None;
         }
-        // near a portal, button or not: its overlay may be hidden until then (glow auto-hide); local only
-        let near = ours
+        // near a portal, button or not: its overlay may be hidden until then (glow auto-hide)
+        let follows = glow_follows(driven, ours);
+        let near = follows
             .then(|| hit.map(|(d, y, p)| (d.label.clone(), y, p)))
             .flatten();
         if let Some((label, y, p)) = &near {
@@ -942,7 +950,7 @@ async fn track(core: Arc<Core>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{band_hover, carried_press_done};
+    use super::{band_hover, carried_press_done, glow_follows};
     use crate::{event::Event, state::BAND};
 
     #[test]
@@ -971,6 +979,22 @@ mod tests {
             }
             other => panic!("not a hover: {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_band_follows_the_drivers_pointer_while_driven() {
+        assert!(
+            glow_follows(true, false),
+            "the driver's cursor lights the band while driven"
+        );
+        assert!(
+            !glow_follows(false, false),
+            "the source portal stays dark while this computer drives"
+        );
+        assert!(
+            glow_follows(false, true),
+            "the local pointer lights a doorway at home"
+        );
     }
 
     #[test]
@@ -1011,5 +1035,178 @@ mod tests {
             None
         );
         assert!(press.is_none());
+    }
+    struct GlowHost {
+        hidden: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl crate::Host for GlowHost {
+        fn screens(&self) -> Vec<crate::platform::Rect> {
+            vec![crate::platform::Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 1920.0,
+                h: 1080.0,
+            }]
+        }
+        fn open_overlay(
+            &self,
+            _: &str,
+            _: Option<String>,
+            _: crate::platform::Edge,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn place_overlay(&self, _: &str, _: &crate::platform::Portal) -> Result<(), String> {
+            Ok(())
+        }
+        fn set_click_through(&self, _: &str, _: bool) {}
+        fn hide_window(&self, label: &str) {
+            self.hidden.lock().unwrap().push(label.into());
+        }
+        fn show_main(&self) {}
+        fn refresh_tray(&self) {}
+        fn close_window(&self, _: &str) {}
+    }
+
+    struct NoCursorEngine;
+
+    impl crate::platform::SpatialPlatformEngine for NoCursorEngine {
+        fn prepare_overlay(&self, _: &dyn crate::platform::OverlayWindow) -> Result<(), String> {
+            Ok(())
+        }
+        fn cursor(&self) -> Option<crate::platform::CursorSample> {
+            None
+        }
+    }
+
+    fn glow_core() -> (
+        std::sync::Arc<crate::Core>,
+        std::sync::Arc<GlowHost>,
+        tokio::sync::mpsc::UnboundedReceiver<Event>,
+    ) {
+        let state: crate::state::SharedState =
+            std::sync::Arc::new(std::sync::Mutex::new(crate::state::State {
+                settings: crate::settings::Settings::default(),
+                peers: std::collections::HashMap::new(),
+                last_y: 0.0,
+                session: None,
+                hover: None,
+                handoff: false,
+                carry: Default::default(),
+                carry_window: BAND.into(),
+                carry_press: None,
+                pending: std::collections::HashMap::new(),
+                next_request: 0,
+                recent: Vec::new(),
+                outbox: Vec::<std::path::PathBuf>::new(),
+            }));
+        let tls = std::sync::Arc::new(crate::network::secure::Tls::new(
+            &crate::network::secure::Identity::generate(),
+        ));
+        let me = crate::network::discovery::DeviceInfo {
+            alias: "test".into(),
+            device_type: crate::network::discovery::DeviceType::Desktop,
+            os: "test".into(),
+            fingerprint: tls.me.clone(),
+            aspect_ratio: 1.0,
+            telemetry_port: 1,
+            transfer_port: 2,
+            kvm_port: 3,
+            proto: crate::kvm::PROTOCOL,
+            mac: None,
+            controllable: true,
+            available: true,
+            text: true,
+        };
+        let (me, _) = tokio::sync::watch::channel(me);
+        let host = std::sync::Arc::new(GlowHost {
+            hidden: std::sync::Mutex::new(Vec::new()),
+        });
+        let core = std::sync::Arc::new(crate::Core::new(host.clone(), state, me, tls));
+        let events = core.take_events().expect("the channel is taken once");
+        (core, host, events)
+    }
+
+    fn band_portal() -> crate::platform::Portal {
+        crate::platform::Portal {
+            edge: crate::platform::Edge::Top,
+            monitor: crate::platform::Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 1920.0,
+                h: 1080.0,
+            },
+            start: 0.0,
+            end: 1.0,
+            reach: 120.0,
+        }
+    }
+
+    #[test]
+    fn entering_lights_the_band_and_releasing_the_session_clears_and_hides_it() {
+        let (core, host, mut events) = glow_core();
+        // keep drop's cursor snapshot deterministic and off the shared LEFT_AT
+        *super::PLACED.lock().unwrap() = (f64::NAN, f64::NAN);
+        let state = core.state.clone();
+        state.lock().unwrap().session = Some(("fp-driver".into(), band_portal()));
+        let engine: std::sync::Arc<dyn crate::platform::SpatialPlatformEngine> =
+            std::sync::Arc::new(NoCursorEngine);
+        let mut sink = super::EngineSink {
+            core: core.clone(),
+            engine,
+            screens: vec![band_portal().monitor],
+            state,
+            host: host.clone(),
+        };
+        crate::kvm::Sink::entered(&mut sink, 0.35);
+        match events.try_recv().expect("entered emits hover") {
+            Event::Hover {
+                window,
+                y,
+                proximity,
+            } => {
+                assert_eq!(window, BAND);
+                assert!((y - 0.35).abs() < 1e-6);
+                assert_eq!(proximity, 1.0);
+            }
+            other => panic!("not a hover: {other:?}"),
+        }
+        drop(sink);
+        let mut cleared = false;
+        while let Ok(event) = events.try_recv() {
+            if let Event::Hover {
+                window,
+                y,
+                proximity,
+            } = event
+            {
+                cleared |= window == BAND && y == 0.5 && proximity == 0.0;
+            }
+        }
+        assert!(cleared, "any engine drop clears the band hover");
+        assert!(
+            host.hidden.lock().unwrap().iter().any(|l| l == BAND),
+            "the band window hides when the session ends"
+        );
+        assert!(core.state.lock().unwrap().session.is_none());
+    }
+
+    #[test]
+    fn pausing_or_the_watchdog_clears_the_band_hover() {
+        let (core, host, mut events) = glow_core();
+        core.state.lock().unwrap().session = Some(("fp-driver".into(), band_portal()));
+        assert!(core.free_driven().is_some());
+        let mut cleared = false;
+        while let Ok(event) = events.try_recv() {
+            if let Event::Hover {
+                window, proximity, ..
+            } = event
+            {
+                cleared |= window == BAND && proximity == 0.0;
+            }
+        }
+        assert!(cleared, "free_driven clears hover, not only its window");
+        assert!(host.hidden.lock().unwrap().iter().any(|l| l == BAND));
     }
 }
