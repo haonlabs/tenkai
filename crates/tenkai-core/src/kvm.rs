@@ -1312,6 +1312,8 @@ pub trait Sink: Send {
     /// Every monitor of this device, global physical px.
     fn screens(&self) -> Vec<Rect>;
     fn inject(&mut self, e: Injected);
+    /// The cursor entered this device through its entry edge at `y` (fraction along it).
+    fn entered(&mut self, _y: f32) {}
     /// Clipboard text to hand back with control; the simulator has none of its own.
     fn clipboard(&self) -> Option<String> {
         None
@@ -1745,6 +1747,7 @@ async fn session(
     // since when the cursor pushes into one of our own portals (on to a further device)
     let mut hop_since = None::<Instant>;
     sink.inject(first);
+    sink.entered(y);
     DRAG_OUT.store(0, Ordering::SeqCst);
     // hand the clipboard back only if it changed here, so the driver's own (maybe an image) survives
     let mut seen = sink.clipboard();

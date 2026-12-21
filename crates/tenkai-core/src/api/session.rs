@@ -367,6 +367,16 @@ async fn watch_controllable(
     }
 }
 
+/// The receiving band never gets a local `Hover` while driven (`edge_light_local` keeps the
+/// tracker off it), so the incoming session lights the band at its entry spot until it ends.
+fn band_hover(y: Option<f32>) -> Event {
+    Event::Hover {
+        window: BAND.into(),
+        y: y.unwrap_or(0.5),
+        proximity: y.map_or(0.0, |_| 1.0),
+    }
+}
+
 /// Received mouse/keyboard goes to this OS, across all of its monitors.
 struct EngineSink {
     core: Arc<Core>,
@@ -421,6 +431,7 @@ impl Drop for EngineSink {
         }
         // a band made interactive by a returning file drag must not catch clicks once the session is gone
         self.host.set_click_through(BAND, true);
+        self.core.emit(band_hover(None));
         self.host.hide_window(BAND);
     }
 }
@@ -454,6 +465,9 @@ impl kvm::Sink for EngineSink {
             self.host.set_click_through(BAND, true);
         }
         self.engine.inject(e);
+    }
+    fn entered(&mut self, y: f32) {
+        self.core.emit(band_hover(Some(y)));
     }
     fn clipboard(&self) -> Option<String> {
         platform::clipboard_text()
@@ -928,7 +942,36 @@ async fn track(core: Arc<Core>) {
 
 #[cfg(test)]
 mod tests {
-    use super::carried_press_done;
+    use super::{band_hover, carried_press_done};
+    use crate::{event::Event, state::BAND};
+
+    #[test]
+    fn an_incoming_session_lights_the_band_then_releases_it() {
+        match band_hover(Some(0.35)) {
+            Event::Hover {
+                window,
+                y,
+                proximity,
+            } => {
+                assert_eq!(window, BAND);
+                assert!((y - 0.35).abs() < 1e-6);
+                assert_eq!(proximity, 1.0);
+            }
+            other => panic!("not a hover: {other:?}"),
+        }
+        match band_hover(None) {
+            Event::Hover {
+                window,
+                y,
+                proximity,
+            } => {
+                assert_eq!(window, BAND);
+                assert_eq!(y, 0.5);
+                assert_eq!(proximity, 0.0);
+            }
+            other => panic!("not a hover: {other:?}"),
+        }
+    }
 
     #[test]
     fn a_carried_drag_gives_its_overlay_back_once_the_button_is_up() {

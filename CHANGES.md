@@ -3,6 +3,13 @@
 What changed in each released version of Tenkai, newest first. The release workflow reads the version
 headings, so keep their format.
 
+## 0.12.4 — Edge glow on the device the pointer arrives on
+
+- **The edge glow is back on the device the pointer arrives on.** 0.12.3 hid it on both devices
+  by mistake; now it lights at the edge where the pointer enters, for as long as the session lasts.
+- **The device the pointer leaves from stays dark.** Nothing glows there, and the arriving
+  device's glow clears when the session ends.
+
 ## 0.12.3 — Edge glow only on the device the pointer arrives on
 
 - **The edge glow now shows only on the destination device.** The device the pointer moves to
